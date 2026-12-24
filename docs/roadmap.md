@@ -64,9 +64,11 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 
 ## 5. Selling
 
-- [ ] Quote versions, door styles side by side, and a warning when a quote is older than its design
+- [x] Total price of the kitchen in every door style, with one click to switch
+- [x] Order and installer list without prices, printed or for Excel
+- [ ] Quote versions, and a warning when a quote is older than its design
 - [ ] Discounts and surcharges by catalog or project, accessories and extra costs
-- [ ] Contract with payment schedule, order form, cabinet, installation and countertop lists
+- [ ] Contract with payment schedule, order form for the supplier, countertop list
 - [ ] Catalog versions, with prices pinned per design
 
 ## 6. Presentation

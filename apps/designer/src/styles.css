@@ -835,6 +835,30 @@ th.num {
   border-top: 2px solid var(--ink);
   padding-top: 9px;
 }
+.cmp td {
+  padding: 6px 8px;
+}
+.cmp tr:last-child td {
+  border: 0;
+}
+.cmp td:first-child {
+  white-space: nowrap;
+}
+.cmp td:last-child {
+  width: 100px;
+}
+.cmp i {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  margin-right: 9px;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px var(--edge);
+  vertical-align: -4px;
+}
+.cmp small {
+  color: var(--red);
+}
 .cat td {
   padding: 3px 5px;
 }

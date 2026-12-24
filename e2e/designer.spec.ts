@@ -390,3 +390,132 @@ test('elevations and the 3D view draw the kitchen', async ({ page }) => {
     expect((await canvas.screenshot()).equals(overview)).toBe(false);
   }).toPass();
 });
+
+type Prices = Record<string, number | Record<string, number>>;
+
+/** Replaces all catalog prices with these, so that the owner's private prices play no part. */
+async function setPrices(page: Page, prices: Prices) {
+  await page.evaluate((all) => {
+    const catalogs = JSON.parse(localStorage.getItem('kd.catalogs') ?? '[]') as {
+      items: Record<string, unknown>[];
+    }[];
+    for (const item of catalogs.flatMap((catalog) => catalog.items)) {
+      const price = all[item.code as string];
+      delete item.prices;
+      delete item.asm;
+      item.price = typeof price === 'number' ? price : null;
+      if (typeof price === 'object') item.prices = price;
+    }
+    localStorage.setItem('kd.catalogs', JSON.stringify(catalogs));
+  }, prices);
+  await page.reload();
+}
+
+async function setNumber(page: Page, label: string, value: string) {
+  await page.getByLabel(label).fill(value);
+  await page.getByLabel(label).press('Enter');
+}
+
+/** A small kitchen with every kind of price in it: list, override, markup, tax and extras. */
+async function pricedKitchen(page: Page) {
+  await newProject(page);
+  await setPrices(page, {
+    B24: { SW: 1111, SD: 1222, SG: 1333.33 },
+    B18: { SW: 911, SD: 922, SG: 933, SE: 944 },
+    ROT24: 77.77,
+    TK8: 13.13,
+    CM: 41.41,
+  });
+  await placeAt(page, 'B24', 30, 12);
+  await placeAt(page, 'ROT24', 30, 12);
+  await clickPlan(page, 30, 6);
+  await page.locator('[data-iset=note]').fill('Remove the back');
+  await page.locator('[data-iset=note]').press('Enter');
+  await placeAt(page, 'B18', 70, 12);
+  await page.getByLabel('hinge').selectOption('R');
+  await placeAt(page, 'B18', 110, 12);
+  await page.locator('[data-iset=price]').fill('654.32');
+  await page.locator('[data-iset=price]').press('Enter');
+  await openView(page, 'Price list');
+  await setNumber(page, 'Markup %', '37');
+  await setNumber(page, 'Tax %', '8.25');
+  await setNumber(page, 'Counter $/sq ft', '59');
+  await setNumber(page, 'Delivery $', '321');
+  await setNumber(page, 'Installation $', '876');
+}
+
+test('the order list has everything to install and no price', async ({ page }) => {
+  await pricedKitchen(page);
+  await page.evaluate(() => {
+    window.print = () => undefined;
+  });
+  const amounts = await page
+    .locator('.sheet .num')
+    .evaluateAll((all) => all.map((c) => c.textContent.trim()).filter((t) => t.startsWith('$')));
+  expect(amounts.length).toBeGreaterThan(8);
+
+  await page.getByRole('button', { name: 'Print order list' }).click();
+  const paper = page.locator('#print');
+  const row = (code: string, n = 0) => paper.locator('tr').filter({ hasText: code }).nth(n);
+  await expect(row('B24').locator('td')).toHaveText([
+    '1',
+    'B24',
+    'Base cabinet',
+    '24" × 34 1/2" × 24"',
+    '1',
+    '',
+    '1 × ROT24',
+    'Remove the back',
+  ]);
+  await expect(row('B18', 0).locator('td').nth(5)).toHaveText('Right');
+  await expect(row('B18', 1).locator('td').nth(5)).toHaveText('Left');
+  await expect(row('TK8').locator('td')).toHaveText([
+    '',
+    'TK8',
+    'Toe kick 8 ft',
+    '8 ft pieces',
+    '1',
+  ]);
+  await expect(paper).toContainText('Shaker White (SW)');
+
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Order list for Excel' }).click();
+  const sheet = await readFile(await (await download).path(), 'utf8');
+  expect(sheet).toContain('1,B24,Base cabinet,24,34.5,24,1,,1 × ROT24,Remove the back');
+  expect(sheet).toContain(',TK8,Toe kick 8 ft,,,,1,,,8 ft pieces');
+
+  for (const text of [await paper.innerHTML(), sheet]) {
+    expect(text).not.toMatch(/\$|price|total|markup|cost|tax/i);
+    for (const amount of [...amounts, '$654.32', '$1111', '$911', '$321', '$876']) {
+      const digits = amount.replace(/[$,]/g, '');
+      expect(text).not.toContain(digits);
+      expect(text).not.toContain(digits.replace(/\.00$/, ''));
+    }
+  }
+});
+
+test('each compared total is the quote total after switching to that style', async ({ page }) => {
+  await pricedKitchen(page);
+  const quote = page.locator('.tot tr.g .num');
+  const style = (name: string) => page.locator('.cmp tr').filter({ hasText: name });
+  await expect(page.locator('.cmp tr')).toHaveCount(4);
+  await expect(style('Shaker White')).toContainText('In use');
+
+  const seen = new Set<string>();
+  for (const name of ['Shaker Dove', 'Shaker Grain', 'Shaker White']) {
+    const total = await style(name).locator('.num').innerText();
+    expect(total).toMatch(/^\$[\d,]+\.\d\d$/);
+    seen.add(total);
+    await style(name).getByRole('button').click();
+    await expect(style(name)).toContainText('In use');
+    await expect(quote).toHaveText(total);
+  }
+  expect(seen.size).toBe(3);
+
+  // B24 has no Evergreen price: say so instead of a total that is too low.
+  await expect(style('Shaker Evergreen').locator('.num')).toHaveText('1 item has no price: B24');
+  await style('Shaker Evergreen').getByRole('button').click();
+  await expect(page.locator('#main .warn')).toContainText('The total is incomplete');
+  await page.keyboard.press('Control+z');
+  await expect(style('Shaker White')).toContainText('In use');
+});
