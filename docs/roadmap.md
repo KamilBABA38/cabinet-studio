@@ -1,75 +1,102 @@
 # Roadmap
 
 The goal is to cover the whole job a kitchen and bath designer does: measure, design, present, quote
-and order. Phases are in order of dependency. Each ends with something a designer can use.
+and order. The owner wants every capability that Cyncly Design Flex offers, in our own design.
 
-The capability list comes from public descriptions of products in this category and general trade
-practice. The owner should correct it from daily use.
+The capability list was compiled on 2026-12-23 from public pages: the Design Flex feature and plan
+pages, the 14.9 to 14.11 release notes, the help center's topic list and the "Getting Started" video
+titles. It describes what a designer can do, in our own words. Do not copy their screens, icons,
+texts, catalogs or file formats. The owner should correct it from daily use.
 
-## 0. Foundation (done)
+Checked items are in `apps/designer`. Steps are in the proposed working order.
 
-- [x] Tools, repository, checks, tests and CI definition
-- [x] Exact units, catalog format, design document, undo, file format
-- [x] First slice: place cabinets, 3D and plan views, layout check, quote, save and open
+## Done
 
-Checked items below are in `apps/designer`.
-
-## 1. Real rooms
-
-- [ ] Rooms of any shape, including angled walls
-- [x] Doors, windows and openings
-- [x] Drag cabinets in plan, with snapping
-- [ ] Drag cabinets in 3D
-- [x] Islands and free-standing cabinets
-- [x] Appliances and sinks
+- [x] Tools, repository, checks, tests and CI
+- [x] Plan with snapping, dimensions, overlap warnings, undo; islands, appliances, sinks, openings
+- [x] LineCraft catalog with partner prices per door style, price import, catalog editor
+- [x] Corner cabinets, fillers, panels, automatic toe kick and crown, simple automatic countertops
+- [x] Wall elevations, 3D view, photo render with daylight and evening light, decor
+- [x] Markup, tax, delivery, installation, printed quote / PDF, Excel list
 - [x] Autosave in the browser, projects saved to files
+- [x] Tools grouped in tabs: Home, Room layout, Items, Surfaces, Annotations, Presentation
+- [x] Light and dark mode
 
-## 2. Real cabinetry
+## 1. Draw any room
 
-- [ ] Catalog versions, with prices pinned per design (before any real catalog)
-- [x] LineCraft catalog with partner prices per door style
-- [x] Corner cabinets, fillers, end panels, toe kicks, crown moulding
-- [ ] Modifications and options: width changes, hinge side, finished ends, accessories
-- [ ] Face-frame and frameless construction rules
-- [ ] Countertops with edges, cut-outs and backsplash
-- [ ] Clearance and planning checks
-- [x] Price import from spreadsheets, and a catalog editor
+- [x] Rooms of any shape: L, U, open plan, angled walls, inner walls with thickness
+- [x] Half walls, wall openings without a door
+- [x] Doors and windows of any size, placed exactly from either corner, sill height
+- [ ] Pass-throughs, niches, arches; door and window types, door swing
+- [ ] Soffits, beams, columns, stairs, sloped ceilings
+- [ ] Plumbing, electrical and gas marks, and reserved areas
 
-## 3. Drawings
+## 2. Edit faster
 
-- [x] Dimensioned floor plan and wall elevations
-- [ ] Title blocks, notes and print to scale (PDF)
+- [ ] Select several items; group, copy, paste, mirror, lock, centre between walls
+- [ ] Drag cabinets in 3D and in elevations
+- [ ] Place by exact distance; construction lines for islands
+- [ ] Change one cabinet's door style, finish or options; replace all items of a kind
+- [ ] Reusable layouts ("ideas") and command search
+
+## 3. Countertops, trims and backsplash
+
+- [x] Overhang and thickness, separate pieces of any size, material per cabinet or piece
+- [x] Countertop, tile and floor from the user's own photo
+- [ ] Countertops with their own shape: corners, radius, notches, joints, waterfall ends
+- [ ] Edge profiles, thickness, sink and cooktop cut-outs, supports; price per material
+- [ ] Crown, light rail, base and stacked mouldings that can be edited per run
+- [ ] Backsplash and floor tile layouts per wall or area
+
+## 4. Drawings to hand over
+
+- [x] Dimensions, notes and arrows placed by hand
+- [ ] Symbols and a numbered legend
+- [ ] Sheets with a title block, company logo and several views, printed to scale (PDF)
+- [ ] Clearance and planning checks, written in our own words
+- [ ] Separate elevation window for a second monitor
 - [ ] DXF export
-
-## 4. Presentation
-
-- [x] Materials, textures and lighting
-- [x] Photorealistic images
-- [ ] 360° views
-- [ ] Shareable client link
 
 ## 5. Selling
 
-- [x] Markup, sales tax, delivery and installation
-- [x] Printed quote / PDF and Excel list
-- [ ] Versions of a quote
-- [ ] Order export to manufacturers
-- [ ] Customers and projects
+- [ ] Quote versions, door styles side by side, and a warning when a quote is older than its design
+- [ ] Discounts and surcharges by catalog or project, accessories and extra costs
+- [ ] Contract with payment schedule, order form, cabinet, installation and countertop lists
+- [ ] Catalog versions, with prices pinned per design
 
-## 6. Product
+## 6. Presentation
 
-- [ ] Accounts, cloud storage and teamwork
-- [ ] Windows desktop build with installer and updates
-- [ ] Licensing and billing
-- [ ] Final name, brand and trademark check
+- [ ] 360° panoramas, with a viewer for phone and VR headset
+- [ ] Saved views, line and sketch views, open doors and drawers
+- [ ] Placeable lights, own textures, a larger decor library, 3D model import
+- [ ] Presentation document that combines renders, drawings and quote
 
-## 7. Manufacturing (to decide)
+## 7. Customers and projects
 
-- [ ] Cut lists, nesting and CNC output
+- [ ] Leads, customers, project status board, budgets and history
+- [ ] Documents attached to a project; invoices and receipts
+
+## 8. Online services (need a server, accounts and running costs)
+
+- [ ] Cloud storage and backup, team accounts, showrooms and permissions
+- [ ] Client link to view and comment on a design
+- [ ] Card and bank payments through a payment provider
+- [ ] AI image enhancement
+- [ ] Room measurements from a phone scan
+- [ ] Data exchange with accounting and ordering systems
+
+## 9. Other products
+
+- [ ] Windows desktop build with installer (in progress) and updates
+- [ ] Closets and storage with cut lists
+- [ ] Vanity and bath specifics: showers, tubs, niches
+- [ ] Other manufacturers' catalogs
+- [ ] Licensing and billing; final name, brand and trademark check
+- [ ] Nesting and CNC output (to decide)
 
 ## Risks to settle early
 
-- **Catalog content.** Manufacturers' catalogs are what makes this kind of software useful, and they
-  need agreements and constant upkeep. Talk to one or two manufacturers before phase 2 ends.
-- **Rendering cost.** Photorealistic images need either a strong local GPU or paid servers. Try both
-  in a small experiment before phase 4.
+- **Catalog content.** Each manufacturer's catalog and prices need that manufacturer's agreement and
+  constant upkeep.
+- **Speed on office computers.** The photo render needs a good graphics card. Measure on a typical
+  office computer before adding heavier rendering.

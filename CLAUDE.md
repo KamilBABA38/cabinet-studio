@@ -19,7 +19,11 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
 - The designer's interface is English. The owner sells in the USA and only uses LineCraft Cabinetry.
 - `apps/designer/private/` holds confidential partner prices and customer projects. Never commit,
   print, publish or upload it, or a build, which contains it.
-- Saved projects use `v: 4`. A format change needs a step in `migrate()` and a test with an old project.
+- `src/geometry.js`: walls at any angle and snapping, pure and unit-tested. `src/materials.js`: the
+  user's countertops, tiles and floors made from photos (IndexedDB, shared by all projects).
+- Colours in `styles.css` and in drawings are CSS variables with a light and a dark value; print is
+  always light.
+- Saved projects use `v: 5`. A format change needs a step in `migrate()` and a test with an old project.
 
 ## Commands
 

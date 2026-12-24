@@ -1,5 +1,7 @@
 import * as T from 'three';
 import { K } from './core.js';
+import * as GEO from './geometry.js';
+import { loadImage, pattern, repeat } from './materials.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 const V = THREEv();
@@ -461,11 +463,46 @@ function THREEv() {
     if (r != null) m.userData.r = r;
     return m;
   };
+  /* the user's own photo, laid out as a repeating pattern */
+  function own(v, rough) {
+    const m = String(v).startsWith('u:') && K.MATS.get(v.slice(2));
+    if (!m) return null;
+    const map = memo('own' + m.id + K.matRev, () => {
+      const t = cv(8, 8, (g, w, h) => {
+          g.fillStyle = '#d8d6d0';
+          g.fillRect(0, 0, w, h);
+        }),
+        p = loadImage(m.src)
+          .then((img) => {
+            t.dispose();
+            t.image = pattern(m, img);
+            t.needsUpdate = true;
+            if (root) draw();
+          })
+          .catch(() => {})
+          .finally(() => pend.delete(p));
+      pend.add(p);
+      return t;
+    });
+    return M({ map, roughness: rough }, repeat(m));
+  }
+  /* countertop material of one cabinet, when it differs from the rest of the kitchen */
+  function cntOf(i) {
+    if (!i.cmat || i.cmat === K.P.style.counter) return mats.cnt;
+    return (mats.more[i.cmat] ??= own(i.cmat, 0.14) || (CNT[i.cmat] ? CNT[i.cmat]() : mats.cnt));
+  }
+  const CNT = {
+    quartz: () => M({ map: memo('quartz', quartzTex), roughness: 0.14 }, [40, 40]),
+    marble: () => M({ map: memo('marble', marbleTex), roughness: 0.1 }, [110, 110]),
+    granite: () => M({ map: memo('granite', TX.granite), roughness: 0.1 }, [16, 16]),
+    butcher: () => M({ map: memo('butcher', TX.butcher), roughness: 0.4 }, [24, 24]),
+  };
   function buildMats() {
     const st = K.P.style,
-      k = JSON.stringify(st);
+      k = JSON.stringify([st, K.matRev]);
     if (mats.k === k) return;
-    for (const m of Object.values(mats)) if (m.isMaterial) m.dispose();
+    for (const m of [...Object.values(mats), ...Object.values(mats.more || {})])
+      if (m?.isMaterial) m.dispose();
     seed = 77;
     const col = K.STYLE.color.find((x) => x[0] === st.color)[2],
       wood = st.color === 'SG',
@@ -484,12 +521,7 @@ function THREEv() {
           [9, 9],
           0.07,
         );
-    const cnt = {
-      quartz: () => M({ map: memo('quartz', quartzTex), roughness: 0.14 }, [40, 40]),
-      marble: () => M({ map: memo('marble', marbleTex), roughness: 0.1 }, [110, 110]),
-      granite: () => M({ map: memo('granite', TX.granite), roughness: 0.1 }, [16, 16]),
-      butcher: () => M({ map: memo('butcher', TX.butcher), roughness: 0.4 }, [24, 24]),
-    }[st.counter]();
+    const cnt = own(st.counter, 0.14) || (CNT[st.counter] || CNT.quartz)();
     const plank = (c, r, amp) =>
       M(
         {
@@ -501,7 +533,7 @@ function THREEv() {
         },
         [67, 67],
       );
-    const fl = {
+    const FL = {
       oak: () => plank('#ab9071', 0.4, 0.8),
       dark: () => plank('#5d4230', 0.36, 0.95),
       tile: () =>
@@ -537,12 +569,15 @@ function THREEv() {
           },
           [79, 79],
         ),
-    }[st.floor]();
+    };
+    const fl = own(st.floor, 0.4) || (FL[st.floor] || FL.oak)();
     mats = {
       k,
+      more: {},
       cab,
       cnt,
       fl,
+      spl: own(st.splash, 0.16),
       wall: M(
         {
           color: K.STYLE.paint.find((x) => x[0] === st.paint)[2],
@@ -717,7 +752,7 @@ function THREEv() {
     }
     return r;
   };
-  function slab(g, m, p, hole, yTop, th, wu, open) {
+  function slab(g, m, p, holes, yTop, th, wu, open) {
     const ar = p.reduce((a, q, i) => {
       const n = p[(i + 1) % p.length];
       return a + q[0] * n[1] - n[0] * q[1];
@@ -753,10 +788,11 @@ function THREEv() {
       };
     const cap = (P, y, up) => {
       const v = P.map((q) => new T.Vector2(...q)),
-        h = hole ? [hole.map((q) => new T.Vector2(...q))] : [],
-        all = [...v, ...(h[0] || [])];
-      if (h[0] && !T.ShapeUtils.isClockWise(h[0]))
-        (h[0].reverse(), all.splice(v.length, h[0].length, ...h[0]));
+        h = holes.map((o) => {
+          const q = o.map((q) => new T.Vector2(...q));
+          return T.ShapeUtils.isClockWise(q) ? q : q.reverse();
+        }),
+        all = [...v, ...h.flat()];
       for (const t of T.ShapeUtils.triangulateShape(v, h))
         for (const k of up ? [t[0], t[2], t[1]] : t) pt(all[k].x, y, all[k].y, [0, up ? 1 : -1, 0]);
     };
@@ -800,7 +836,7 @@ function THREEv() {
         n,
       );
     });
-    if (hole)
+    for (const hole of holes)
       for (let i = 0; i < hole.length; i++) {
         const a = hole[i],
           b = hole[(i + 1) % hole.length],
@@ -1168,12 +1204,18 @@ function THREEv() {
     cyl(g, m, 0.25, 3, 1.7, t + 2.6 * k, z0 - 2, 'x');
   }
   function counter(i) {
+    /* a sink still needs its bowl when the countertop over it is a separate piece */
+    const cover = i.type === 'top' ? null : K.coveredBy(i),
+      wet = ['sink', 'vanitycombo', 'farmsink', 'cornersink'].includes(i.type);
     let p = K.counterPoly(i);
+    if (cover && wet) p = [];
     if (!p) return;
     const g = new T.Group(),
-      y = K.topOf(i),
+      y = cover ? cover.z : i.type === 'top' ? i.z : K.topOf(i),
+      th = cover ? cover.h : i.type === 'top' ? i.h : K.topThick(),
       w = i.w / 2,
       d = i.d / 2,
+      o = K.overhang(i),
       t = i.type;
     g.position.set(i.x, 0, i.y);
     g.rotation.y = (-i.rot * Math.PI) / 180;
@@ -1198,14 +1240,21 @@ function THREEv() {
         z0 = -d + 4.5,
         zf = d + 1;
       p = [
-        [-w, -d],
-        [w, -d],
-        [w, d + 1.5],
-        [a, d + 1.5],
+        [-w - o.l, -d],
+        [w + o.r, -d],
+        [w + o.r, d + o.f],
+        [a, d + o.f],
         [a, z0],
         [-a, z0],
-        [-a, d + 1.5],
-        [-w, d + 1.5],
+        [-a, d + o.f],
+        [-w - o.l, d + o.f],
+      ];
+      /* seen from above, for a separate piece that has to leave room for the sink */
+      hole = cover && [
+        [-a, z0],
+        [a, z0],
+        [a, zf],
+        [-a, zf],
       ];
       const b = a - 1;
       bowl(g, b, z0 + 1, zf - 1.2, y + 1, 9, mats.por, 1);
@@ -1230,13 +1279,25 @@ function THREEv() {
         [-a, z1],
       ].map(([u, v]) => [(u + v) * s, (v - u) * s]);
     }
-    slab(g, mats.cnt, p, hole, y + 1.5, 1.5, wu, ([X, Y]) => {
-      const R = K.P.room;
+    root.add(g);
+    if (cover) return hole.map((q) => wu(...q));
+    const holes = hole && t !== 'farmsink' ? [hole] : [];
+    if (t === 'top') {
+      const c = GEO.cosd(i.rot),
+        s = GEO.sind(i.rot),
+        lim = (v, m) => Math.max(-m + 0.5, Math.min(m - 0.5, v));
+      for (const q of cuts.get(i.id) || [])
+        holes.push(
+          q.map(([X, Y]) => [
+            lim((X - i.x) * c + (Y - i.y) * s, w),
+            lim((Y - i.y) * c - (X - i.x) * s, d),
+          ]),
+        );
+    }
+    slab(g, cntOf(i), p, holes, y + th, th, wu, ([X, Y]) => {
       return (
-        X > 0.3 &&
-        Y > 0.3 &&
-        X < R.w - 0.3 &&
-        Y < R.d - 0.3 &&
+        GEO.inRoom(K.P.room, X, Y, 0.3) &&
+        !F.some((f) => f.wall && Math.abs(GEO.off(f, X, Y)) < 0.3 && onFace(f, X, Y)) &&
         !K.P.items.some((q) => {
           if (q.id === i.id || Math.abs(K.topOf(q) - y) > 0.2) return false;
           const c = K.counterPoly(q);
@@ -1251,37 +1312,51 @@ function THREEv() {
         })
       );
     });
-    root.add(g);
   }
+  const onFace = (f, x, y) => {
+    const s = GEO.along(f, x, y);
+    return s > 0 && s < f.len;
+  };
   /* ----- Duvarlar ----- */
-  function wall(r) {
-    const R = K.P.room,
-      TH = 4.5,
-      len = r % 180 ? R.d : R.w,
+  /* One side of a wall. An inner wall has two; its first side also builds the wall itself. */
+  function wall(f) {
+    const R = { ...K.P.room, h: f.h },
+      TH = f.t,
+      len = f.len,
       g = new T.Group(),
-      c = { 0: [R.w / 2, 0], 90: [R.w, R.d / 2], 180: [R.w / 2, R.d], 270: [0, R.d / 2] }[r],
+      c = f.c,
+      r = f.rot,
+      body = !f.key.endsWith(':b'),
       a = (r * Math.PI) / 180;
     g.position.set(c[0], 0, c[1]);
     g.rotation.y = -a;
-    const lu = (x, y) =>
-        (x - c[0]) * Math.round(Math.cos(a)) + (y - c[1]) * Math.round(Math.sin(a)),
-      ops = K.P.items
-        .filter((i) => K.OPEN.has(i.type) && i.rot === r)
+    const lu = (x, y) => (x - c[0]) * f.u[0] + (y - c[1]) * f.u[1],
+      ops = K.opensOn(f, F)
         .map((i) => ({
           i,
           u: lu(i.x, i.y),
           a: lu(i.x, i.y) - i.w / 2,
           b: lu(i.x, i.y) + i.w / 2,
-          y0: Math.max(i.z, i.type === 'door' ? 0.01 : 0),
+          y0: Math.max(i.z, 0.01),
           y1: Math.min(i.z + i.h, R.h - 0.5),
-        }));
+        }))
+        .filter((o) => o.y1 > o.y0 + 1);
     const L2 = len / 2,
+      /* the ends of inner walls close the corner where two of them meet */
+      q0 = f.wall
+        ? GEO.wallQuad(
+            K.P.walls.find((w) => w.id === f.wall),
+            K.P.walls,
+          )
+        : null,
+      e0 = q0 ? lu(...q0[0]) : -L2,
+      e1 = q0 ? lu(...q0[1]) : L2,
       s = new T.Shape(
         [
-          [-L2, 0],
-          [L2, 0],
-          [L2, R.h],
-          [-L2, R.h],
+          [e0, 0],
+          [e1, 0],
+          [e1, R.h],
+          [e0, R.h],
         ].map((q) => new T.Vector2(...q)),
       );
     for (const o of ops)
@@ -1302,9 +1377,11 @@ function THREEv() {
         S = mats.wall.userData.s;
       for (let n = 0; n < u.count; n++) u.setXY(n, u.getX(n) / S[0], u.getY(n) / S[1]);
     }
-    const e = new T.Mesh(geo, mats.wall);
-    e.receiveShadow = true;
-    g.add(e);
+    if (body) {
+      const e = new T.Mesh(geo, mats.wall);
+      e.receiveShadow = true;
+      g.add(e);
+    } else geo.dispose();
     const m = mats.trim;
     for (const o of ops) {
       const w = o.b - o.a,
@@ -1314,8 +1391,18 @@ function THREEv() {
       bx(g, m, k, h + k, 0.8, o.a - k / 2, yc + k / 2, 0.4);
       bx(g, m, k, h + k, 0.8, o.b + k / 2, yc + k / 2, 0.4);
       bx(g, m, w, k, 0.8, o.u, o.y1 + k / 2, 0.4);
-      if (o.i.type === 'window') {
+      if (o.i.type === 'opening') {
+        /* lining of the opening */
+        if (body)
+          for (const [w2, h2, x, y] of [
+            [0.6, h, o.a + 0.3, yc],
+            [0.6, h, o.b - 0.3, yc],
+            [w, 0.6, o.u, o.y1 - 0.3],
+          ])
+            bx(g, m, w2, h2, TH, x, y, -TH / 2);
+      } else if (o.i.type === 'window') {
         bx(g, m, w + 2 * k + 1, 1.2, 1.8, o.u, o.y0 - 0.6, 0.9);
+        if (!body) continue;
         const f = 1.6;
         bx(g, m, f, h, 2, o.a + f / 2, yc, -2.4);
         bx(g, m, f, h, 2, o.b - f / 2, yc, -2.4);
@@ -1324,7 +1411,7 @@ function THREEv() {
         bx(g, m, 1.8, h, 1.8, o.u, yc, -2.4);
         bx(g, mats.gls, w - 3, h - 3, 0.15, o.u, yc, -2.6);
       } else {
-        bx(g, m, w, h, 1.5, o.u, yc, -2);
+        if (body) bx(g, m, w, h, 1.5, o.u, yc, -2);
         for (const [y, q] of [
           [h * 0.26, h * 0.36],
           [h * 0.7, h * 0.42],
@@ -1340,6 +1427,8 @@ function THREEv() {
     }
     let p = -L2;
     const ds = ops.filter((o) => o.y0 < 4).sort((x, y) => x.a - y.a);
+    if (f.h < K.P.room.h && body)
+      bx(g, m, e1 - e0 + 1, 1, TH + 1, (e0 + e1) / 2, f.h + 0.5, -TH / 2);
     for (const o of [...ds, { a: L2 + 3, b: L2 }]) {
       const q = o.a - 3;
       if (q > p) bx(g, m, q - p, 5, 0.6, (p + q) / 2, 2.5, 0.3);
@@ -1347,29 +1436,28 @@ function THREEv() {
     }
     /* Tezgâh arası */
     if (K.P.style.splash !== 'none') {
-      const mt = K.P.style.splash === 'subway' ? mats.sub : mats.cnt,
+      const mt = mats.spl || (K.P.style.splash === 'slab' ? mats.cnt : mats.sub),
         S = mt.userData.s;
       for (const i of K.P.items) {
         if (
-          !((K.counterPoly(i) && K.P.opts.counter) || i.type === 'range') ||
-          !K.touches(i, r) ||
+          i.type === 'top' ||
+          !(((K.counterPoly(i) || K.coveredBy(i)) && K.P.opts.counter) || i.type === 'range') ||
+          !K.touches(i, f) ||
           i.type === 'panel'
         )
           continue;
-        if (i.rot !== r && !(K.isCorner(i) && (i.rot + 270) % 360 === r)) continue;
+        if (!GEO.sameRot(i.rot, r) && !(K.isCorner(i) && GEO.sameRot(i.rot + 270, r))) continue;
         const u = lu(i.x, i.y),
           w = i.w,
           x0 = u - w / 2,
           x1 = u + w / 2,
-          top0 = 36,
+          top0 = 34.5 + K.topThick(),
           cut = new Set([x0, x1]);
         const ups = K.P.items
-          .filter((q) => K.layerOf(q) === 'upper' && K.touches(q, r))
+          .filter((q) => K.layerOf(q) === 'upper' && K.touches(q, f))
           .map((q) => {
-            const b = K.box(q),
-              m1 = lu(b.x0, b.y0),
-              m2 = lu(b.x1, b.y1);
-            return [Math.min(m1, m2), Math.max(m1, m2), q.z];
+            const b = GEO.span(q, f);
+            return [b.s0 - L2, b.s1 - L2, q.z];
           });
         for (const q of ups) for (const v of [q[0], q[1]]) if (v > x0 && v < x1) cut.add(v);
         for (const o of ops) for (const v of [o.a - 3, o.b + 3]) if (v > x0 && v < x1) cut.add(v);
@@ -1379,7 +1467,7 @@ function THREEv() {
             b = cs[k + 1],
             mid = (a + b) / 2;
           if (b - a < 0.05) continue;
-          let y1 = 54;
+          let y1 = Math.min(54, f.h);
           const q = ups.filter((q) => mid > q[0] && mid < q[1]);
           if (q.length) y1 = Math.min(...q.map((z) => z[2]));
           for (const o of ops) if (mid > o.a - 3 && mid < o.b + 3) y1 = Math.min(y1, o.y0 - 1.2);
@@ -1398,8 +1486,9 @@ function THREEv() {
         }
       }
     }
-    g.userData.n = [-Math.round(Math.sin(a)), Math.round(Math.cos(a))];
+    g.userData.n = f.n;
     g.userData.c = c;
+    g.userData.inner = !!f.wall;
     walls.push(g);
     root.add(g);
   }
@@ -1481,8 +1570,31 @@ function THREEv() {
       window.dispatchEvent(new Event('kdsel'));
     });
   }
+  /* A flat shape in the outline of the room */
+  function plate(m, up) {
+    const s = new T.Shape(K.P.room.pts.map((q) => new T.Vector2(q.x, q.y))),
+      q = new T.ShapeGeometry(s),
+      P = q.attributes.position,
+      u = q.attributes.uv,
+      S = m.userData.s || [48, 48];
+    for (let i = 0; i < P.count; i++) {
+      const [x, y] = [P.getX(i), P.getY(i)];
+      P.setXYZ(i, x, 0, y);
+      q.attributes.normal.setXYZ(i, 0, up ? 1 : -1, 0);
+      u.setXY(i, x / S[0], -y / S[1]);
+    }
+    /* ShapeGeometry faces +z, which becomes down here */
+    if (up) {
+      const x = q.index.array;
+      for (let i = 0; i < x.length; i += 3) [x[i], x[i + 1]] = [x[i + 1], x[i]];
+    }
+    return new T.Mesh(q, m);
+  }
+  let F = [];
+  /* where separate countertop pieces must leave room for a sink: piece id -> outlines */
+  let cuts = new Map();
   function build() {
-    const k = JSON.stringify([K.P.items, K.P.room, K.P.style, K.P.opts]);
+    const k = JSON.stringify([K.P.items, K.P.room, K.P.walls, K.P.style, K.P.opts, K.matRev]);
     if (k === built) return;
     built = k;
     buildMats();
@@ -1495,26 +1607,34 @@ function THREEv() {
     walls = [];
     seed = 9;
     const R = K.P.room;
+    F = K.faces().filter((f) => !f.open);
+    cuts = new Map();
     const pg = new T.PlaneGeometry(R.w, R.d);
     pg.rotateX(-Math.PI / 2);
     const uv = pg.attributes.uv,
       s = mats.fl.userData.s;
     for (let i = 0; i < 4; i++) uv.setXY(i, (uv.getX(i) * R.w) / s[0], (uv.getY(i) * R.d) / s[1]);
-    const f = new T.Mesh(pg, mats.fl);
-    f.position.set(R.w / 2, 0, R.d / 2);
+    const f = R.pts ? plate(mats.fl, true) : new T.Mesh(pg, mats.fl);
+    if (!R.pts) f.position.set(R.w / 2, 0, R.d / 2);
     f.receiveShadow = true;
     root.add(f);
     const cg = new T.PlaneGeometry(R.w, R.d);
     cg.rotateX(Math.PI / 2);
-    ceil = new T.Mesh(cg, mats.ceil);
-    ceil.position.set(R.w / 2, R.h, R.d / 2);
+    ceil = R.pts ? plate(mats.ceil, false) : new T.Mesh(cg, mats.ceil);
+    ceil.position.set(R.pts ? 0 : R.w / 2, R.h, R.pts ? 0 : R.d / 2);
     root.add(ceil);
-    for (const r of [0, 90, 180, 270]) wall(r);
+    for (const f of F) wall(f);
     for (const i of K.P.items) {
-      if (K.OPEN.has(i.type)) continue;
+      if (K.OPEN.has(i.type) || i.type === 'top') continue;
       root.add(item(i));
-      if (K.P.opts.counter) counter(i);
+      if (!K.P.opts.counter) continue;
+      const cut = counter(i);
+      if (cut) {
+        const q = K.coveredBy(i).id;
+        cuts.set(q, [...(cuts.get(q) || []), cut]);
+      }
     }
+    for (const i of K.P.items) if (i.type === 'top') counter(i);
     const S = Math.max(R.w, R.d),
       q = facing();
     sun.target.position.set(R.w / 2, 20, R.d / 2);
@@ -1530,11 +1650,22 @@ function THREEv() {
     c.far = S * 5;
     c.updateProjectionMatrix();
   }
+  /* stands with its back against a wall */
+  const backed = (i) => F.some((f) => GEO.sameRot(f.rot, i.rot) && K.touches(i, f));
+  /* the nearest place inside the room on the way from its middle to (x, y) */
+  function inner(x, y, m = 9) {
+    const c = GEO.heart(K.P.room);
+    for (let k = 1; k > 0; k -= 0.05) {
+      const p = [c[0] + (x - c[0]) * k, c[1] + (y - c[1]) * k];
+      if (GEO.inRoom(K.P.room, p[0], p[1], m)) return p;
+    }
+    return c;
+  }
   function facing() {
     let x = 0,
       y = 0;
     for (const i of K.P.items) {
-      if (K.OPEN.has(i.type) || !K.touches(i, i.rot)) continue;
+      if (K.OPEN.has(i.type) || !backed(i)) continue;
       const a = (i.rot * Math.PI) / 180;
       x -= Math.sin(a) * i.w;
       y += Math.cos(a) * i.w;
@@ -1545,11 +1676,12 @@ function THREEv() {
   function sync() {
     const p = cam.position,
       R = K.P.room;
+    const within = R.pts && GEO.inRoom(R, p.x, p.z);
     for (const w of walls) {
-      const { n, c } = w.userData;
-      w.visible = (p.x - c[0]) * n[0] + (p.z - c[1]) * n[1] > -0.5;
+      const { n, c, inner } = w.userData;
+      w.visible = inner || within || (p.x - c[0]) * n[0] + (p.z - c[1]) * n[1] > -0.5;
     }
-    ceil.visible = p.y < R.h && walls.every((w) => w.visible);
+    ceil.visible = p.y < R.h && (R.pts ? within : walls.every((w) => w.visible));
   }
   function draw() {
     if (!root) return;
@@ -1566,10 +1698,12 @@ function THREEv() {
       ctl.target.set(c[0], 0, c[1]);
       cam.position.set(c[0], S * 1.9, c[1] + 1);
     } else if (k === 'eye') {
-      const e = [
-        Math.max(9, Math.min(R.w - 9, c[0] + q[0] * R.w)),
-        Math.max(9, Math.min(R.d - 9, c[1] + q[1] * R.d)),
-      ];
+      const e = R.pts
+        ? inner(c[0] + q[0] * R.w, c[1] + q[1] * R.d)
+        : [
+            Math.max(9, Math.min(R.w - 9, c[0] + q[0] * R.w)),
+            Math.max(9, Math.min(R.d - 9, c[1] + q[1] * R.d)),
+          ];
       cam.position.set(e[0], 62, e[1]);
       ctl.target.set(c[0] - q[0] * R.w * 0.3, 42, c[1] - q[1] * R.d * 0.3);
     } else {
@@ -1618,7 +1752,7 @@ function THREEv() {
     return GL.get(n);
   }
   const segs = () => K.P.items.filter((i) => K.counterPoly(i)),
-    against = (i) => [0, 90, 180, 270].some((r) => K.touches(i, r));
+    against = (i) => F.some((f) => K.touches(i, f));
   /* Islands: base cabinets that touch no wall, joined when they touch each other */
   function islands() {
     const a = segs().filter((i) => !against(i) && i.type !== 'panel' && i.type !== 'filler'),
@@ -1651,15 +1785,15 @@ function THREEv() {
         y1,
         cx: (x0 + x1) / 2,
         cy: (y0 + y1) / 2,
-        top: K.topOf(i) + 1.5,
+        top: K.workTop(i),
         long: x1 - x0 >= y1 - y0,
       });
     }
     return out;
   }
   const free = (x, y, r, skip = []) => {
-    const R = K.P.room;
-    if (x < r || y < r || x > R.w - r || y > R.d - r) return false;
+    if (!GEO.inRoom(K.P.room, x, y, r)) return false;
+    if (F.some((f) => f.wall && GEO.segDist(f.a, f.b, x, y) < r)) return false;
     return !K.P.items.some((i) => {
       if (skip.includes(i) || i.type === 'window' || K.layerOf(i) === 'upper') return false;
       const b = K.box(i),
@@ -1768,7 +1902,7 @@ function THREEv() {
             'knee',
           ].includes(i.type) &&
           i.w >= 12 &&
-          (K.isCorner(i) || K.touches(i, i.rot)),
+          (K.isCorner(i) || backed(i)),
       ),
       near = (i, t) =>
         Math.min(
@@ -1789,7 +1923,7 @@ function THREEv() {
       yaw = (i) => (-i.rot * Math.PI) / 180;
     const C = spots.find((i) => K.isCorner(i));
     if (C) {
-      const y = K.topOf(C) + 1.5,
+      const y = K.workTop(C),
         o = (l, m) => loc(C, -C.w / 2 + l, -C.d / 2 + m),
         [a, b] = o(8.5, 8.5);
       jobs.push(put('ceramic_vase_02', a, y, b, { s: 1, ry: 0.4 }));
@@ -1798,7 +1932,7 @@ function THREEv() {
     }
     const A = spot((i) => near(i, ['range']), 15);
     if (A) {
-      const y = K.topOf(A) + 1.5,
+      const y = K.workTop(A),
         [a, b] = loc(A, 0, -A.d / 2 + 3.1);
       jobs.push(
         put('wooden_cutting_board', a, y + 0.1, b, { ry: yaw(A) }).then((o) => {
@@ -1815,25 +1949,36 @@ function THREEv() {
     }
     const B = spot((i) => near(i, ['sink', 'farmsink']), 12);
     if (B) {
-      const y = K.topOf(B) + 1.5,
+      const y = K.workTop(B),
         [a, b] = loc(B, 0, -B.d / 2 + 7);
       jobs.push(put('potted_plant_04', a, y, b, { s: 1.05, ry: 2 }));
     }
     const D = spot((i) => -near(i, ['range']), 15);
     if (D) {
-      const y = K.topOf(D) + 1.5,
+      const y = K.workTop(D),
         [a, b] = loc(D, 0, -D.d / 2 + 9);
       jobs.push(put('food_pears_asian_01', a, y, b, { s: 1.05, ry: 1 }));
     }
     /* a plant on the floor in an empty corner */
-    const co = [
-      [1, 1],
-      [0, 1],
-      [1, 0],
-      [0, 0],
-    ]
-      .map(([a, b]) => [a ? R.w - 19 : 19, b ? R.d - 19 : 19])
-      .filter(([x, y]) => free(x, y, 17) && (!cam2 || Math.hypot(cam2[0] - x, cam2[1] - y) > 70));
+    const co = (
+      R.pts
+        ? R.pts.map((q, k) => {
+            /* into the corner, along the line that halves it */
+            const h = (GEO.cornerAngle(R.pts, k) * Math.PI) / 360,
+              f = K.faces()[k],
+              l = 19 / Math.max(0.2, Math.sin(h));
+            return [
+              q.x + (f.u[0] * Math.cos(h) + f.n[0] * Math.sin(h)) * l,
+              q.y + (f.u[1] * Math.cos(h) + f.n[1] * Math.sin(h)) * l,
+            ];
+          })
+        : [
+            [1, 1],
+            [0, 1],
+            [1, 0],
+            [0, 0],
+          ].map(([a, b]) => [a ? R.w - 19 : 19, b ? R.d - 19 : 19])
+    ).filter(([x, y]) => free(x, y, 17) && (!cam2 || Math.hypot(cam2[0] - x, cam2[1] - y) > 70));
     if (co[0]) jobs.push(put('potted_plant_02', co[0][0], 0, co[0][1], { s: 1.25, ry: 1 }));
     await Promise.all(jobs);
     g.userData.lamps = g.children.filter((o) => o.userData.lamp).map((o) => o.userData.lamp);
@@ -1848,6 +1993,10 @@ function THREEv() {
     l.lookAt(...t);
     return l;
   }
+  /* Middle of a window, on the room side of the wall */
+  const pane = (w) => [w.x - (GEO.sind(w.rot) * w.d) / 2, w.y + (GEO.cosd(w.rot) * w.d) / 2];
+  /* Windows that let daylight in: those in the outside walls */
+  const outer = (i) => i.type === 'window' && !GEO.hostOf(i, F)?.wall;
   /* Try several sun positions and keep the one whose light falls where the camera sees it */
   function sunny(g, wins, dir, c) {
     const ms = [];
@@ -1874,9 +2023,9 @@ function THREEv() {
             for (let b = 0; b < 4; b++) {
               const u = (a / 4 - 0.5) * (w.w - 8),
                 z = w.z + 5 + (b / 3) * (w.h - 10),
-                R = K.P.room,
-                x = (w.rot % 180 ? (w.rot === 90 ? R.w : 0) : w.x + u) + n[0] * 6,
-                y = (w.rot % 180 ? w.y + u : w.rot === 180 ? R.d : 0) + n[1] * 6,
+                [wx, wy] = pane(w),
+                x = wx + GEO.cosd(w.rot) * u + n[0] * 6,
+                y = wy + GEO.sind(w.rot) * u + n[1] * 6,
                 h = first(new T.Vector3(x, z, y), d, 600);
               if (!h) continue;
               const q = h.point.clone().project(c);
@@ -1897,17 +2046,13 @@ function THREEv() {
   function lighting(night, lamps, c) {
     const g = new T.Group(),
       R = K.P.room,
-      wins = K.P.items.filter((i) => i.type === 'window'),
+      wins = K.P.items.filter(outer),
       glow = (c, k) =>
         new T.MeshStandardMaterial({ color: '#000', emissive: c, emissiveIntensity: k });
-    const dir = (r) => {
-      const a = (r * Math.PI) / 180;
-      return [-Math.round(Math.sin(a)), Math.round(Math.cos(a))];
-    };
+    const dir = (r) => [-GEO.sind(r), GEO.cosd(r)];
     for (const w of wins) {
       const n = dir(w.rot),
-        x = w.rot % 180 ? (w.rot === 90 ? R.w : 0) : w.x,
-        y = w.rot % 180 ? w.y : w.rot === 180 ? R.d : 0,
+        [x, y] = pane(w),
         z = w.z + w.h / 2;
       area(
         g,
@@ -1929,6 +2074,7 @@ function THREEv() {
         const x = ((i + 0.5) * R.w) / nx,
           y = ((j + 0.5) * R.d) / ny;
         if (
+          (R.pts && !GEO.inRoom(R, x, y, 8)) ||
           K.P.items.some((q) => {
             const b = K.box(q);
             return (
@@ -1966,7 +2112,7 @@ function THREEv() {
             !K.isCorner(i) &&
             i.z >= 44 &&
             i.z <= 66 &&
-            K.touches(i, i.rot),
+            backed(i),
         )
         .sort(
           (a, b) =>
@@ -2016,8 +2162,10 @@ function THREEv() {
     }
     /* soft fill from behind the camera, the way a photographer bounces a flash */
     const q = facing(),
-      F = [R.w / 2 + q[0] * R.w * 0.36, R.h - 3, R.d / 2 + q[1] * R.d * 0.36];
-    area(g, '#fff1e0', night ? 0.5 : wins.length ? 1.2 : 2.4, R.w * 0.5, R.d * 0.32, F, [
+      at = [R.w / 2 + q[0] * R.w * 0.36, R.d / 2 + q[1] * R.d * 0.36],
+      [fx, fy] = R.pts ? inner(...at, 20) : at,
+      from = [fx, R.h - 3, fy];
+    area(g, '#fff1e0', night ? 0.5 : wins.length ? 1.2 : 2.4, R.w * 0.5, R.d * 0.32, from, [
       R.w / 2 - q[0] * R.w * 0.25,
       20,
       R.d / 2 - q[1] * R.d * 0.25,
@@ -2031,8 +2179,13 @@ function THREEv() {
       cabs = K.P.items.filter(
         (i) =>
           !K.OPEN.has(i.type) &&
-          !['filler', 'panel', 'backpanel', 'post', 'shelf'].includes(i.type),
+          !['filler', 'panel', 'backpanel', 'post', 'shelf', 'top'].includes(i.type),
       ),
+      odd = R.pts || K.P.walls.length,
+      /* in a room that is not a plain rectangle, walls can hide things */
+      clear = (x, y, i) =>
+        !odd ||
+        GEO.sees(F, { x, y }, { x: i.x - GEO.sind(i.rot) * 2, y: i.y + GEO.cosd(i.rot) * 2 }),
       isl = islands();
     if (mode === 'mine' || !cabs.length) {
       const k = cam.clone();
@@ -2057,12 +2210,16 @@ function THREEv() {
     for (let x = m; x <= R.w - m; x += Math.max(6, (R.w - 2 * m) / 14))
       for (let y = m; y <= R.d - m; y += Math.max(6, (R.d - 2 * m) / 14)) {
         if (
+          (odd &&
+            (!GEO.inRoom(R, x, y, m) ||
+              F.some((f) => f.wall && GEO.segDist(f.a, f.b, x, y) < m))) ||
           blocks.some((i) => {
             const b = K.box(i);
             return x > b.x0 - 13 && x < b.x1 + 13 && y > b.y0 - 13 && y < b.y1 + 13;
           })
         )
           continue;
+        const seen = new Set(cabs.filter((i) => clear(x, y, i)));
         for (let k = 0; k < 32; k++) {
           let a = (k * Math.PI) / 16;
           if (walls) {
@@ -2075,7 +2232,7 @@ function THREEv() {
           let v = 0,
             off = 0,
             sw = 0;
-          for (const i of cabs) {
+          for (const i of seen) {
             const n = [-Math.sin((i.rot * Math.PI) / 180), Math.cos((i.rot * Math.PI) / 180)],
               px0 = i.x - x,
               py0 = i.y - y,
@@ -2113,11 +2270,9 @@ function THREEv() {
       }
     if (!best) {
       const q = facing();
-      best = {
-        x: R.w / 2 + q[0] * R.w * 0.42,
-        y: R.d / 2 + q[1] * R.d * 0.42,
-        a: Math.atan2(-q[1], -q[0]),
-      };
+      const p = [R.w / 2 + q[0] * R.w * 0.42, R.d / 2 + q[1] * R.d * 0.42];
+      const [x, y] = R.pts ? inner(...p) : p;
+      best = { x, y, a: Math.atan2(-q[1], -q[0]) };
     }
     c.position.set(best.x, H, best.y);
     c.lookAt(best.x + Math.cos(best.a), H, best.y + Math.sin(best.a));
@@ -2357,12 +2512,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
         { WebGLPathTracer } = await import('three-gpu-pathtracer/build/index.module.js');
       const c = shot(o.view, W / H);
       cam2 = [c.position.x, c.position.z];
-      const inside =
-        c.position.y < K.P.room.h &&
-        cam2[0] > 0 &&
-        cam2[1] > 0 &&
-        cam2[0] < K.P.room.w &&
-        cam2[1] < K.P.room.d;
+      const inside = c.position.y < K.P.room.h && GEO.inRoom(K.P.room, cam2[0], cam2[1]);
       denoiser();
       const [hdr, stage] = await Promise.all([
         skyMap(),
@@ -2417,8 +2567,8 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
       } else {
         const p = cam.position;
         for (const w of walls) {
-          const { n, c: q } = w.userData;
-          w.visible = (p.x - q[0]) * n[0] + (p.z - q[1]) * n[1] > -0.5;
+          const { n, c: q, inner } = w.userData;
+          w.visible = inner || (p.x - q[0]) * n[0] + (p.z - q[1]) * n[1] > -0.5;
         }
         ceil.visible = false;
         scene.environmentIntensity = night ? 0.12 : 0.5;
@@ -2431,7 +2581,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
           scene.backgroundIntensity = 3.2;
           scene.backgroundRotation.y = o.sky || 0;
         } else scene.background = flat('#e8f1f7');
-      } else if (scene.background?.isColor) scene.background = flat(scene.background);
+      } else if (scene.background?.isColor) scene.background = flat('#dbe4e9'); // also in dark mode
       const pt = (my.pt = new WebGLPathTracer(r)),
         pm = pt._pathTracer.material,
         f0 = pm.fragmentShader;
@@ -2569,6 +2719,11 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
       const first = !rnd;
       if (first) init();
       build();
+      if (!job)
+        scene.background = new T.Color(
+          getComputedStyle(document.documentElement).getPropertyValue('--scene').trim() ||
+            '#dbe4e9',
+        );
       if (host !== el) {
         host = el;
         el.replaceChildren(rnd.domElement);
