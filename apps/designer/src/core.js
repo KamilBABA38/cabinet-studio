@@ -559,11 +559,11 @@ const styleOf = (k, v = P.style[k]) =>
   k === 'paint' ? paintOf(v) : styles(k).find((x) => x[0] === v) || STYLE[k][0];
 /* A small picture of a tile in its colours, for the buttons */
 const tilePics = new Map();
-/* The same of a stone or a floor that surfaces.js draws. wide: how many inches of it */
-function stonePic(key, make, size, wide) {
+/* The same of a stone or a floor that surfaces.js draws. wide: how many inches of it; N: its pixels */
+function stonePic(id, make, size, wide, N) {
+  const key = id + N;
   if (!tilePics.has(key)) {
-    const N = 96,
-      c = document.createElement('canvas'),
+    const c = document.createElement('canvas'),
       g = c.getContext('2d'),
       d = g.createImageData((c.width = N), (c.height = N)),
       at = make(),
@@ -581,14 +581,14 @@ function stonePic(key, make, size, wide) {
   return tilePics.get(key);
 }
 /* What the button of choice x shows: its colour, or a picture of it */
-function swatch(k, x) {
+function swatch(k, x, N = 96) {
   if (TL.PATTERNS[k]?.[x[0]]) return tilePic(k, x[0]);
   if (k === 'counter' && STONES[x[0]]) {
     const { make, size } = STONES[x[0]];
-    return stonePic(x[0], make, size, size > 60 ? 42 : 12);
+    return stonePic(x[0], make, size, size > 60 ? 42 : 12, N);
   }
   if (k === 'floor' && x[0] === 'herringoak')
-    return stonePic(x[0], () => herringWood(HERRING_OAK), 63.6, 30);
+    return stonePic(x[0], () => herringWood(HERRING_OAK), 63.6, 30, N);
   if (k === 'splash')
     return x[0] === 'none' ? 'var(--panel)' : x[2] || swatch('counter', styleOf('counter'));
   return x[2];
@@ -5308,7 +5308,7 @@ function finishList() {
         p = TL.PATTERNS[k] && TL.tileOf({ ...P.style, [k]: x[0] }, k),
         m = x[0].startsWith('u:') && MATS.get(x[0].slice(2));
       if (m) return `center/cover url(${m.src})`;
-      return p ? tileArea(p, 340, 144, (k === 'floor' ? 64 : 24) / 340) : x[2];
+      return p ? tileArea(p, 340, 144, (k === 'floor' ? 64 : 24) / 340) : swatch(k, x, 340);
     },
     /* the colours of a tile; a grout that is worked out from the tile has no name */
     tile = (k) => {
@@ -5355,9 +5355,19 @@ function finishList() {
       add(part, 'counter', P.style.counter, '4" high, same as the countertop');
     else add(part, 'splash', s, tile('splash'));
   add(pair(STYLE_L.floor), 'floor', P.style.floor, tile('floor'));
-  add(pair(STYLE_L.paint), 'paint', P.style.paint, '');
+  const paint = styleOf('paint');
+  add(pair(STYLE_L.paint), 'paint', paint[0], isColor(paint[0]) ? paint[2] : '');
   if (cabs.length && P.style.handle !== 'none')
-    add(pair(STYLE_L.handle), 'handle', P.style.handle, '');
+    add(pair(STYLE_L.handle), 'handle', P.style.handle, HD.SHAPES[HD.shapeOf(P.style)].name);
+  for (const i of P.items.filter(WH.isWoodHood)) {
+    const { body, band } = hoodFinish(i),
+      trim = band === body ? '' : `, ${WH.trimName(i).toLowerCase()} in ${finishName(band)}`,
+      detail = WH.STYLES[i.hood][0] + trim;
+    if (
+      !out.some((q) => q.part === 'Wood hood' && q.name === finishName(body) && q.detail === detail)
+    )
+      out.push({ part: 'Wood hood', name: finishName(body), detail, look: finishHex(body) });
+  }
   return out;
 }
 /* The user's own lines on the quote */

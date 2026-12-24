@@ -4263,3 +4263,26 @@ test('PowerPoint saves the pictures, drawings and finishes, and prices only when
   await expect(tick('Price')).not.toBeChecked();
   await expect(tick('Floor plan')).not.toBeChecked();
 });
+
+test('the presentation names the handle shape, the new stone and the wood hood', async ({
+  page,
+}) => {
+  await rangeWall(page);
+  await placeAt(page, 'WH-STRAP36', 76, 11);
+  await placeAt(page, 'B24', 40, 14);
+  await page.keyboard.press('Escape');
+  const props = page.locator('#props');
+  await props.getByRole('button', { name: 'White, gold veins', exact: true }).click();
+  await props.getByRole('button', { name: 'Cup pulls and knobs', exact: true }).click();
+  await openView(page, 'Price list');
+  await page.getByRole('button', { name: 'PowerPoint', exact: true }).click();
+  const { slides } = await savePresentation(page);
+  expect(slides.find(({ title }) => title === 'Finishes')?.texts).toEqual(
+    expect.arrayContaining([
+      'White, gold veins',
+      'Cup pulls and knobs',
+      'Wood hood',
+      'Angled with straps, straps in Natural white oak stain',
+    ]),
+  );
+});
