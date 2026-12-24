@@ -603,7 +603,8 @@ async function look(page: Page, png: Buffer) {
       await img.decode();
       const canvas = document.createElement('canvas');
       canvas.width = canvas.height = 16;
-      const g = canvas.getContext('2d') as CanvasRenderingContext2D;
+      const g = canvas.getContext('2d');
+      if (!g) throw new Error('no canvas');
       g.drawImage(img, 0, 0, 16, 16);
       const d = [...g.getImageData(0, 0, 16, 16).data].filter((_, i) => i % 4 === 1);
       return { w: img.width, h: img.height, light: Math.max(...d), dark: Math.min(...d) };
