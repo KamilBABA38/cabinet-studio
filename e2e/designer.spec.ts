@@ -20,6 +20,21 @@ async function newProject(page: Page) {
   await page.getByRole('button', { name: 'New blank project' }).click();
 }
 
+/** Takes the partner prices out of the catalog, so that only prices set in the test are in a total. */
+async function removeCabinetPrices(page: Page) {
+  await page.evaluate(() => {
+    const catalogs = JSON.parse(localStorage.getItem('kd.catalogs') ?? '[]') as {
+      items: { price: number | null; prices?: object }[];
+    }[];
+    for (const item of catalogs.flatMap(({ items }) => items)) {
+      item.price = null;
+      delete item.prices;
+    }
+    localStorage.setItem('kd.catalogs', JSON.stringify(catalogs));
+  });
+  await page.reload();
+}
+
 function planItems(page: Page) {
   return page.locator('#svg .it');
 }
@@ -704,7 +719,7 @@ test('backsplash tile is measured on the walls and priced by the square foot', a
     for (const project of Object.values(all)) delete project.price.splash;
     localStorage.setItem('kd.projects', JSON.stringify(all));
   });
-  await page.reload();
+  await removeCabinetPrices(page);
   await openView(page, 'Price list');
   const total = page.locator('#main .tot tr.g .num'),
     tile = page.locator('.sheet').first().getByRole('row').filter({ hasText: 'TILE' });
@@ -748,6 +763,7 @@ test('a 4" backsplash is part of the countertop', async ({ page }) => {
   const splash = page.getByLabel('Backsplash', { exact: true }),
     row = (code: string) =>
       page.locator('.sheet').first().getByRole('row').filter({ hasText: code });
+  await removeCabinetPrices(page);
   await openView(page, 'Price list');
   for (const label of ['Backsplash tile $/sq ft', 'Counter $/sq ft']) {
     await page.getByLabel(label).fill('50');

@@ -11,7 +11,8 @@ pnpm dev
 Tarayıcıda http://localhost:5173 adresini açın. Cabinet Studio uygulaması gelir.
 
 `apps/designer/private` klasöründe LineCraft alış fiyatlarınız ve projelerinizin bir kopyası durur. Bu
-klasörü ve uygulamanın derlenmiş halini kimseye göndermeyin, ama kendinize bir yedeğini alın. Kod kaydedildikçe sayfa kendini yeniler. Durdurmak
+klasörü ve uygulamanın derlenmiş halini kimseye göndermeyin, ama projelerin bir yedeğini alın. Fiyatlar
+GitHub'da ve Windows programında da vardır, bu yüzden GitHub projesi gizli (private) kalmalıdır. Kod kaydedildikçe sayfa kendini yeniler. Durdurmak
 için terminalde Ctrl+C'ye basın.
 
 ## Windows uygulaması

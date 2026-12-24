@@ -21,14 +21,11 @@ const projects = JSON.stringify({
   'kd.settings': JSON.stringify({ lang: 'en', company: 'Invented Kitchens', phone: '' }),
   'kd.last': '"q1w2e3r4"',
 });
-const texts = privateTexts({ prices, projects });
+const texts = privateTexts(projects);
 const find = (text) => findPrivate(Buffer.from(text), texts);
 
 describe('private data check', () => {
   it.each([
-    ['a price line', 'x="B24|901.11|902.22|903.33|904.44||25"'],
-    ['a price line inside escaped text', '\\"TK8|||||77.77|\\"'],
-    ['the price list as one JavaScript text', JSON.stringify(prices)],
     ['prices from saved data', '{code:"B24",prices:{SW:901.11,SD:902.22}}'],
     ['the projects file in code', `const a=${JSON.stringify(projects)}`],
     ['the projects file as an object', `const a=JSON.parse(${JSON.stringify(projects)})`],
@@ -45,6 +42,10 @@ describe('private data check', () => {
     ).toEqual([]);
   });
 
+  it('accepts the price list, which is part of the app', () => {
+    expect(find(JSON.stringify(prices))).toEqual([]);
+  });
+
   it('never names a price or a customer', () => {
     const names = texts.map(({ name }) => name).join();
     expect(names).not.toMatch(/90\d|77|Müşteri|Invented|q1w2/);
@@ -59,10 +60,10 @@ describe('private data check', () => {
       rmSync(folder, { recursive: true });
     });
 
-    it('passes a clean folder, and fails when one file has a price', () => {
+    it('passes a clean folder, and fails when one file has a project', () => {
       writeFileSync(join(folder, 'clean.js'), 'B24');
       expect(checkFiles([folder], texts)).toBe(1);
-      writeFileSync(join(folder, 'program.exe'), `\0\xffB24|901.11|902.22|903.33|904.44||25\0`);
+      writeFileSync(join(folder, 'program.exe'), `\0\xff${JSON.stringify(project)}\0`);
       expect(() => checkFiles([folder], texts)).toThrow('program.exe');
     });
 

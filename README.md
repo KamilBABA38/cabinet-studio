@@ -21,8 +21,9 @@ pnpm package
 ```
 
 This makes `apps/desktop/dist/Cabinet Studio Setup <version>.exe`, an installer for Windows 10 and 11
-(64-bit) that needs no admin rights. It stops if a price or project from `apps/designer/private/` is in
-the result. The installer is not signed, so Windows warns about an unknown publisher.
+(64-bit) that needs no admin rights. It contains the partner
+prices, so give it only to people who may see them. It stops if a project from
+`apps/designer/private/` is in the result. The installer is not signed, so Windows warns about an unknown publisher.
 
 Building needs two free tools:
 
@@ -37,9 +38,12 @@ it under Releases with the next number: 0.2.0, 0.2.1, 0.2.2 and so on. If a chec
 published. The numbers come from the release tags, so nobody has to edit a file. For a bigger step, such
 as 0.3.0, set that version in `apps/desktop/package.json` before the push.
 
-The installed app reads prices and projects at start from
-`%APPDATA%\com.cabinetstudio.desktop\private`: `linecraft-prices.txt` and `projects.json`, in the same
-format as in `apps/designer/private/`. Both are optional, and a changed file is taken over once. It
+A release stops if the repository is not private.
+
+At start the installed app also looks in `%APPDATA%\com.cabinetstudio.desktop\private` for
+`linecraft-prices.txt` and `projects.json`, in the same format as in `apps/designer/private/`. Both are
+optional, a price file there counts instead of the built-in prices, and a changed file is taken over
+once. It
 keeps its own data in `%LOCALAPPDATA%\com.cabinetstudio.desktop`. Turkish guide:
 [docs/tr/masaustu.md](docs/tr/masaustu.md).
 
@@ -64,6 +68,6 @@ pnpm e2e
 | `e2e`              | Browser tests                                                          |
 | `docs`             | Architecture, roadmap and decisions                                    |
 
-`apps/designer/private/` holds partner prices and saved projects. Git ignores it, so back it up
-yourself, and never publish or send a `pnpm build` result: it contains those prices. The installer does
-not.
+`apps/designer/private/` holds partner prices and saved projects. The prices are in Git and in the
+installer, so this repository must stay private. Git ignores the projects, so back them up yourself, and
+never publish or send a `pnpm build` result: it contains both.

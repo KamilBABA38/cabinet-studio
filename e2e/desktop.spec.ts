@@ -81,9 +81,12 @@ test('a saved render reaches the paper under the rules of the Windows app', asyn
   await expect(page.locator('body')).toHaveAttribute('data-printed', '1600');
 });
 
-test('private files are taken over, also after the first start', async ({ page }) => {
+test('the prices are built in, and private files are taken over after the first start', async ({
+  page,
+}) => {
   await openApp(page);
-  expect(await b24Price(page)).toBeUndefined();
+  // Compares the kind only, so that a failure does not print the price.
+  expect(typeof (await b24Price(page))).toBe('number');
 
   // All prices and projects here are invented.
   const project = await page.evaluate(() => {

@@ -17,8 +17,10 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
 - `src/core.js`: data, geometry, prices, 2D drawing, interface. `src/view3d.js`: 3D and photo render.
   `src/linecraft.js`: LineCraft catalog.
 - The designer's interface is English. The owner sells in the USA and only uses LineCraft Cabinetry.
-- `apps/designer/private/` holds confidential partner prices and customer projects. Never commit,
-  print, publish or upload it, or a `pnpm build` result, which contains it.
+- `apps/designer/private/` holds confidential partner prices and customer projects. The owner wants the
+  prices (`linecraft-prices.txt`) in Git and in the Windows app, so the GitHub repository must stay
+  private: never make it public, and never print the prices or put them anywhere else. Never commit or
+  upload the projects (`projects.json`) or a `pnpm build` result, which contains them.
 - `src/moldings.js`: which fronts a molding runs along, its profile and mitres, and which cabinets
   hold an accessory; pure and unit-tested. A molding with `on` follows its cabinets.
 - `src/doorstyles.js`: prices per door style and which cabinets stand in one piece; pure and

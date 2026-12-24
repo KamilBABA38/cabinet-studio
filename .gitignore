@@ -18,6 +18,7 @@ apps/desktop/src-tauri/gen/
 # A copy of the app, put here to start it with a double click
 /*.exe
 
-# Partner prices and customer projects
+# Customer projects. The partner prices are in Git on purpose: this repository must stay private.
 apps/designer/private/*
 !apps/designer/private/README.md
+!apps/designer/private/linecraft-prices.txt

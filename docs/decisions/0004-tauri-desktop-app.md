@@ -37,11 +37,18 @@ WebView2 159. This PC is stronger than a usual office PC; weaker ones were not m
 - **The content security policy** in `tauri.conf.json` allows only the app itself, `dl.polyhaven.org`
   for photos and one folder of `cdn.jsdelivr.net` for the denoiser. `e2e/desktop.spec.ts` runs the page
   under the same policy.
-- **Private data cannot get in.** `vite build --mode desktop` replaces the two modules that read
-  `apps/designer/private/` and stops if any file from there is loaded. After that,
-  `src/check-private-data.js` searches the page and the finished program for every price and project on
-  this PC, and `pnpm package` deletes the installer if it finds one. Tauri's compression is off so that
+- **Projects cannot get in.** `vite build --mode desktop` replaces the two modules that read
+  `apps/designer/private/` and stops if any file from there except the price list is loaded. After that,
+  `src/check-private-data.js` searches the page and the finished program for every project on this PC,
+  and `pnpm package` deletes the installer if it finds one. Tauri's compression is off so that
   the program can be searched; the installer compresses it anyway.
+
+## Partner prices
+
+Changed on 2026-12-23: the owner wants the LineCraft partner prices in every copy of the app, so
+`linecraft-prices.txt` is in Git and in the installer. Whoever has the repository or the installer can
+read them, and Git keeps old versions, so the repository must stay private. The release job stops if it
+is not.
 
 ## Do not change
 

@@ -1,6 +1,6 @@
 /* The owner's private files, for the browser version. Vite copies them into the page when it builds,
    so a browser build contains them. The desktop app uses private-data.desktop.js instead.
-   Both files live in ../private, which Git ignores, and both may be missing. */
+   Both files live in ../private and may be missing. Git has the prices, never the projects. */
 const prices = import.meta.glob('../private/linecraft-prices.txt', {
   query: '?raw',
   import: 'default',
