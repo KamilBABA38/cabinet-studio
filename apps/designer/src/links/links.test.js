@@ -79,6 +79,11 @@ describe('what a customer gets', () => {
     expect(s.items[1].code).toBe('CM8');
     expect(s.walls).toEqual([{ id: 'a', ax: 0, ay: 0, bx: 150, by: 0, t: 4.5 }]);
   });
+  it('knows from which fronts the toe kick was taken off', () => {
+    const p = project();
+    p.items[0].bare = ['toe:0'];
+    expect(shareable(p, [], boxes).items[0].bare).toEqual(['toe:0']);
+  });
   it('takes only the photos along that this kitchen shows', () => {
     expect(share().mats.map((m) => m.id)).toEqual(['mine']);
   });

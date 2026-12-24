@@ -30,7 +30,12 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
   also has `side`, its place on that front (`uprightPlaces`). The shapes (`FACE`, `section`) are
   measured from LineCraft's specification guide; a crown leans, so it is lower than its board is wide. A light rail
   lies flat under the frame. `renew()` gives moldings of older designs these sizes.
-  `autoCrowns()` in `core.js` are the ones of `P.opts.crown`, drawn and never saved.
+- `src/automolds.js`: the toe kicks and crowns that go on by themselves (`P.opts.toe`, `P.opts.crown`);
+  pure and unit-tested. `autoMolds()` in `core.js` draws them; they are never in `P.items` and have ids like
+  `auto:toe:...`, so ask `itemOf(id)` or `sel()`, and never look for a selected item in `P.items`. The first
+  change makes one a normal molding (`keepAutos()` in `commit()`). `bare` on a cabinet lists its fronts that
+  get none any more; turning the switch on clears it. `part` on a molding: it keeps to a part of its row.
+  What is drawn is what `calc()` counts (`autoLeft`): change both together. Quotes do not draw them.
 - `src/edges.js`: the shapes of a countertop's edge; pure and unit-tested. `P.opts.edge` is the edge of
   the kitchen, `edge` on an item its own. `open` on a cabinet is the angle of its doors and `pull` how
   far its trays are out: only 3D and photos show them.

@@ -1773,6 +1773,11 @@ test('scribe, corner and other moldings go on a cabinet with a check mark and fo
     box = props.locator('section').filter({ has: page.getByRole('heading', { name: 'Moldings' }) });
   await box.getByLabel('Outside corner').check();
   await expect(mold).toHaveCount(2);
+  // The toe kick is there by itself. Without the switch it is one like the others.
+  await expect(box.getByLabel('Toe kick')).toBeChecked();
+  await page.keyboard.press('Escape');
+  await props.getByLabel('Toe kick').uncheck();
+  await clickPlan(page, 60, 60);
   await box.getByLabel('Toe kick').check();
   await box.getByLabel('Furniture base').check();
   await expect(mold).toHaveCount(4);
@@ -2234,6 +2239,128 @@ test('the panels beside the drawing get wider by dragging and stay so', async ({
   await line.dblclick();
   await expect.poll(() => width('#props')).toBe(276);
   await expect.poll(() => width('#lib')).toBe(324);
+});
+
+/** An empty room of four drawn walls, 150" by 125" inside, and the middle of its back wall. */
+async function drawnRoom(page: Page) {
+  await newProject(page);
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await page.locator('#svg').hover();
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 200);
+  await placeAt(page, 'B24', 20, 100);
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await pickShape(page, 'Box', '150', '125');
+  await clickPlan(page, 300, 70);
+  await expect.poll(async () => (await roomOf(page)).walls.length).toBe(4);
+  await page.keyboard.press('Escape');
+  page.once('dialog', (dialog) => void dialog.accept());
+  await page.getByRole('button', { name: 'Delete this room' }).click();
+  const [back] = (await roomOf(page)).walls.toSorted((a, b) => a.ay + a.by - b.ay - b.by);
+  if (!back) throw new Error('The new room has no walls.');
+  return [(back.ax + back.bx) / 2, back.ay + 2.25] as const;
+}
+const screenInch = (page: Page) =>
+  page.locator('#svg').evaluate((svg) => (svg as unknown as SVGSVGElement).getScreenCTM()?.a ?? 0);
+
+test('an automatic toe kick can be seen, clicked and changed like any other molding', async ({
+  page,
+}) => {
+  const [x, y] = await drawnRoom(page);
+  // Two in a row, and one with a gap.
+  for (const at of [-12, 12, 50]) await placeAt(page, 'B24', x + at, y + 12);
+  await page.keyboard.press('Escape');
+  const auto = page.locator('#svg .auto'),
+    mold = page.locator('#svg .mold'),
+    props = page.locator('#props'),
+    length = props.getByLabel('Length');
+  await expect(auto).toHaveCount(2);
+  await expect(mold).toHaveCount(0);
+  // Nothing is saved as long as nobody changes it.
+  expect((await saved(page))?.items).toHaveLength(3);
+
+  // Pressing and dragging there still moves the cabinet; a click selects the toe kick.
+  const strip = y + 24 - 3.4;
+  await clickPlan(page, x + 4, strip);
+  await expect(props.getByRole('heading', { name: 'TK8' })).toBeVisible();
+  await expect(length).toHaveValue('48"');
+  await props.getByRole('button', { name: 'Resize by dragging' }).click();
+  await dragBy(page, page.locator('#svg .vx[data-mz="r"]'), -10 * (await screenInch(page)), 0);
+  await expect(length).toHaveValue('38"');
+  await expect(mold).toHaveCount(1);
+  await expect(auto).toHaveCount(1);
+  await page.keyboard.press('Control+z');
+  await expect(length).toHaveValue('48"');
+  await expect(auto).toHaveCount(2);
+  await page.keyboard.press('Control+y');
+  await expect(length).toHaveValue('38"');
+
+  // The switch only takes the untouched one away.
+  await page.keyboard.press('Escape');
+  await props.getByLabel('Toe kick').uncheck();
+  await expect(auto).toHaveCount(0);
+  await expect(mold).toHaveCount(1);
+  await props.getByLabel('Toe kick').check();
+  await expect(auto).toHaveCount(1);
+  await expect(mold).toHaveCount(1);
+
+  // A deleted one stays away until the switch is used again.
+  await clickPlan(page, x + 50, strip);
+  await expect(length).toHaveValue('24"');
+  await page.keyboard.press('Delete');
+  await expect(auto).toHaveCount(0);
+  await clickPlan(page, x - 4, strip);
+  await expect(length).toHaveValue('38"');
+  await page.keyboard.press('Delete');
+  await expect(mold).toHaveCount(0);
+  await expect(auto).toHaveCount(0);
+  await openView(page, 'Price list');
+  await expect(page.locator('.sheet').first()).not.toContainText('TK8');
+  await openView(page, 'Plan');
+  await props.getByLabel('Toe kick').uncheck();
+  await props.getByLabel('Toe kick').check();
+  await expect(auto).toHaveCount(2);
+
+  await dragPlan(page, [x + 50, strip], [x + 50, strip + 40]);
+  await expect(props.getByRole('heading', { name: 'B24' })).toBeVisible();
+  expect((await saved(page))?.items).toHaveLength(3);
+});
+
+test('an automatic crown can be changed in Elevations and found in 3D', async ({ page }) => {
+  const [x, y] = await drawnRoom(page);
+  await placeAt(page, 'W3030', x, y + 6);
+  await page.keyboard.press('Escape');
+  const auto = page.locator('#svg .auto'),
+    props = page.locator('#props'),
+    length = props.getByLabel('Length');
+  await props.getByLabel('Crown molding').check();
+  await expect(auto).toHaveCount(1);
+
+  await openView(page, 'Elevations');
+  for (const wall of await page.locator('[data-act=wall]').all()) {
+    await wall.click();
+    if (await auto.count()) break;
+  }
+  await auto.locator('.b').click();
+  await expect(length).toHaveValue('30"');
+  await props.getByRole('button', { name: 'Resize by dragging' }).click();
+  await dragBy(page, page.locator('#svg .vx[data-mz="l"]'), 6 * (await screenInch(page)), 0);
+  await expect(length).toHaveValue('24"');
+  await expect(auto).toHaveCount(0);
+  await expect(page.locator('#svg .mold')).toHaveCount(1);
+  await page.keyboard.press('Control+z');
+  await expect(auto).toHaveCount(1);
+  await page.keyboard.press('Escape');
+
+  await openView(page, '3D');
+  const box = await page.locator('#gl canvas').boundingBox();
+  if (!box) throw new Error('No 3D view');
+  const found = props.getByRole('heading', { name: 'CM' });
+  for (let k = 0; k < 80 && !(await found.isVisible()); k++)
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height * (0.1 + k * 0.01));
+  await expect(found).toBeVisible();
+  await page.keyboard.press('Delete');
+  await openView(page, 'Price list');
+  await expect(page.locator('.sheet').first()).not.toContainText('Crown');
 });
 
 test('an upright molding gets another length in Elevations', async ({ page }) => {

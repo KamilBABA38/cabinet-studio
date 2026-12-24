@@ -35,6 +35,11 @@ function item(i, flip, isCorner, twoFronts) {
         return twoFronts(id) ? id + ':' + (1 - at) : k;
       })
       .reverse();
+  if (i.bare && twoFronts(i.id))
+    n.bare = i.bare.map((k) => {
+      const [slot, at] = k.split(':');
+      return slot + ':' + (1 - at);
+    });
   if (i.side) n.side = (i.side[0] === 'a' ? 'b' : 'a') + i.side.slice(1);
   if (corner && i.w !== i.d) [n.w, n.d] = [i.d, i.w];
   return n;

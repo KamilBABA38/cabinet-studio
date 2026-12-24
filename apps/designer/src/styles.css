@@ -872,10 +872,14 @@ section + section {
   fill: var(--dt);
   font-size: 4.4px;
 }
+/* .auto: a molding that goes on by itself; it can be clicked, but it is not an item of the design */
 .it {
   cursor: move;
 }
-.it.off {
+.auto {
+  cursor: pointer;
+}
+:is(.it, .auto).off {
   opacity: 0.25;
   pointer-events: none;
 }
@@ -1028,7 +1032,7 @@ section + section {
 #svg[data-k='plan'] .ctp:not([data-top]) {
   fill: var(--kc);
 }
-#svg[data-k='plan'] .it.sel .b,
+#svg[data-k='plan'] :is(.it, .auto).sel .b,
 #svg[data-k='plan'] .it.sel .ctp {
   stroke: var(--pick);
   stroke-width: 3;
@@ -1111,21 +1115,22 @@ section + section {
 .te:hover {
   stroke: color-mix(in srgb, var(--blue) 25%, transparent);
 }
-.it.mold .b {
+:is(.it.mold, .auto) .b {
   fill: var(--mold);
   stroke: var(--moldl);
+  vector-effect: non-scaling-stroke;
   stroke-width: 1;
   stroke-dasharray: none;
 }
-.it.mold.sel .b {
+:is(.it.mold, .auto).sel .b {
   stroke: var(--blue);
   stroke-width: 2.6;
 }
-.it.mold .hit {
+:is(.it.mold, .auto) .hit {
   fill: transparent;
   stroke: none;
 }
-.it.mold:hover .b {
+:is(.it.mold, .auto):hover .b {
   stroke: var(--blue);
 }
 .ac {
@@ -1231,7 +1236,7 @@ section + section {
   stroke-width: 3;
   vector-effect: non-scaling-stroke;
 }
-.it text {
+:is(.it, .auto) text {
   pointer-events: none;
 }
 table {
