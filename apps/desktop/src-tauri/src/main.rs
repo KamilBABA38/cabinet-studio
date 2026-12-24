@@ -5,7 +5,10 @@
 
 use std::path::Path;
 
-use tauri::{Manager, WebviewWindowBuilder};
+use tauri::{
+    Manager, WebviewWindowBuilder,
+    webview::{Color, PageLoadEvent},
+};
 
 const HOST: &str = "tauri.localhost";
 
@@ -62,6 +65,13 @@ fn main() {
             let _ = std::fs::create_dir_all(&folder);
             WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?
                 .initialization_script(private_files_script(&folder))
+                // The window starts in the page's own colour, so it does not flash. After that it has
+                // to be white, because WebView2 also paints this colour on the margins of a print.
+                .on_page_load(|window, page| {
+                    if page.event() == PageLoadEvent::Finished {
+                        let _ = window.set_background_color(Some(Color(255, 255, 255, 255)));
+                    }
+                })
                 .on_navigation(|url| url.host_str() == Some(HOST))
                 .build()?;
             Ok(())

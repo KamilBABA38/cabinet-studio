@@ -1,0 +1,41 @@
+# 4. The Windows app is built with Tauri
+
+Date: 2026-12-23. Status: accepted. Replaces the part of [decision 1](0001-typescript-web-first.md)
+that planned Electron.
+
+## Decision
+
+`apps/desktop` puts the designer's page in a Windows program with Tauri 2. The page is drawn by
+WebView2, the Edge engine that is already part of Windows 10 and 11. `pnpm package` makes one
+installer that needs no admin rights.
+
+## Why
+
+- The installer is a few megabytes. Electron would add its own copy of Chromium, more than 100 MB, and
+  each of its security fixes would need a new release from us. Windows updates WebView2 itself.
+- It is the engine the app was made and tested in, so WebGL, WebGPU, printing and downloads behave as
+  in the browser.
+
+## How it stays safe
+
+- **The page has no native commands.** The program reads the two private files at start and hands
+  their text to the page. There is no list of allowed commands, because it is empty.
+- **The content security policy** in `tauri.conf.json` allows only the app itself, `dl.polyhaven.org`
+  for photos and one folder of `cdn.jsdelivr.net` for the denoiser. `e2e/desktop.spec.ts` runs the page
+  under the same policy.
+- **Private data cannot get in.** `vite build --mode desktop` replaces the two modules that read
+  `apps/designer/private/` and stops if any file from there is loaded. After that,
+  `src/check-private-data.js` searches the page and the finished program for every price and project on
+  this PC, and `pnpm package` deletes the installer if it finds one. Tauri's compression is off so that
+  the program can be searched; the installer compresses it anyway.
+
+## Do not change
+
+Saved projects belong to the identifier `com.cabinetstudio.desktop` and the address
+`https://tauri.localhost`. Changing `identifier` or `useHttpsScheme` makes the app start empty.
+
+## Consequences
+
+- Building needs Rust and the Microsoft C++ build tools. Using the app does not.
+- A PC without WebView2 needs the internet during installation.
+- The installer is not signed, so Windows shows a SmartScreen warning. There are no automatic updates.

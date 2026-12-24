@@ -59,7 +59,8 @@ Checked items below are in `apps/designer`.
 ## 6. Product
 
 - [ ] Accounts, cloud storage and teamwork
-- [ ] Windows desktop build with installer and updates
+- [x] Windows desktop build with installer
+- [ ] Automatic updates and a signed installer
 - [ ] Licensing and billing
 - [ ] Final name, brand and trademark check
 

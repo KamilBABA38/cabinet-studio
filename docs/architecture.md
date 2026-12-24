@@ -2,7 +2,8 @@
 
 There are two apps. `apps/designer` is the product and stands on its own: `core.js` keeps the project,
 draws the 2D views and calculates prices, and `view3d.js` draws 3D and photo renders from the same
-project. [Decision 3](decisions/0003-designer-as-main-app.md) explains why. The rest of this page
+project. [Decision 3](decisions/0003-designer-as-main-app.md) explains why. `apps/desktop` shows the
+same page in a Windows program ([decision 4](decisions/0004-tauri-desktop-app.md)). The rest of this page
 describes the typed packages and `apps/studio`, the first slice built on them.
 
 ## Layers

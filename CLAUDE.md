@@ -18,12 +18,16 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
   `src/linecraft.js`: LineCraft catalog.
 - The designer's interface is English. The owner sells in the USA and only uses LineCraft Cabinetry.
 - `apps/designer/private/` holds confidential partner prices and customer projects. Never commit,
-  print, publish or upload it, or a build, which contains it.
+  print, publish or upload it, or a `pnpm build` result, which contains it.
+- The Windows app ([decision 4](docs/decisions/0004-tauri-desktop-app.md)) uses `private-data.desktop.js`
+  and `seed.desktop.js` instead of the files without `.desktop`. A new outside address or a new kind of
+  resource in the page must be added to the policy in `apps/desktop/src-tauri/tauri.conf.json`.
 - Saved projects use `v: 4`. A format change needs a step in `migrate()` and a test with an old project.
 
 ## Commands
 
 - `pnpm dev`: run the designer at http://localhost:5173 (`pnpm dev:studio`: the first slice, port 5174)
+- `pnpm package`: build and check the Windows installer, in `apps/desktop/dist` (needs Rust, see README)
 - `pnpm check`: types, lint, format, package boundaries and unit tests, in parallel
 - `pnpm e2e`: browser tests against a production build (uses the installed Edge)
 - `pnpm fix`: apply lint fixes and formatting
