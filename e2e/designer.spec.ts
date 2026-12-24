@@ -209,9 +209,9 @@ test('a room with an angled wall can be drawn and furnished', async ({ page }) =
   await page.locator('[data-ui="win.w"]').press('Enter');
   await page.getByRole('button', { name: 'Add window' }).click();
   await clickPlan(page, 121, 96);
-  await page.getByLabel('To left corner').fill('12');
-  await page.getByLabel('To left corner').press('Enter');
-  await expect(page.getByLabel('To left corner')).toHaveValue('12"');
+  await page.getByLabel('Left to wall').fill('12');
+  await page.getByLabel('Left to wall').press('Enter');
+  await expect(page.getByLabel('Left to wall')).toHaveValue('12"');
   await expect(page.locator('#props').getByLabel('Width')).toHaveValue('30"');
 
   await page.getByPlaceholder('Search code').fill('B24');
@@ -590,6 +590,49 @@ test('a drag over the floor selects everything it touches, without moving the vi
   await expect(chosen).toHaveCount(1);
   await dragPlan(page, [60, 130], [60, 130], 'right');
   await expect(chosen).toHaveCount(0);
+});
+
+test('a selected item shows its gaps to the walls, and typing one moves it', async ({ page }) => {
+  const props = page.locator('#props');
+  const gap = (name: string) => props.getByLabel(name, { exact: true });
+  const lines = page.locator('#svg .gaps');
+  // The island looks at the back wall, so the left wall of the room is on its right.
+  await clickPlan(page, 75, 92);
+  await expect(gap('Right to wall')).toHaveValue('60"');
+  await expect(gap('Left to wall')).toHaveValue('66"');
+  await expect(gap('Back to wall')).toHaveValue('52"');
+  await expect(gap('Front to wall')).toHaveValue('74"');
+  for (const size of ['60"', '66"', '52"', '74"']) await expect(lines).toContainText(size);
+
+  // A window: along its wall, and up to the ceiling.
+  await page.keyboard.press('Escape');
+  await expect(lines).toHaveCount(0);
+  await clickPlan(page, -2, 78);
+  await expect(gap('Left to wall')).toHaveValue('58"');
+  await expect(gap('Right to wall')).toHaveValue('64"');
+  await expect(gap('Back to wall')).toHaveCount(0);
+  await gap('Right to wall').fill('60');
+  await gap('Right to wall').press('Enter');
+  await expect(gap('Left to wall')).toHaveValue('62"');
+  await gap('Top to ceiling').fill('12');
+  await gap('Top to ceiling').press('Enter');
+  await expect(gap('From floor')).toHaveValue('48"');
+  await page.getByRole('button', { name: 'Center between walls' }).click();
+  await expect(gap('Left to wall')).toHaveValue('61"');
+  await expect(gap('Right to wall')).toHaveValue('61"');
+
+  // More than there is does nothing.
+  await gap('Left to wall').fill('200');
+  await gap('Left to wall').press('Enter');
+  await expect(page.locator('#toast')).toContainText('There is only 122"');
+  await expect(gap('Left to wall')).toHaveValue('61"');
+
+  // The same lines in Elevations.
+  await openView(page, 'Elevations');
+  await page.getByRole('button', { name: 'Left', exact: true }).click();
+  await expect(lines).toContainText('61"');
+  await expect(lines).toContainText('48"');
+  await expect(lines).toContainText('12"');
 });
 
 test('a countertop is resized by dragging and by typing', async ({ page }) => {
@@ -1773,8 +1816,8 @@ test('a narrow walkway gives a warning until the island is moved away', async ({
   await page.getByLabel('Depth', { exact: true }).press('Enter');
   await placeAt(page, 'B24', 72, 12);
   await placeAt(page, 'B24', 72, 80);
-  await page.getByLabel('From back').fill('55.5');
-  await page.getByLabel('From back').press('Enter');
+  await page.getByLabel('Back to wall').fill('55.5');
+  await page.getByLabel('Back to wall').press('Enter');
   const warnings = page.locator('#props .clr');
   // The island is selected and shows its own warning; the plan marks the place, not in red.
   const text = 'Only 31 1/2" between B24 (1) and the island. You set 36" as the least.';
@@ -1786,7 +1829,7 @@ test('a narrow walkway gives a warning until the island is moved away', async ({
   await expect(page.locator('#svg .sel')).toHaveCount(0);
   await warnings.click();
   await expect(page.locator('#svg .sel')).toHaveCount(1);
-  await expect(page.getByLabel('From back')).toHaveValue('0"');
+  await expect(page.getByLabel('Back to wall')).toHaveValue('0"');
 
   await page.evaluate(() => {
     window.print = () => undefined;

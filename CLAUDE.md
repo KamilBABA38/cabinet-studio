@@ -27,6 +27,8 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
 - `src/moldings.js`: which fronts a molding runs along, its profile and mitres, and which cabinets
   hold an accessory; pure and unit-tested. A molding with `on` follows its cabinets. `cut` is
   what the user changed on it by dragging its ends.
+- `src/gaps.js`: the gaps from an item to the walls and to what stands next to it, seen from its front;
+  pure and unit-tested.
 - `src/doorstyles.js`: prices per door style and which cabinets stand in one piece; pure and
   unit-tested. An item with its own style has `color`; without it, it follows `P.style.color`. Ask
   `doorOf(item)` in `core.js`, never `P.style.color`, for the style of a cabinet or molding.

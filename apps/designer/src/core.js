@@ -6,6 +6,7 @@ import * as GR from './group.js';
 import { box, ext, sameRot, toWorld } from './geometry.js';
 import * as D from './doorstyles.js';
 import { LC_DATE, LC_REV, lineCraftItems } from './linecraft.js';
+import * as GAP from './gaps.js';
 import * as M from './moldings.js';
 import * as O from './outside.js';
 import { accessoryText, orderList } from './orderlist.js';
@@ -2064,6 +2065,9 @@ function overSVG() {
   }
   const i = sel(),
     T = i ? null : selTop();
+  const m = measured();
+  /* a window or door in place has its sizes outside the wall */
+  if (m && (m === ui.ghost || !OPEN.has(m.type))) s += gapSVG(m, (x, y) => toWorld(m, x, y), p);
   if (gripped())
     s += gripSVG(i, (x, y) => toWorld(i, x, y), p, { rot: i.rot, ends: !M.MOLDS[i.code]?.up });
   if (i?.type === 'top' && !ui.more.length)
@@ -2125,6 +2129,43 @@ function edges(i, x0, x1, y0, y1, k, sides) {
     v = at(x1 + 34 * p, my);
   return s + label(...u, fmt(x1 - x0), true) + label(...v, fmt(y1 - y0), true);
 }
+/* The gaps of the selected item, or of the one that is being placed, as lines with their size.
+   at(x, y): from its own measures to the drawing; p: inches per pixel; up: in an elevation */
+function gapSVG(i, at, p, up = false) {
+  const { wall } = gapsOf(i),
+    inWall = OPEN.has(i.type),
+    w = i.w / 2,
+    d = up ? i.h / 2 : i.d / 2,
+    /* in front of the cabinets, where nothing is written; in an elevation through its middle */
+    y = up ? 0 : d + (inWall ? 16 : 14) * p,
+    line = (k, a, b) => {
+      const g = wall[k];
+      if (g === null || g < 0.1) return '';
+      const [q, r] = [at(...a), at(...b)],
+        dx = r[0] - q[0],
+        dy = r[1] - q[1],
+        l = Math.hypot(dx, dy) || 1,
+        /* a short line at each end */
+        n = [(-dy / l) * 5 * p, (dx / l) * 5 * p],
+        tick = (e) => `M${e[0] - n[0]} ${e[1] - n[1]}L${e[0] + n[0]} ${e[1] + n[1]}`;
+      return `<path class="gap" d="M${q}L${r}${tick(q)}${tick(r)}"/>${label((q[0] + r[0]) / 2, (q[1] + r[1]) / 2, fmt(gap0(g)), false, p)}`;
+    };
+  let s = line('l', [-w, y], [-w - wall.l, y]) + line('r', [w, y], [w + wall.r, y]);
+  if (up) {
+    if (i.z > 0.1) {
+      wall.f = i.z;
+      s += line('f', [0, d], [0, d + i.z]);
+    }
+    if (i.z > 0.1 || inWall) s += line('t', [0, -d], [0, -d - wall.t]);
+  } else if (wall.b > 1)
+    s += line('b', [0, -d], [0, -d - wall.b]) + line('f', [0, d], [0, d + wall.f]);
+  return `<g class="gaps">${s}</g>`;
+}
+/* The one item whose gaps are shown */
+const measured = () => {
+  const i = ui.ghost || (ui.more.length ? null : sel());
+  return i && !M.isMold(i) && !ui.tool ? i : null;
+};
 /* The selected molding, while its ends can be dragged */
 const gripped = () => {
   const i = sel();
@@ -2492,6 +2533,12 @@ function drawElev() {
     i = gripped();
   if (!s || !f) return;
   let h = elevSVG(f);
+  const m = measured();
+  if (m && sameRot(m.rot, f.rot) && (OPEN.has(m.type) ? opensOn(f).includes(m) : touches(m, f))) {
+    const x = G.along(f, m.x, m.y),
+      y = f.h - m.z - m.h / 2;
+    h += gapSVG(m, (a, b) => [x + a, y + b], 1 / s.getScreenCTM().a, true);
+  }
   if (i && s.querySelector(`.mold[data-id="${CSS.escape(i.id)}"]`)) {
     const x = G.along(f, i.x, i.y),
       y = f.h - i.z - i.h / 2;
@@ -2905,7 +2952,7 @@ function renderMain() {
       (f) =>
         `<button data-act="wall" data-v="${f.key}" class="${r === f ? 'on' : ''}">${wallName(f, F)}</button>`,
     ).join('')}</div>`;
-    if (gripped()) drawElev();
+    if (sel()) drawElev();
   } else if (ui.view === '3d') {
     if (!$('#gl'))
       m.innerHTML = `<div id="gl"></div><div id="views" role="region" aria-label="Saved views"></div><div class="float tl">${[
@@ -3180,7 +3227,7 @@ function drawPlan() {
                 ? 'Drag one of them to move them all. Shift+click: add or take out one. Delete: remove all. Esc: done.'
                 : L(
                     'Soldan dolap seç, plana tıkla. Taşı: sürükle. R: döndür. Delete: sil. Ctrl+D: çoğalt.',
-                    'Pick a cabinet, click the plan. Drag it to move it. Drag over the floor or Shift+click: select several. Right drag: move the view. R: rotate. Delete: remove.',
+                    'Drag a cabinet to move it. Drag over the floor: select several. Right drag: move the view. R: rotate. Delete: remove.',
                   );
 }
 /* Exact length and angle for the wall being drawn */
@@ -3229,12 +3276,10 @@ function renderProps() {
   if (i && ui.more.length) h = groupProps(bad);
   else if (i && M.isMold(i)) h = moldProps(i);
   else if (i) {
-    const b = box(i),
-      F = faces(),
+    const F = faces(),
       on = OPEN.has(i.type)
         ? G.hostOf(i, F)
         : F.find((f) => sameRot(f.rot, i.rot) && touches(i, f)),
-      on2 = on && G.span(i, on),
       same = isCab(i)
         ? activeCat().items.filter((c) => c.type === i.type)
         : (i.src === 'app' ? APPL : OPENS).filter((c) => c.type === i.type);
@@ -3252,13 +3297,13 @@ function renderProps() {
       : ''
   }
   ${i.type === 'top' ? len('Length', 'w', i.w, 'iset') + len('Depth', 'd', i.d, 'iset') + len('Thickness', 'h', i.h, 'iset') : isCab(i) && !CUT.has(i.type) ? `<span>${L('Ölçü', 'Size')}</span><div>${fmt(i.w)} × ${fmt(i.h)} × ${fmt(i.d)}</div>` : len(L('Genişlik', 'Width'), 'w', i.w, 'iset') + len(L('Yükseklik', 'Height'), 'h', i.h, 'iset') + (OPEN.has(i.type) ? '' : len(L('Derinlik', 'Depth'), 'd', i.d, 'iset'))}
-  ${OPEN.has(i.type) || i.rot % 90 ? '' : len(L('Soldan', 'From left'), 'px', b.x0, 'iset') + len(L('Arkadan', 'From back'), 'py', b.y0, 'iset')}${on && (OPEN.has(i.type) || !simple()) ? len('To left corner', 'sl', on2.s0, 'iset') + len('To right corner', 'sr', on.len - on2.s1, 'iset') : ''}${len(L('Yerden', 'From floor'), 'z', i.z, 'iset')}${OPEN.has(i.type) ? `<span>Top at</span><div>${fmt(topOf(i))}</div>` : !simple() || i.rot % 90 ? `<span>Turned</span><input data-iset="rot" data-k="deg" aria-label="Turned" value="${Math.round(i.rot * 10) / 10}°">` : ''}
+  ${gapRows(i)}${len(L('Yerden', 'From floor'), 'z', i.z, 'iset')}${OPEN.has(i.type) ? `<span>Top at</span><div>${fmt(topOf(i))}</div>` : !simple() || i.rot % 90 ? `<span>Turned</span><input data-iset="rot" data-k="deg" aria-label="Turned" value="${Math.round(i.rot * 10) / 10}°">` : ''}
   ${hingeKind(i) ? `<span>${hingeKind(i) === 'blind' ? L('Kör taraf', 'Blind side') : L('Menteşe', 'Hinge')}</span><select data-iset="hinge" aria-label="hinge">${opt('L', L('Sol', 'Left'), i.hinge)}${opt('R', L('Sağ', 'Right'), i.hinge)}</select>` : ''}
   ${i.type === 'door' ? `<span>Opens</span><select data-iset="swing" aria-label="Opens">${opt('', 'Into the room', i.swing || '')}${opt('out', 'Out of the room', i.swing || '')}${opt('slide', 'Slides', i.swing || '')}</select>${i.swing === 'slide' ? '' : `<span>Hinge side</span><select data-iset="hinge" aria-label="Hinge side">${opt('L', 'Left', i.hinge || 'L')}${opt('R', 'Right', i.hinge || 'L')}</select>`}` : ''}
   ${isCab(i) ? `<span>Door style</span>${doorSel(i, 'Same as kitchen')}` : ''}
   ${OPEN.has(i.type) || i.type === 'top' ? '' : `<span>${L('Özel fiyat $', 'Price override $')}</span><input data-iset="price" data-k="price" inputmode="decimal" placeholder="${isCab(i) ? L('katalogdan', 'from catalog') : '0'}" value="${i.price ?? ''}">`}
-  ${isCab(i) ? `<span>${L('Not', 'Note')}</span><input data-iset="note" value="${esc(i.note)}">` : ''}</div>${doorRow(i)}
-  <div class="row" style="margin-top:14px"><button data-act="rot">${L('Döndür', 'Rotate')}</button><button data-act="dup">${L('Çoğalt', 'Duplicate')}</button><button class="dan" data-act="del">${L('Sil', 'Delete')}</button></div>${touchBtn(i)}</section>${viewProps(i, on, F)}${accProps(i)}${topProps(i)}`;
+  ${isCab(i) ? `<span>${L('Not', 'Note')}</span><input data-iset="note" value="${esc(i.note)}">` : ''}</div><p class="mut" style="font-size:12.5px;margin:8px 0 0">Left and right are as you see it from the front. Type a gap to move it.</p>${doorRow(i)}
+  <div class="row" style="margin-top:14px">${centerBtn(i)}<button data-act="rot">${L('Döndür', 'Rotate')}</button><button data-act="dup">${L('Çoğalt', 'Duplicate')}</button><button class="dan" data-act="del">${L('Sil', 'Delete')}</button></div>${touchBtn(i)}</section>${viewProps(i, on, F)}${accProps(i)}${topProps(i)}`;
   } else if (!h) {
     const R = P.room;
     h = `${bad.size ? `<div class="warn">${L(`${bad.size} parça çakışıyor ya da odaya sığmıyor. Planda kırmızı görünüyorlar.`, `${bad.size} items overlap or do not fit. They are red on the plan.`)}</div>` : ''}${warnProps()}
@@ -3299,6 +3344,70 @@ function groupProps(bad) {
       : ''
   }${fixed ? `<div class="note" style="margin-top:12px">${fixed === 1 ? 'The window, door or opening stays' : `The ${fixed} windows, doors and openings stay`} where ${fixed === 1 ? 'it is' : 'they are'} in the wall.</div>` : ''}<div class="row" style="margin-top:14px"><button data-act="dup">Duplicate</button><button data-act="unpick">Clear selection</button><button class="dan" data-act="del">Delete all ${a.length}</button></div></section>`;
 }
+/* The gaps of an item: to the walls (l, r, b, f), to the ceiling (t) and to what stands beside it */
+function gapsOf(i) {
+  const F = faces(),
+    inWall = OPEN.has(i.type),
+    host = inWall && G.hostOf(i, F),
+    beside = inWall
+      ? host
+        ? opensOn(host, F)
+        : []
+      : P.items.filter(
+          (q) => !M.isMold(q) && !OPEN.has(q.type) && (q.type === 'top') === (i.type === 'top'),
+        );
+  return {
+    wall: { ...GAP.wallGaps(i, F, inWall), t: P.room.h - topOf(i) },
+    next: GAP.nextTo(
+      i,
+      beside.filter((q) => q.id !== i.id && zHit(q, i)),
+    ),
+  };
+}
+const gap0 = (v) => (Math.abs(v) < 0.03 ? 0 : v);
+/* Typing one of these moves the item */
+function gapRows(i) {
+  const { wall, next } = gapsOf(i),
+    row = (k, label) => (wall[k] === null ? '' : len(label, 'gap.' + k, gap0(wall[k]), 'iset')),
+    /* not when they touch */
+    beside = (k, label) =>
+      next[k]?.gap > 0.05 && !(wall[k] !== null && wall[k] < next[k].gap)
+        ? len(`${label} to ${next[k].i.code}`, 'next.' + k, next[k].gap, 'iset')
+        : '';
+  return (
+    row('l', 'Left to wall') +
+    beside('l', 'Left') +
+    row('r', 'Right to wall') +
+    beside('r', 'Right') +
+    row('b', 'Back to wall') +
+    (wall.b === null || wall.b > 1 ? row('f', 'Front to wall') : '') +
+    (i.z > 0 || OPEN.has(i.type) ? row('t', 'Top to ceiling') : '')
+  );
+}
+/* Moves item i so that the gap named k ('gap.l', 'next.r' ...) becomes v. Returns why it cannot. */
+function setGap(i, k, v) {
+  const { wall, next } = gapsOf(i),
+    [what, side] = k.split('.');
+  if (side === 't') {
+    if (v > P.room.h - i.h)
+      return `The most is ${fmt(P.room.h - i.h)}: then it stands on the floor.`;
+    i.z = P.room.h - i.h - v;
+    return '';
+  }
+  const now = what === 'gap' ? wall[side] : next[side]?.gap,
+    rest = wall[GAP.OTHER[side]];
+  if (now == null) return 'There is nothing to measure to on this side.';
+  if (rest !== null && v > now + rest + 0.01)
+    return `There is only ${fmt(now + Math.max(0, rest))} of room here.`;
+  Object.assign(i, GAP.moved(i, side, now, v));
+  return '';
+}
+const centerBtn = (i) => {
+  const { l, r } = gapsOf(i).wall;
+  return l !== null && r !== null && Math.abs(l - r) > 0.05
+    ? '<button data-act="center" title="The same gap to the wall on the left and on the right">Center between walls</button>'
+    : '';
+};
 const touchBtn = (i) =>
   isCab(i) || i.src === 'app'
     ? '<div class="row" style="margin-top:8px"><button data-act="touching" title="The whole row or island">Select touching cabinets</button></div>'
@@ -4661,6 +4770,14 @@ const ACT = {
     ui.sel = null;
     render();
   },
+  center() {
+    const i = sel();
+    if (!i) return;
+    const { l, r } = gapsOf(i).wall;
+    if (l === null || r === null) return;
+    Object.assign(i, GAP.moved(i, 'l', l, (l + r) / 2));
+    commit();
+  },
   /* The same as a right-click on the molding */
   moldsize() {
     const i = sel();
@@ -5799,13 +5916,12 @@ document.addEventListener('change', (e) => {
     }
     /* from now on this molding is as the user set it */
     if (M.isMold(i)) setLoose(i);
-    if (d.iset === 'sl' || d.iset === 'sr') {
-      const f = OPEN.has(i.type)
-        ? G.hostOf(i, faces())
-        : faces().find((q) => sameRot(q.rot, i.rot) && touches(i, q));
-      if (f) {
-        const s = d.iset === 'sl' ? v + i.w / 2 : f.len - v - i.w / 2;
-        [i.x, i.y] = G.at(f, s, G.off(f, i.x, i.y));
+    if (/^(gap|next)\./.test(d.iset)) {
+      const why = setGap(i, d.iset, v);
+      if (why) {
+        toast(why);
+        renderProps();
+        return;
       }
     } else if (d.iset === 'px') i.x += v - box(i).x0;
     else if (d.iset === 'py') i.y += v - box(i).y0;

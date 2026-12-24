@@ -829,6 +829,16 @@ section + section {
   stroke: var(--blue);
   stroke-width: 2.4;
 }
+/* From the selected item to the walls */
+.gaps {
+  pointer-events: none;
+}
+.gap {
+  fill: none;
+  stroke: var(--blue);
+  stroke-width: 1.4;
+  vector-effect: non-scaling-stroke;
+}
 .tsel {
   fill: color-mix(in srgb, var(--blue) 12%, transparent);
   stroke: var(--blue);
