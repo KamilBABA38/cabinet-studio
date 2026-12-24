@@ -13,6 +13,7 @@ import { chance, tileOf } from './tiles.js';
 import { returnBoards } from './returnpanel.js';
 import { areaOf, minus } from './connect.js';
 import { edgeProfile, edgeSides, edgeStrips } from './edges.js';
+import { FLAT, legPieces } from './waterfall.js';
 import { BOARD, pins, reach, side } from './dovetail.js';
 import { fbm, noise } from './noise.js';
 import { STAINS, isStain, isWoodHood } from './woodhoods.js';
@@ -2058,7 +2059,7 @@ function THREEv() {
   const openAt =
     (y, own) =>
     ([X, Y]) =>
-      GEO.inRoom(K.P.room, X, Y, 0.3) &&
+      GEO.noRoomWall(K.P.room, X, Y, 0.3) &&
       /* in a wall, or right at it */
       !F.some((f) => {
         const o = GEO.off(f, X, Y);
@@ -2203,6 +2204,62 @@ function THREEv() {
       e = ease;
     prism(stone, whole, -D, j.z0);
     prism(stone, whole, j.z1, D);
+    /* the shape of the countertop's edge turns the corner and goes down to the floor */
+    const free = openAt(j.top - j.th, []),
+      kinds = [
+        [j.first, j.z0, -1],
+        [j.last, j.z1, 1],
+      ].map(([q, z, f]) =>
+        Math.abs(z - f * D) < 0.05 && free(K.toWorld(i, -s * (W + 0.5), z + f * 0.5))
+          ? K.edgeOf(q.item)
+          : null,
+      );
+    if (kinds.some((k) => k && k !== 'eased')) {
+      const [p0, p1] = kinds.map((k) => (k ? edgeProfile(k, j.th) : FLAT(j.th))),
+        all = legPieces({ w: i.w, h: H, th: j.th, z0: j.z0, z1: j.z1, p0, p1 });
+      for (const [part, m] of [
+        ['top', cntOf(j.end.item)],
+        ['leg', stone],
+        ['seam', mats.seam],
+      ]) {
+        const V = [],
+          N = [],
+          U = [],
+          S = m.userData.s || [48, 48];
+        for (const { p, n, m: n2 } of all.filter((q) => q.part === part)) {
+          const c = (a, b) => [
+              a[1] * b[2] - a[2] * b[1],
+              a[2] * b[0] - a[0] * b[2],
+              a[0] * b[1] - a[1] * b[0],
+            ],
+            to = (a, b) => a.map((v, k) => v - b[k]),
+            x = c(to(p[3], p[0]), to(p[2], p[1])),
+            /* mirrored when the outside is on the left */
+            turn = (x[0] * n[0] + x[1] * n[1] + x[2] * n[2]) * s < 0;
+          for (const k of turn ? [0, 2, 1, 1, 2, 3] : [0, 1, 2, 1, 3, 2]) {
+            const [o, y, z] = p[k],
+              v = k < 2 ? n : n2;
+            V.push(s * o, y, z);
+            N.push(s * v[0], v[1], v[2]);
+            if (Math.max(v[0], v[1]) > 0.5) {
+              const [X, Z] = K.toWorld(i, s * (o + H - y), z);
+              U.push(X / S[0], Z / S[1]);
+            } else {
+              const [X, Z] = K.toWorld(i, s * o, z);
+              U.push((X + Z) / S[0], (y + i.z) / S[1]);
+            }
+          }
+        }
+        const q = new T.BufferGeometry();
+        q.setAttribute('position', new T.Float32BufferAttribute(V, 3));
+        q.setAttribute('normal', new T.Float32BufferAttribute(N, 3));
+        q.setAttribute('uv', new T.Float32BufferAttribute(U, 2));
+        const e = new T.Mesh(q, m);
+        e.castShadow = e.receiveShadow = part !== 'seam';
+        g.add(e);
+      }
+      return g;
+    }
     prism(
       stone,
       [
@@ -2418,7 +2475,7 @@ function THREEv() {
           /* rounded edges only where they can be seen: not at the wall or at the next strip */
           ([X, Y]) =>
             GEO.off(f, X, Y) > 0 &&
-            GEO.inRoom(K.P.room, X, Y, 0.3) &&
+            GEO.noRoomWall(K.P.room, X, Y, 0.3) &&
             !strips.some((q) => inPoly(q, X, Y)),
         );
         continue;

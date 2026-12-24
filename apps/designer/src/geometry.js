@@ -929,5 +929,13 @@ export const inRoom = (R, x, y, m = 0) =>
   R.pts
     ? inside(R.pts, x, y) && edgeDist(R.pts, x, y) >= m
     : x >= m && y >= m && x <= R.w - m && y <= R.d - m;
+/* The room does not end in a wall here. An open side of it is no wall, and the outline that belongs to
+   drawn walls has none of its own: those walls are asked themselves. */
+export function noRoomWall(R, x, y, m = 0) {
+  if (R.free || inRoom(R, x, y, m)) return true;
+  if (!R.pts) return false;
+  const far = R.pts.map((a, i) => segDist(a, R.pts[(i + 1) % R.pts.length], x, y));
+  return !!R.pts[far.indexOf(Math.min(...far))].open;
+}
 /* No wall stands between two points */
 export const sees = (F, a, b) => !F.some((f) => !f.open && !(f.h < 60) && cross(a, b, f.a, f.b));

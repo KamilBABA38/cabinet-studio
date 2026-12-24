@@ -1,7 +1,8 @@
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { cosd, faces, sind } from './geometry.js';
-import { barTop, joint, nearestEnd, standAt } from './waterfall.js';
+import { EDGES, edgeProfile } from './edges.js';
+import { barTop, FLAT, joint, legPieces, nearestEnd, standAt } from './waterfall.js';
 
 /* the right end of a countertop that is turned by rot around (0, 0) */
 const end = (rot, len = 25.5, at = 40) => {
@@ -26,6 +27,61 @@ describe('a waterfall side', () => {
         expect(j.z1).toBeCloseTo(12.75, 6);
       }),
     );
+  });
+  it('joins all ends in line that touch each other, as at two rows back to back', () => {
+    const one = end(0, 25.5),
+      two = end(0, 24),
+      by = (e, y) => ({ ...e, a: [e.a[0], e.a[1] + y], b: [e.b[0], e.b[1] + y] }),
+      ends = [by(one, -12.75), by(two, 12)],
+      f = { x: 40.75, y: -0.75, rot: 0, w: 1.5, d: 49.5, z: 0, h: 36 };
+    const j = joint(f, ends);
+    expect(j.z0).toBeCloseTo(-24.75, 6);
+    expect(j.z1).toBeCloseTo(24.75, 6);
+    expect([j.first, j.last]).toEqual(ends);
+    /* not one behind a gap, and not a lower one */
+    expect(joint(f, [ends[0], by(two, 13)]).z1).toBeCloseTo(0.75, 6);
+    expect(joint(f, [ends[0], { ...ends[1], top: 35 }]).z1).toBeCloseTo(0.75, 6);
+  });
+  it('has the shape of the edge from the countertop down to the floor, without a gap', () => {
+    for (const kind of Object.keys(EDGES)) {
+      const th = 1.5,
+        p = edgeProfile(kind, th),
+        all = legPieces({ w: 2, h: 36, th, z0: -12, z1: 12, p0: p, p1: FLAT(th) }),
+        stone = all.filter((q) => q.part !== 'seam'),
+        key = (q) => q.map((v) => Math.round(v * 1e4) / 1e4 + 0).join(),
+        sides = new Map();
+      /* at the floor it is as far in as the edge of the countertop at the same depth */
+      for (const [far, deep] of p) {
+        const at = stone.some((q) =>
+          q.p.some(
+            ([x, y, z]) =>
+              y === 0 &&
+              Math.abs(x - (1 - (deep * 2) / th)) < 1e-9 &&
+              Math.abs(z + 12 - far) < 1e-9,
+          ),
+        );
+        expect(at, kind).toBe(true);
+      }
+      /* open only at the floor and where the countertop goes on */
+      for (const {
+        p: [a, b, c, d],
+      } of stone)
+        for (const [q, r] of [
+          [a, b],
+          [b, d],
+          [d, c],
+          [c, a],
+        ]) {
+          if (key(q) === key(r)) continue;
+          const k = [key(q), key(r)].sort().join('|');
+          sides.set(k, [...(sides.get(k) ?? []), [q, r]]);
+        }
+      for (const [k, list] of sides) {
+        const rim = [0, 1].some((n) => list[0].every((q) => Math.abs(q[n] - (n ? 0 : -1)) < 1e-9));
+        if (!rim) expect(list.length, `${kind} ${k}`).toBe(2);
+      }
+      for (const q of all) expect(Math.hypot(...q.n)).toBeCloseTo(1, 6);
+    }
   });
   it('also joins the other end, with its outside on the other side', () => {
     const e = { ...end(180), rot: 0 },

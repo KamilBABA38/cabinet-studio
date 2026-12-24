@@ -13,6 +13,7 @@ import {
   floorArea,
   hostOf,
   inRoom,
+  noRoomWall,
   inside,
   isRect,
   joinWalls,
@@ -264,6 +265,22 @@ describe('placing', () => {
     expect(f.key).toBe('s3');
     expect(span(w, f).s0).toBeGreaterThanOrEqual(0);
     expect(span(w, f).s1).toBeLessThanOrEqual(f.len);
+  });
+
+  it('has no wall at an open side of a room, and none at all around the floor of drawn walls', () => {
+    const pts = [
+        { x: 0, y: 0 },
+        { x: 100, y: 0, open: true },
+        { x: 100, y: 80 },
+        { x: 0, y: 80 },
+      ],
+      room = { w: 100, d: 80, h: 96, pts };
+    expect(noRoomWall(room, 50, 40, 0.3)).toBe(true);
+    expect(noRoomWall(room, 50, -0.5, 0.3)).toBe(false);
+    expect(noRoomWall(room, 100.5, 40, 0.3)).toBe(true);
+    expect(noRoomWall({ w: 100, d: 80, h: 96 }, 100.5, 40, 0.3)).toBe(false);
+    /* an island that stands past the largest floor */
+    expect(noRoomWall({ ...room, free: true }, 50, -0.5, 0.3)).toBe(true);
   });
 
   it('knows what is outside an L-shaped room', () => {
