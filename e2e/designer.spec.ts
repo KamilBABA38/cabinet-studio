@@ -2555,7 +2555,7 @@ test('a photo can be stopped and started again', async ({ page }) => {
 
   await page.getByRole('button', { name: 'Render', exact: true }).click();
   // Another choice starts the photo anew.
-  await page.getByLabel('Light').selectOption('night');
+  await page.getByLabel('Light', { exact: true }).selectOption('night');
   await expect(page.locator('#pts')).toContainText('Done', { timeout: PHOTO_TIME });
 });
 
