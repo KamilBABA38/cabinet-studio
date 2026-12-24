@@ -27,6 +27,8 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 - [x] Rooms of any shape: L, U, open plan, angled walls, inner walls with thickness
 - [x] Half walls, wall openings without a door
 - [x] Doors and windows of any size, placed exactly from either corner, sill height
+- [x] Walls connect to each other; rooms with one, two or three walls, each with its own elevation
+- [x] Walls drawn outside the room have their own floor
 - [ ] Pass-throughs, niches, arches; door and window types, door swing
 - [ ] Soffits, beams, columns, stairs, sloped ceilings
 - [ ] Plumbing, electrical and gas marks, and reserved areas
@@ -43,9 +45,12 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 
 - [x] Overhang and thickness, separate pieces of any size, material per cabinet or piece
 - [x] Countertop, tile and floor from the user's own photo
+- [x] Click a countertop and drag its sides, or type its size
+- [x] Crown, light rail, toe kick, base and other moldings placed in the design, edited per run
+- [x] Trays, trash bins and glass racks placed in cabinets
 - [ ] Countertops with their own shape: corners, radius, notches, joints, waterfall ends
 - [ ] Edge profiles, thickness, sink and cooktop cut-outs, supports; price per material
-- [ ] Crown, light rail, base and stacked mouldings that can be edited per run
+- [ ] Stacked moldings
 - [ ] Backsplash and floor tile layouts per wall or area
 
 ## 4. Drawings to hand over

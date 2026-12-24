@@ -19,6 +19,8 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
 - The designer's interface is English. The owner sells in the USA and only uses LineCraft Cabinetry.
 - `apps/designer/private/` holds confidential partner prices and customer projects. Never commit,
   print, publish or upload it, or a `pnpm build` result, which contains it.
+- `src/moldings.js`: which fronts a molding runs along, its profile and mitres, and which cabinets
+  hold an accessory; pure and unit-tested. A molding with `on` follows its cabinets.
 - `src/geometry.js`: walls at any angle and snapping, pure and unit-tested. `src/materials.js`: the
   user's countertops, tiles and floors made from photos (IndexedDB, shared by all projects).
 - Colours in `styles.css` and in drawings are CSS variables with a light and a dark value; print is

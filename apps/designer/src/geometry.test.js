@@ -6,16 +6,21 @@ import {
   box,
   clockwise,
   cornerAngle,
+  extendOutline,
   faces,
   floorArea,
   hostOf,
   inRoom,
   inside,
   isRect,
+  joinWalls,
+  openEnds,
+  openRoom,
   outline,
   outOfRoom,
   overlap,
   pushSide,
+  pushWall,
   reattach,
   sameRot,
   setAngle,
@@ -24,9 +29,13 @@ import {
   snapItem,
   span,
   splitSide,
+  stretchWall,
   tangled,
+  teesOn,
   toWorld,
   touching,
+  wallFloors,
+  wallQuad,
 } from './geometry.js';
 
 const rect = (w = 144, d = 120) => ({ room: { w, d, h: 96 }, walls: [], items: [] });
@@ -277,5 +286,213 @@ describe('drawing a wall', () => {
   it('lines up with the first corner and stops at other walls', () => {
     expect(aim({ x: 100, y: 80 }, 2, 81, { step: 90, guides: [{ x: 0, y: 0 }] }).x).toBeCloseTo(0);
     expect(aim({ x: 60, y: 0 }, 61, 118, { step: 90, F: faces(rect()) }).y).toBeCloseTo(120);
+  });
+});
+
+const inner = (id, ax, ay, bx, by, t = 4.5) => ({ id, ax, ay, bx, by, t, h: null });
+const seg = (f) => [f.a.x, f.a.y, f.b.x, f.b.y].map((v) => Math.round(v * 1e3) / 1e3);
+const withWalls = (...walls) => ({ ...rect(200, 200), walls });
+
+describe('inner walls that are connected', () => {
+  it('meet in one clean corner, whichever way they were drawn', () => {
+    const a = inner('a', 50, 100, 50, 50),
+      b = inner('b', 50, 50, 120, 50);
+    for (const [p, q] of [
+      [a, b],
+      [inner('a', 50, 50, 50, 100), b],
+      [a, inner('b', 120, 50, 50, 50)],
+    ]) {
+      const F = faces(withWalls(p, q)).filter((f) => f.wall),
+        all = F.map(seg);
+      /* the inside corner is at 52.25, 52.25 and the outside one at 47.75, 47.75 */
+      for (const c of [52.25, 47.75])
+        expect(
+          all.filter((s) => (s[0] === c && s[1] === c) || (s[2] === c && s[3] === c)),
+        ).toHaveLength(2);
+    }
+  });
+  it('keep a wall alone exactly as it was', () => {
+    expect(wallQuad(inner('a', 0, 0, 40, 0))).toEqual([
+      [0, -2.25],
+      [40, -2.25],
+      [40, 2.25],
+      [0, 2.25],
+    ]);
+  });
+  it('share the same corner points at any angle', async () => {
+    await fc.assert(
+      fc.property(
+        /* sharper corners are cut off, so that they do not grow a spike */
+        fc.integer({ min: 40, max: 320 }),
+        fc.integer({ min: 0, max: 359 }),
+        fc.constantFrom(3, 4.5, 6),
+        (turn, rot, t) => {
+          fc.pre(Math.abs(turn - 180) > (t === 4.5 ? 3 : 15));
+          const dir = (d, l) => [
+              Math.cos((d * Math.PI) / 180) * l,
+              Math.sin((d * Math.PI) / 180) * l,
+            ],
+            [x, y] = dir(rot, 90),
+            [u, v] = dir(rot + turn, 90),
+            W = [inner('a', 0, 0, x, y), inner('b', 0, 0, u, v, t)],
+            A = wallQuad(W[0], W),
+            B = wallQuad(W[1], W),
+            far = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+          expect(far(A[3], B[0])).toBeLessThan(1e-6);
+          expect(far(A[0], B[3])).toBeLessThan(1e-6);
+        },
+      ),
+    );
+  });
+  it('close a small gap and keep both directions', () => {
+    const W = [inner('a', 50, 120, 50, 52), inner('b', 53, 50, 140, 50)];
+    joinWalls(W, ['b']);
+    expect([W[0].bx, W[0].by, W[1].ax, W[1].ay]).toEqual([50, 50, 50, 50]);
+    expect([W[0].ax, W[1].by]).toEqual([50, 50]);
+  });
+  it('run up to the side of another wall, and leave far walls alone', () => {
+    const W = [
+      inner('a', 0, 100, 200, 100),
+      inner('b', 80, 20, 80, 95),
+      inner('c', 150, 20, 150, 80),
+    ];
+    joinWalls(W, ['b', 'c']);
+    expect(W[1].by).toBe(97.75);
+    expect(W[2].by).toBe(80);
+    expect(teesOn(W, 'a').map((q) => q.w.id)).toEqual(['b']);
+  });
+  it('stay connected when one of them moves', () => {
+    const W = [
+      inner('a', 0, 100, 100, 100),
+      inner('b', 100, 100, 100, 180),
+      inner('c', 40, 20, 40, 97.75),
+    ];
+    pushWall(W, 'a', -10);
+    expect([W[0].ay, W[0].by, W[1].ax, W[1].ay, W[1].by, W[2].by]).toEqual([
+      90, 90, 100, 90, 180, 87.75,
+    ]);
+  });
+  it('move along when a wall gets a new length', () => {
+    const W = [
+      inner('a', 0, 0, 100, 0),
+      inner('b', 100, 0, 100, 80),
+      inner('c', 100, 80, 60, 80),
+      inner('d', 0, 0, 0, 50),
+    ];
+    stretchWall(W, 'a', 120);
+    expect([W[0].bx, W[1].ax, W[1].bx, W[2].ax, W[2].bx, W[3].bx]).toEqual([
+      120, 120, 120, 120, 80, 0,
+    ]);
+  });
+});
+
+describe('rooms with one, two or three walls', () => {
+  const pts = (...p) => p.map(([x, y]) => ({ x, y }));
+  const solid = (p) => faces({ room: { pts: p, h: 96 }, walls: [] }).filter((f) => !f.open);
+  it('has one face for every wall that was drawn', async () => {
+    await fc.assert(
+      fc.property(
+        fc.constantFrom(
+          [
+            [0, 0],
+            [150, 0],
+          ],
+          [
+            [150, 0],
+            [0, 0],
+          ],
+          [
+            [0, 0],
+            [0, 90],
+          ],
+          [
+            [0, 90],
+            [0, 0],
+          ],
+        ),
+        fc.constantFrom(
+          [],
+          [[150, 90]],
+          [
+            [150, 90],
+            [0, 90],
+          ],
+        ),
+        (one, more) => {
+          const horizontal = one[0][1] === one[1][1] && one[1][0] === 150,
+            line = horizontal ? [...one, ...more] : one,
+            room = openRoom(pts(...line));
+          expect(tangled(room)).toBe(false);
+          expect(floorArea({ pts: room })).toBeGreaterThan(5000);
+          expect(solid(room)).toHaveLength(line.length - 1);
+        },
+      ),
+    );
+  });
+  it('gives two walls the whole floor between them', () => {
+    expect(floorArea({ pts: openRoom(pts([0, 120], [0, 0], [150, 0])) })).toBe(150 * 120);
+  });
+  it('goes on from either open end and closes the room', () => {
+    const room = openRoom(pts([0, 120], [0, 0], [150, 0])),
+      E = openEnds(room);
+    expect(E.map((e) => [e.x, e.y]).sort()).toEqual([
+      [0, 120],
+      [150, 0],
+    ]);
+    const from = (p, x, y) => openEnds(p).find((e) => e.x === x && e.y === y),
+      three = extendOutline(room, from(room, 150, 0), pts([150, 120]));
+    expect(solid(three)).toHaveLength(3);
+    expect(floorArea({ pts: three })).toBe(150 * 120);
+    const other = extendOutline(room, from(room, 0, 120), pts([150, 120]));
+    expect(solid(other)).toHaveLength(3);
+    const all = extendOutline(three, from(three, 0, 120), pts([150, 120]));
+    expect(all.some((q) => q.open)).toBe(false);
+    expect(solid(all)).toHaveLength(4);
+  });
+  it('refuses to go on across its own walls', () => {
+    const room = openRoom(pts([0, 120], [0, 0], [150, 0])),
+      e = openEnds(room).find((q) => q.x === 150);
+    expect(extendOutline(room, e, pts([75, 60], [75, -60]))).toBeNull();
+  });
+});
+
+describe('floors of walls outside the room', () => {
+  it('gives every wall outside the room a floor, and none to walls inside it', () => {
+    expect(wallFloors(withWalls(inner('a', 50, 50, 120, 50)))).toHaveLength(0);
+    const [f] = wallFloors(withWalls(inner('a', 300, 0, 400, 0)));
+    expect(floorArea({ pts: f })).toBe(100 * 120);
+  });
+  it('gives connected walls one floor, in whatever order they were drawn', () => {
+    const W = [
+      inner('b', 300, 0, 430, 0),
+      inner('c', 430, 100, 430, 0),
+      inner('a', 300, 100, 300, 0),
+    ];
+    const F = wallFloors(withWalls(...W));
+    expect(F).toHaveLength(1);
+    expect(floorArea({ pts: F[0] })).toBe(130 * 100);
+    expect(F[0].filter((q) => q.open)).toHaveLength(1);
+    const L = wallFloors(withWalls(W[0], W[2]));
+    expect(floorArea({ pts: L[0] })).toBe(130 * 100);
+  });
+  it('closes a second room', () => {
+    const F = wallFloors(
+      withWalls(
+        inner('a', 300, 0, 400, 0),
+        inner('b', 400, 0, 400, 90),
+        inner('c', 400, 90, 300, 90),
+        inner('d', 300, 90, 300, 0),
+      ),
+    );
+    expect(F).toHaveLength(1);
+    expect(F[0].some((q) => q.open)).toBe(false);
+    expect(floorArea({ pts: F[0] })).toBe(9000);
+  });
+  it('puts the floor on the side of the cabinets', () => {
+    const P = {
+      ...withWalls(inner('a', 300, 0, 400, 0)),
+      items: [cab({ x: 350, y: -14, rot: 180 })],
+    };
+    expect(wallFloors(P)[0].some((q) => q.y < -100)).toBe(true);
   });
 });

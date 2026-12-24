@@ -1,0 +1,192 @@
+import * as fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import {
+  MOLDS,
+  accessoryBoxes,
+  alongRun,
+  covers,
+  follow,
+  frontEdges,
+  holds,
+  moldLength,
+  moldingRuns,
+  nearestRun,
+  pieces,
+  profile,
+  sameSpot,
+  sweep,
+  uprightAt,
+} from './moldings.js';
+import { toWorld } from './geometry.js';
+
+let n = 0;
+const cab = (o = {}) => ({
+  id: 'c' + n++,
+  type: 'wall',
+  w: 30,
+  h: 30,
+  d: 12,
+  x: 0,
+  y: 0,
+  rot: 0,
+  z: 54,
+  ...o,
+});
+const edges = (...c) =>
+  c.flatMap(([i, corner, leg]) =>
+    frontEdges(i, corner, leg).map((e) => ({ ...e, z: i.z + i.h, foot: i.z, top: i.z + i.h })),
+  );
+/* 24" diagonal corner cabinet with a 30" cabinet on each side */
+const corner = () => {
+  const c = cab({ type: 'wallcorner', w: 24, d: 24, x: 12, y: 12 }),
+    a = cab({ x: 39, y: 6 }),
+    b = cab({ x: 6, y: 39, rot: 270 });
+  return { c, a, b, E: edges([c, 'D', 12], [a], [b]) };
+};
+
+describe('moldings along cabinets', () => {
+  it('take the length of a whole row, at any angle', async () => {
+    await fc.assert(
+      fc.property(
+        fc.array(fc.integer({ min: 9, max: 48 }), { minLength: 1, maxLength: 6 }),
+        fc.integer({ min: 0, max: 359 }),
+        (widths, rot) => {
+          const o = { x: 20, y: 30, rot };
+          let s = 0;
+          const list = widths.map((w) => {
+              const [x, y] = toWorld(o, s + w / 2, 0);
+              s += w;
+              return cab({ w, x, y, rot });
+            }),
+            /* the order in which they were placed does not matter */
+            runs = moldingRuns(edges(...list.reverse().map((c) => [c])));
+          expect(runs).toHaveLength(1);
+          const m = alongRun('CM', runs[0], { blocked: () => false });
+          expect(m.w).toBeCloseTo(s, 6);
+          expect(m.rl).toBe(12);
+          expect(moldLength({ code: 'CM', ...m })).toBeCloseTo(s + 24, 6);
+          /* its back is on the front of the cabinets */
+          const [x, y] = toWorld(m, 0, -m.d / 2),
+            [X, Y] = toWorld(o, s / 2, 6);
+          expect(Math.hypot(x - X, y - Y)).toBeLessThan(1e-6);
+        },
+      ),
+    );
+  });
+  it('meet in a mitre around a diagonal corner cabinet', () => {
+    const runs = moldingRuns(corner().E),
+      M = runs.map((r) => ({ code: 'CM', ...alongRun('CM', r) }));
+    expect(runs).toHaveLength(3);
+    const diag = M.find((m) => m.rot === 315);
+    expect([diag.tl, diag.tr]).toEqual([45, 45]);
+    for (const o of [0, 1, 2.5]) {
+      const ends = (m) => sweep(m, o).map((p) => toWorld(m, ...p)),
+        [a, b] = ends(diag),
+        others = M.filter((m) => m !== diag).flatMap(ends),
+        near = (p) => others.some((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-6);
+      expect(near(a) && near(b)).toBe(true);
+    }
+  });
+  it('make a toe kick longer in an inside corner, where it stands back', () => {
+    const c = cab({ type: 'corner', w: 36, d: 36, x: 18, y: 18, z: 0, h: 34.5 }),
+      runs = moldingRuns(edges([c, 'L', 24]));
+    expect(runs.map((r) => r.len)).toEqual([12, 12]);
+    expect(runs.map((r) => alongRun('TK8', r).w)).toEqual([15.5, 15.5]);
+  });
+  it('do not run on over a gap or at another height', () => {
+    expect(moldingRuns(edges([cab()], [cab({ x: 31 })]))).toHaveLength(2);
+    expect(moldingRuns(edges([cab()], [cab({ x: 30, h: 36 })]))).toHaveLength(2);
+  });
+  it('need a cabinet: fillers alone get none, between cabinets they are covered', () => {
+    const soft = edges([cab({ x: 16.5, w: 3 })]).map((e) => ({ ...e, soft: true }));
+    expect(moldingRuns(soft)).toHaveLength(0);
+    const r = moldingRuns([...soft, ...edges([cab()], [cab({ x: 33 })])]);
+    expect(r.map((q) => q.len)).toEqual([63]);
+  });
+  it('turn the corner only where the side is open to view', () => {
+    const [r] = moldingRuns(edges([cab()])),
+      m = alongRun('CM', r, { blocked: (x, y) => x < 0 || y < 0 });
+    expect([m.rl, m.rr]).toEqual([0, 6]);
+  });
+  it('stay under the ceiling', () => {
+    const [r] = moldingRuns(edges([cab({ z: 66 })]));
+    expect(alongRun('CM', r, { ceiling: 96 }).z).toBe(92.25);
+  });
+  it('find the row under the pointer', () => {
+    const R = moldingRuns(edges([cab()], [cab({ x: 100 })]));
+    expect(nearestRun(R, 95, 8)).toBe(R.find((r) => r.a[0] === 85));
+    expect(nearestRun(R, 50, 60)).toBeNull();
+  });
+  it('follow their cabinets and go away with them', () => {
+    const a = cab(),
+      b = cab({ x: 30 }),
+      find = (list) => () => moldingRuns(edges(...list.map((c) => [c]))),
+      place = (code, r) => alongRun(code, r),
+      m = { type: 'molding', code: 'CM', ...alongRun('CM', find([a, b])()[0]) };
+    expect(m.w).toBe(60);
+    b.w = 36;
+    b.x = 33;
+    expect(follow([a, b, m], find([a, b]), place)).toHaveLength(3);
+    expect(m.w).toBe(66);
+    expect(follow([a, m], find([a]), place)[1].w).toBe(30);
+    expect(follow([m], find([]), place)).toHaveLength(0);
+    /* one that was set by hand stays */
+    delete m.on;
+    expect(follow([m], find([]), place)).toHaveLength(1);
+  });
+  it('know what they cover', () => {
+    const a = cab(),
+      far = cab({ x: 80 }),
+      m = { code: 'CM', ...alongRun('CM', moldingRuns(edges([a]))[0]) };
+    expect(covers(m, frontEdges(a), 'crown')).toBe(true);
+    expect(covers(m, frontEdges(a), 'toe')).toBe(false);
+    expect(covers(m, frontEdges(far), 'crown')).toBe(false);
+    expect(sameSpot(m, { ...m, code: 'CM4R' })).toBe(true);
+    expect(sameSpot(m, { ...m, x: 40 })).toBe(false);
+  });
+  it('stand upright on joints, ends and in corners', () => {
+    const R = moldingRuns(edges([cab()], [cab({ x: 30 })]));
+    expect(uprightAt('BM8', R, 16, 9)).toMatchObject({ x: 15, y: 6.1875, h: 30, z: 54 });
+    expect(uprightAt('SM8', R, 16, 9)).toBeNull();
+    expect(uprightAt('SM8', R, 44, 9)).toMatchObject({ x: 44.625, y: 6.125 });
+    expect(uprightAt('ICM8', R, 16, 9)).toBeNull();
+    expect(uprightAt('ICM8', moldingRuns(corner().E), 24, 13)).not.toBeNull();
+  });
+  it('have a closed profile of their real size', () => {
+    for (const [code, m] of Object.entries(MOLDS)) {
+      const w = m.up ? 30 : m.h,
+        p = profile(code, w, m.d);
+      expect(Math.max(...p.map((q) => q[0]))).toBeCloseTo(m.d, 9);
+      expect(Math.max(...p.map((q) => q[1]))).toBeCloseTo(w, 9);
+    }
+  });
+  it('are ordered in 8 ft pieces with 10% for cuts', () => {
+    expect([1, 7.2, 7.3, 14.5, 14.6].map(pieces)).toEqual([1, 1, 2, 2, 3]);
+  });
+});
+
+describe('accessories in cabinets', () => {
+  it('fit only the cabinets they are made for', () => {
+    const b = (type, w) => ({ type, w });
+    expect(holds(b('base', 18), 'ROT18')).toBe(true);
+    expect(holds(b('base', 15), 'ROT18')).toBe(false);
+    expect(holds(b('base', 24), 'ROT18')).toBe(false);
+    expect(holds(b('drawerbase', 18), 'ROT18')).toBe(false);
+    expect(holds(b('basefull', 18), 'TCO18-2')).toBe(true);
+    expect(holds(b('wall', 30), 'GR30')).toBe(true);
+    expect(holds(b('wall', 30), 'TUK')).toBe(false);
+  });
+  it('stay inside the cabinet, trays one above the other', () => {
+    const i = { type: 'base', w: 18, h: 34.5, d: 24, acc: [{ code: 'ROT18', q: 3 }] },
+      a = accessoryBoxes(i, () => ({ w: 13.875, h: 3.375, d: 21 }));
+    expect(a).toHaveLength(3);
+    a.forEach((q, k) => {
+      expect(q.y).toBeGreaterThan(4.5);
+      expect(q.y + q.h).toBeLessThan(k < 2 ? a[k + 1].y : 27.75);
+    });
+  });
+  it('hang a glass rack under a wall cabinet', () => {
+    const i = { type: 'wall', w: 30, h: 30, d: 12, acc: [{ code: 'GR30', q: 1 }] };
+    expect(accessoryBoxes(i, () => ({ w: 30, h: 1.875, d: 12 }))[0].y).toBe(-1.875);
+  });
+});

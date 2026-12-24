@@ -2,6 +2,7 @@ import * as T from 'three';
 import { K } from './core.js';
 import * as GEO from './geometry.js';
 import { loadImage, pattern, repeat } from './materials.js';
+import * as MOL from './moldings.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 const V = THREEv();
@@ -1138,14 +1139,138 @@ function THREEv() {
       bx(q, m, w - 1.4, fh, 0.4, 0, y0 + fh / 2, D / 2 - 0.2);
       if (t === 'farmsink')
         for (const s of [-1, 1]) bx(q, m, 1.5, H, 1.2, s * (w / 2 - 0.75), y0 + H / 2, D / 2);
+    } else if (i.show) {
+      const q = new T.Group();
+      q.position.z = z;
+      g.add(q);
+      hollow(q, w, H, D, y0, true, t === 'tall' ? 3 : 0);
     } else bx(g, m, w, H, D, 0, y0 + H / 2, z);
     if (!up) bx(g, mats.toe, w, toe, d - 3.5, 0, toe / 2, -1.75);
+    if (i.show) return crown(g, i);
     const f = face(-w / 2, 0, d / 2 - F);
     for (const q of K.fronts(i)) front(f, q);
     return crown(g, i);
   }
+  /* A molding: its profile drawn out along the cabinets and around exposed ends */
+  function molding(i) {
+    const g = new T.Group(),
+      m = i.code.startsWith('TK') ? mats.toe : mats.cab;
+    g.position.set(i.x, i.z, i.y);
+    g.rotation.y = (-i.rot * Math.PI) / 180;
+    g.userData.id = i.id;
+    const p = MOL.profile(i.code, i.h, i.d),
+      lines = p.map(([o]) => MOL.sweep(i, o)),
+      V = [],
+      U = [],
+      S = m.userData.s || [48, 48],
+      tri = (...q) => {
+        for (const [a, uv] of q) {
+          V.push(...a);
+          U.push(...uv);
+        }
+      };
+    let run = 0;
+    for (let k = 0; k < p.length; k++) {
+      const n = (k + 1) % p.length,
+        step = Math.hypot(p[n][0] - p[k][0], p[n][1] - p[k][1]);
+      let s = 0;
+      for (let j = 0; j + 1 < lines[k].length; j++) {
+        const [A, B] = [lines[k][j], lines[k][j + 1]],
+          [C, E] = [lines[n][j], lines[n][j + 1]],
+          l = Math.hypot(B[0] - A[0], B[1] - A[1]),
+          /* wood grain runs along the piece */
+          a = [
+            [A[0], p[k][1], A[1]],
+            [run / S[0], s / S[1]],
+          ],
+          b = [
+            [B[0], p[k][1], B[1]],
+            [run / S[0], (s + l) / S[1]],
+          ],
+          c = [
+            [C[0], p[n][1], C[1]],
+            [(run + step) / S[0], s / S[1]],
+          ],
+          e = [
+            [E[0], p[n][1], E[1]],
+            [(run + step) / S[0], (s + l) / S[1]],
+          ];
+        tri(a, b, c, c, b, e);
+        s += l;
+      }
+      run += step;
+    }
+    /* both ends */
+    const f = T.ShapeUtils.triangulateShape(
+      p.map((q) => new T.Vector2(...q)),
+      [],
+    );
+    for (const at of [0, -1])
+      for (const t of f)
+        tri(
+          ...(at ? [...t].reverse() : t).map((k) => {
+            const [x, z] = lines[k].at(at);
+            return [
+              [x, p[k][1], z],
+              [p[k][0] / S[0], p[k][1] / S[1]],
+            ];
+          }),
+        );
+    const q = new T.BufferGeometry();
+    q.setAttribute('position', new T.Float32BufferAttribute(V, 3));
+    q.setAttribute('uv', new T.Float32BufferAttribute(U, 2));
+    q.computeVertexNormals();
+    const e = new T.Mesh(q, m);
+    e.castShadow = e.receiveShadow = true;
+    g.add(e);
+    return g;
+  }
+  /* Glass racks under wall cabinets; roll-out trays and trash bins in a cabinet that is shown open */
+  function accessories(g, i) {
+    for (const a of K.accBoxes(i)) {
+      const z = i.d / 2 - 1.2 - a.d / 2;
+      if (a.kind === 'rack') {
+        const n = Math.max(3, Math.round(a.w / 4.5));
+        for (let k = 0; k <= n; k++) {
+          const x = -a.w / 2 + 0.6 + (k * (a.w - 1.2)) / n;
+          bx(g, mats.cab, 0.5, a.h - 0.35, a.d - 0.5, x, a.y + 0.35 + (a.h - 0.35) / 2, 0);
+          bx(g, mats.cab, k % n ? 1.6 : 1.2, 0.35, a.d - 0.5, x, a.y + 0.18, 0);
+        }
+      } else if (i.show) {
+        const t = 0.6,
+          h = a.kind === 'tray' ? a.h : a.h * 0.45,
+          m = mats.inn;
+        for (const s of [-1, 1]) {
+          bx(g, m, t, h, a.d, s * (a.w / 2 - t / 2), a.y + h / 2, z);
+          bx(g, m, a.w, h, t, 0, a.y + h / 2, z + s * (a.d / 2 - t / 2));
+        }
+        bx(g, m, a.w - 1, 0.4, a.d - 1, 0, a.y + 0.3, z);
+        if (a.kind === 'bin') {
+          const n = /-2$/.test(a.code) ? 2 : 1;
+          for (let k = 0; k < n; k++)
+            bx(
+              g,
+              mats.dark,
+              a.w - 2.4,
+              Math.min(17, i.h - a.y - 2),
+              (a.d - 3) / n - 0.6,
+              0,
+              a.y + 0.6 + Math.min(17, i.h - a.y - 2) / 2,
+              z + (k - (n - 1) / 2) * ((a.d - 3) / n),
+            );
+        }
+      }
+    }
+    return g;
+  }
   function crown(g, i) {
-    if (!K.P.opts.crown || !K.crowned(i) || i.z + i.h + 3 > K.P.room.h + 0.01) return g;
+    if (
+      !K.P.opts.crown ||
+      !K.crowned(i) ||
+      K.molded(i, 'crown') ||
+      i.z + i.h + 3 > K.P.room.h + 0.01
+    )
+      return g;
     const { w, h, d } = i,
       l = K.legOf(i);
     if (l) {
@@ -1240,8 +1365,8 @@ function THREEv() {
         z0 = -d + 4.5,
         zf = d + 1;
       p = [
-        [-w - o.l, -d],
-        [w + o.r, -d],
+        [-w - o.l, -d - o.b],
+        [w + o.r, -d - o.b],
         [w + o.r, d + o.f],
         [a, d + o.f],
         [a, z0],
@@ -1349,8 +1474,8 @@ function THREEv() {
             K.P.walls,
           )
         : null,
-      e0 = q0 ? lu(...q0[0]) : -L2,
-      e1 = q0 ? lu(...q0[1]) : L2,
+      e0 = q0 ? Math.min(lu(...q0[0]), lu(...q0[3])) : -L2,
+      e1 = q0 ? Math.max(lu(...q0[1]), lu(...q0[2])) : L2,
       s = new T.Shape(
         [
           [e0, 0],
@@ -1571,8 +1696,8 @@ function THREEv() {
     });
   }
   /* A flat shape in the outline of the room */
-  function plate(m, up) {
-    const s = new T.Shape(K.P.room.pts.map((q) => new T.Vector2(q.x, q.y))),
+  function plate(m, up, pts = K.P.room.pts) {
+    const s = new T.Shape(pts.map((q) => new T.Vector2(q.x, q.y))),
       q = new T.ShapeGeometry(s),
       P = q.attributes.position,
       u = q.attributes.uv,
@@ -1593,6 +1718,14 @@ function THREEv() {
   let F = [];
   /* where separate countertop pieces must leave room for a sink: piece id -> outlines */
   let cuts = new Map();
+  /* floors of walls that stand outside the room */
+  let floors = [];
+  const bounds = () => {
+    const R = K.P.room,
+      X = [0, R.w, ...floors.flat().map((q) => q.x)],
+      Y = [0, R.d, ...floors.flat().map((q) => q.y)];
+    return { x0: Math.min(...X), x1: Math.max(...X), y0: Math.min(...Y), y1: Math.max(...Y) };
+  };
   function build() {
     const k = JSON.stringify([K.P.items, K.P.room, K.P.walls, K.P.style, K.P.opts, K.matRev]);
     if (k === built) return;
@@ -1618,6 +1751,12 @@ function THREEv() {
     if (!R.pts) f.position.set(R.w / 2, 0, R.d / 2);
     f.receiveShadow = true;
     root.add(f);
+    floors = GEO.wallFloors(K.P);
+    for (const q of floors) {
+      const e = plate(mats.fl, true, q);
+      e.receiveShadow = true;
+      root.add(e);
+    }
     const cg = new T.PlaneGeometry(R.w, R.d);
     cg.rotateX(Math.PI / 2);
     ceil = R.pts ? plate(mats.ceil, false) : new T.Mesh(cg, mats.ceil);
@@ -1626,7 +1765,11 @@ function THREEv() {
     for (const f of F) wall(f);
     for (const i of K.P.items) {
       if (K.OPEN.has(i.type) || i.type === 'top') continue;
-      root.add(item(i));
+      if (MOL.isMold(i)) {
+        root.add(molding(i));
+        continue;
+      }
+      root.add(accessories(item(i), i));
       if (!K.P.opts.counter) continue;
       const cut = counter(i);
       if (cut) {
@@ -1635,13 +1778,15 @@ function THREEv() {
       }
     }
     for (const i of K.P.items) if (i.type === 'top') counter(i);
-    const S = Math.max(R.w, R.d),
+    const B = bounds(),
+      S = Math.max(B.x1 - B.x0, B.y1 - B.y0),
+      [cx, cy] = [(B.x0 + B.x1) / 2, (B.y0 + B.y1) / 2],
       q = facing();
-    sun.target.position.set(R.w / 2, 20, R.d / 2);
+    sun.target.position.set(cx, 20, cy);
     sun.position.set(
-      R.w / 2 + (q[0] * 0.55 + q[1] * 0.35) * S * 1.2,
+      cx + (q[0] * 0.55 + q[1] * 0.35) * S * 1.2,
       R.h + S * 1.05,
-      R.d / 2 + (q[1] * 0.55 - q[0] * 0.35) * S * 1.2,
+      cy + (q[1] * 0.55 - q[0] * 0.35) * S * 1.2,
     );
     const c = sun.shadow.camera;
     c.left = c.bottom = -S;
@@ -1691,8 +1836,10 @@ function THREEv() {
   function setCam(k) {
     const R = K.P.room,
       q = facing(),
-      S = Math.max(R.w, R.d),
-      c = [R.w / 2, R.d / 2];
+      B = bounds(),
+      wide = k !== 'eye',
+      S = wide ? Math.max(B.x1 - B.x0, B.y1 - B.y0) : Math.max(R.w, R.d),
+      c = wide ? [(B.x0 + B.x1) / 2, (B.y0 + B.y1) / 2] : [R.w / 2, R.d / 2];
     cam.fov = k === 'eye' ? 62 : 38;
     if (k === 'top') {
       ctl.target.set(c[0], 0, c[1]);
@@ -1795,7 +1942,8 @@ function THREEv() {
     if (!GEO.inRoom(K.P.room, x, y, r)) return false;
     if (F.some((f) => f.wall && GEO.segDist(f.a, f.b, x, y) < r)) return false;
     return !K.P.items.some((i) => {
-      if (skip.includes(i) || i.type === 'window' || K.layerOf(i) === 'upper') return false;
+      if (skip.includes(i) || MOL.isMold(i) || i.type === 'window' || K.layerOf(i) === 'upper')
+        return false;
       const b = K.box(i),
         e = i.type === 'door' ? 26 : 0;
       return x > b.x0 - r - e && x < b.x1 + r + e && y > b.y0 - r - e && y < b.y1 + r + e;
@@ -2179,7 +2327,7 @@ function THREEv() {
       cabs = K.P.items.filter(
         (i) =>
           !K.OPEN.has(i.type) &&
-          !['filler', 'panel', 'backpanel', 'post', 'shelf', 'top'].includes(i.type),
+          !['filler', 'panel', 'backpanel', 'post', 'shelf', 'top', 'molding'].includes(i.type),
       ),
       odd = R.pts || K.P.walls.length,
       /* in a room that is not a plain rectangle, walls can hide things */
@@ -2196,7 +2344,7 @@ function THREEv() {
     const H = 52,
       hf = Math.atan(Math.tan((c.fov * Math.PI) / 360) * asp),
       blocks = K.P.items.filter(
-        (i) => i.type !== 'window' && !(K.layerOf(i) === 'upper' && i.z > 62),
+        (i) => i.type !== 'window' && !MOL.isMold(i) && !(K.layerOf(i) === 'upper' && i.z > 62),
       ),
       onI = new Set(isl.flatMap((i) => i.items));
     let best = null;

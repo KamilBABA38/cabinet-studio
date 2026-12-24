@@ -106,6 +106,29 @@ async function clickPlan(page: Page, x: number, y: number) {
   await page.mouse.click(sx, sy);
 }
 
+/** Picks a card in the library, then clicks a point given in inches on the plan. */
+async function placeAt(page: Page, code: string, x: number, y: number) {
+  await page.getByPlaceholder('Search code').fill(code);
+  await page.locator(`.card[data-code="${code}"]`).click();
+  await clickPlan(page, x, y);
+}
+
+/** Drags from one point of the plan to another, both in inches. */
+async function dragPlan(page: Page, from: [number, number], to: [number, number]) {
+  const [a, b] = await page.locator('#svg').evaluate(
+    (svg: SVGSVGElement, points) =>
+      points.map(([x, y]) => {
+        const point = new DOMPoint(x, y).matrixTransform(svg.getScreenCTM() ?? undefined);
+        return [point.x, point.y] as const;
+      }),
+    [from, to],
+  );
+  await page.mouse.move(...(a as [number, number]));
+  await page.mouse.down();
+  await page.mouse.move(...(b as [number, number]), { steps: 4 });
+  await page.mouse.up();
+}
+
 async function drawAngledRoom(page: Page) {
   await newProject(page);
   await page.getByRole('tab', { name: 'Room layout' }).click();
@@ -158,7 +181,7 @@ test('a wall takes an exact length and typed lengths draw walls', async ({ page 
   await page.locator('[data-wset=len]').press('Enter');
   await expect(page.locator('[data-wset=len]')).toHaveValue('156"');
 
-  await page.getByRole('button', { name: 'Draw inner wall' }).click();
+  await page.getByRole('button', { name: 'Draw wall' }).click();
   await clickPlan(page, 60, 60);
   await page.keyboard.type('30');
   await page.keyboard.press('Enter');
@@ -166,6 +189,99 @@ test('a wall takes an exact length and typed lengths draw walls', async ({ page 
   await expect(page.locator('.vx')).toHaveCount(6);
   await page.keyboard.press('Control+z');
   await expect(page.locator('.vx')).toHaveCount(4);
+});
+
+test('walls drawn next to each other are connected and have a floor and elevations', async ({
+  page,
+}) => {
+  await newProject(page);
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await page.locator('#svg').hover();
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 200);
+  const draw = async (...points: [number, number][]) => {
+    await page.getByRole('button', { name: 'Draw wall' }).click();
+    for (const [x, y] of points) await clickPlan(page, x, y);
+    await page.getByRole('button', { name: 'Finish' }).click();
+  };
+  await draw([200, 100], [200, 0]);
+  await draw([202, 2], [330, 0]);
+  // Four room corners and three wall ends: two of the four share one place.
+  const ends = await page
+    .locator('.vx')
+    .evaluateAll((all) => all.map((c) => [c.getAttribute('cx'), c.getAttribute('cy')].join()));
+  expect(ends).toHaveLength(8);
+  expect(new Set(ends).size).toBe(7);
+
+  await placeAt(page, 'B24', 260, 12);
+  await expect(page.locator('#svg .bad')).toHaveCount(0);
+  await openView(page, 'Elevations');
+  await page.getByRole('button', { name: 'Wall B', exact: true }).click();
+  await expect(page.locator('#svg .it')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Wall A', exact: true }).click();
+  await expect(page.locator('#svg .it')).toHaveCount(0);
+});
+
+test('a room can have only one or two walls', async ({ page }) => {
+  await newProject(page);
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await page.getByRole('button', { name: 'Draw room' }).click();
+  await clickPlan(page, 0, 0);
+  await clickPlan(page, 140, 0);
+  await page.getByRole('button', { name: 'Finish' }).click();
+  // Going on from the open end makes the new wall part of the room.
+  await page.getByRole('button', { name: 'Draw wall' }).click();
+  await clickPlan(page, 140, 0);
+  await clickPlan(page, 140, 90);
+  await page.getByRole('button', { name: 'Finish' }).click();
+  await openView(page, 'Elevations');
+  await expect(page.locator('.wl button')).toHaveText(['Wall 1', 'Wall 2']);
+});
+
+test('a countertop is resized by dragging and by typing', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Surfaces' }).click();
+  await clickPlan(page, 80, 88);
+  const props = page.locator('#props');
+  await expect(props.getByLabel('Length')).toHaveValue('60"');
+  await dragPlan(page, [90, 98], [90, 110]);
+  await expect(props.getByLabel('Extra at the back')).toHaveValue('12"');
+  await expect(props.getByLabel('Depth')).toHaveValue('37 1/2"');
+  await props.getByLabel('Length').fill('80');
+  await props.getByLabel('Length').press('Enter');
+  await expect(props.getByLabel('Length')).toHaveValue('80"');
+  await page.keyboard.press('Control+z');
+  await expect(props.getByLabel('Length')).toHaveValue('60"');
+  await page.getByRole('button', { name: 'Make it a free piece' }).click();
+  await expect(page.locator('#svg .it.top')).toHaveCount(1);
+});
+
+test('moldings and accessories are part of the design and of the price list', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Items' }).click();
+  await placeAt(page, 'CM', 100, 14);
+  await expect(page.locator('#props').getByLabel('Length')).toHaveValue('36"');
+  await expect(page.locator('#svg .mold')).toHaveCount(1);
+  await placeAt(page, 'ROT18', 45, 16);
+  await expect(page.locator('#props')).toContainText('ROT18');
+  await page.locator('#ribbon').getByRole('button', { name: 'Toe kick' }).click();
+  await expect(page.locator('#svg .mold')).toHaveCount(6);
+
+  await openView(page, 'Price list');
+  const row = (code: string) =>
+    page.locator('.sheet').first().getByRole('row').filter({ hasText: code });
+  await expect(row('ROT18').locator('td').nth(4)).toHaveText('1');
+  await expect(row('CM').locator('td').nth(4)).toHaveText('1');
+  // The same number of toe kicks as when they were added automatically.
+  await expect(row('TK8').locator('td').nth(4)).toHaveText('3');
+
+  await openView(page, 'Elevations');
+  await expect(page.locator('#svg .mold')).toHaveCount(3);
+  await openView(page, '3D');
+  await expect(page.locator('#gl canvas')).toBeVisible();
+
+  // A molding goes away together with its cabinet.
+  await openView(page, 'Plan');
+  await clickPlan(page, 100, 6);
+  await page.keyboard.press('Delete');
+  await expect(page.locator('#svg .mold')).toHaveCount(5);
 });
 
 test('a countertop made from a photo survives a reload and a saved file', async ({ page }) => {

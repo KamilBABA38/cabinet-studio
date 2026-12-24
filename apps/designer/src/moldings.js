@@ -1,0 +1,316 @@
+/* Moldings along cabinets and accessories inside them. Inches; same axes as geometry.js.
+   Pure functions: no DOM and no app state, so they can be tested on their own.
+
+   A molding is an item like a cabinet: w = its length, measured along its back, h = its height,
+   d = how far it stands out. Its local +y points away from the cabinets. rl and rr are the lengths
+   of the pieces that turn the corner at an exposed left or right end, tl and tr the angles to the
+   next molding at a corner. `on` lists the cabinet fronts it runs along; as long as it is there, the
+   molding follows those cabinets. */
+import { cosd, degrees, sameRot, sind, toWorld } from './geometry.js';
+
+/* How far a toe kick stands back from the front of a cabinet */
+const TOE = 3.5;
+/* slot: where it goes. at: how far its back is in front of the cabinet front. */
+export const MOLDS = {
+  CM: { slot: 'crown', h: 3.75, d: 2.5, at: 0 },
+  CM4R: { slot: 'crown', h: 4.75, d: 3.25, at: 0 },
+  LRM8: { slot: 'rail', h: 2, d: 0.8125, at: -0.8125 },
+  TK8: { slot: 'toe', h: 4.5, d: 0.25, at: -TOE },
+  FBM8: { slot: 'base', h: 4.5, d: 0.75, at: 0 },
+  QR8: { slot: 'round', h: 0.75, d: 0.75, at: 0.25 - TOE },
+  BM8: { slot: 'seam', up: true, w: 0.75, d: 0.375, at: 0 },
+  SM8: { slot: 'scribe', up: true, w: 0.75, d: 0.25, at: 0 },
+  OCM8: { slot: 'outside', up: true, w: 0.75, d: 0.75, at: 0 },
+  ICM8: { slot: 'inside', up: true, w: 0.75, d: 0.75, at: 0 },
+};
+export const isMold = (i) => i.type === 'molding';
+/* Stock length to order: around an exposed corner it is one more piece on each side */
+export const moldLength = (i) => (MOLDS[i.code]?.up ? i.h : i.w + (i.rl || 0) + (i.rr || 0));
+/* 8 ft pieces for a length in feet, with 10% for cuts */
+export const pieces = (feet) => Math.ceil((feet * 1.1) / 8);
+
+/* Fronts of a cabinet from left to right. corner: 'L' (inside corner), 'D' (diagonal) or null;
+   leg: depth of a corner cabinet along each wall. */
+export function frontEdges(i, corner = null, leg = 0) {
+  const w = i.w / 2,
+    d = i.d / 2,
+    e = (a, b, turn, n, depth) => ({
+      key: i.id + ':' + n,
+      a: toWorld(i, ...a),
+      b: toWorld(i, ...b),
+      rot: (((i.rot + turn) % 360) + 360) % 360,
+      len: Math.hypot(b[0] - a[0], b[1] - a[1]),
+      depth,
+    });
+  if (corner === 'L')
+    return [
+      e([-w + leg, d], [-w + leg, -d + leg], 270, 0, leg),
+      e([-w + leg, -d + leg], [w, -d + leg], 0, 1, leg),
+    ];
+  if (corner === 'D')
+    return [e([-w + leg, d], [w, -d + leg], degrees(2 * w - leg, leg - 2 * d), 0, leg)];
+  return [e([-w, d], [w, d], 0, 0, i.d)];
+}
+const far = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+/* From -180 to 180; above 0 the next front turns towards this one, as in an inside corner */
+const turn = (a, b) => ((b - a + 540) % 360) - 180;
+
+/* Joins fronts that continue each other. edges: { key, a, b, rot, len, depth, z, soft }; soft ones
+   (fillers, panels) only fill in between cabinets. */
+export function moldingRuns(edges) {
+  const left = [...edges],
+    runs = [];
+  while (left.length) {
+    const r = [left.shift()];
+    for (let hit = true; hit;) {
+      hit = false;
+      for (let n = 0; n < left.length; n++) {
+        const q = left[n];
+        if (Math.abs(q.z - r[0].z) > 0.1 || !sameRot(q.rot, r[0].rot)) continue;
+        if (far(q.a, r.at(-1).b) < 0.35) r.push(q);
+        else if (far(q.b, r[0].a) < 0.35) r.unshift(q);
+        else continue;
+        left.splice(n, 1);
+        hit = true;
+        break;
+      }
+    }
+    if (r.every((q) => q.soft)) continue;
+    runs.push({
+      a: r[0].a,
+      b: r.at(-1).b,
+      rot: r[0].rot,
+      z: r[0].z,
+      len: far(r[0].a, r.at(-1).b),
+      dl: r[0].depth,
+      dr: r.at(-1).depth,
+      keys: r.map((q) => q.key),
+      edges: r,
+      tl: 0,
+      tr: 0,
+    });
+  }
+  for (const r of runs)
+    for (const q of runs)
+      if (q !== r && Math.abs(q.z - r.z) < 0.1 && far(r.b, q.a) < 0.35) {
+        r.tr = q.tl = turn(r.rot, q.rot);
+        r.jr = q.jl = true;
+      }
+  return runs;
+}
+/* How much of the side of a run, from its front backwards, is open to view */
+function returnLength(r, end, blocked) {
+  const u = [cosd(r.rot), sind(r.rot)],
+    s = end === 'l' ? -1 : 1,
+    p = end === 'l' ? r.a : r.b,
+    depth = end === 'l' ? r.dl : r.dr;
+  let n = 0;
+  for (let k = 0.5; k < depth; k += 0.5) {
+    if (blocked(p[0] + u[0] * s * 0.6 + u[1] * k, p[1] + u[1] * s * 0.6 - u[0] * k)) break;
+    n = k;
+  }
+  return n < 1 ? 0 : n > depth - 1 ? depth : n;
+}
+/* The molding `code` along a whole run. blocked(x, y): something stands there at this height. */
+export function alongRun(code, r, { ceiling = 96, blocked = () => true } = {}) {
+  const m = MOLDS[code],
+    tan = (t) => Math.tan((t * Math.PI) / 360),
+    /* inside corners make a line further out shorter, and one further back longer */
+    s0 = m.at * tan(r.tl),
+    s1 = r.len - m.at * tan(r.tr),
+    s = (s0 + s1) / 2,
+    o = m.at + m.d / 2,
+    u = [cosd(r.rot), sind(r.rot)],
+    turns = m.slot === 'crown' || m.slot === 'rail' || m.slot === 'base',
+    z = m.slot === 'crown' ? Math.min(r.z, ceiling - m.h) : m.slot === 'rail' ? r.z - m.h : 0;
+  return {
+    w: s1 - s0,
+    h: m.h,
+    d: m.d,
+    x: r.a[0] + u[0] * s - u[1] * o,
+    y: r.a[1] + u[1] * s + u[0] * o,
+    z,
+    rot: r.rot,
+    tl: r.tl,
+    tr: r.tr,
+    rl: turns && !r.jl ? returnLength(r, 'l', blocked) : 0,
+    rr: turns && !r.jr ? returnLength(r, 'r', blocked) : 0,
+    on: r.keys,
+  };
+}
+/* Distance from a point to a front */
+const away = (r, x, y) => {
+  const u = [cosd(r.rot), sind(r.rot)],
+    s = (x - r.a[0]) * u[0] + (y - r.a[1]) * u[1],
+    o = (y - r.a[1]) * u[0] - (x - r.a[0]) * u[1];
+  return Math.hypot(Math.max(0, -s, s - r.len), o > 0 ? o : o < -(r.dl || 24) ? -o - r.dl : 0);
+};
+export function nearestRun(runs, x, y, reach = 18) {
+  let best = null,
+    bd = reach;
+  for (const r of runs) {
+    const e = away(r, x, y);
+    if (e < bd - 1e-6) {
+      bd = e;
+      best = r;
+    }
+  }
+  return best;
+}
+/* A piece that stands upright: on the joint, the end or the inside corner nearest to (x, y).
+   Edges also carry foot and top, the heights of the visible front. */
+export function uprightAt(code, runs, x, y, reach = 14) {
+  const m = MOLDS[code];
+  let best = null,
+    bd = reach;
+  for (const r of runs)
+    r.edges.forEach((e, n) => {
+      const u = [cosd(e.rot), sind(e.rot)];
+      for (const end of ['a', 'b']) {
+        const p = e[end],
+          outer = end === 'a' ? n === 0 : n === r.edges.length - 1,
+          corner = outer && (end === 'a' ? r.tl : r.tr) > 1,
+          f = Math.hypot(x - p[0], y - p[1]);
+        if (f >= bd - 1e-6 || (m.slot === 'inside') !== corner) continue;
+        if ((m.slot === 'scribe' || m.slot === 'outside') && !outer) continue;
+        bd = f;
+        /* pieces at an end or in a corner stay within the front */
+        const s = m.slot === 'seam' && !outer ? 0 : (end === 'a' ? 1 : -1) * (m.w / 2),
+          o = m.at + m.d / 2;
+        best = {
+          w: m.w,
+          d: m.d,
+          h: e.top - e.foot,
+          z: e.foot,
+          x: p[0] + u[0] * s - u[1] * o,
+          y: p[1] + u[1] * s + u[0] * o,
+          rot: e.rot,
+        };
+      }
+    });
+  return best;
+}
+/* Two moldings of the same kind on the same place */
+export function sameSpot(a, b) {
+  if (MOLDS[a.code]?.slot !== MOLDS[b.code]?.slot || !sameRot(a.rot, b.rot)) return false;
+  if (Math.abs(a.z - b.z) > 5) return false;
+  const u = [cosd(a.rot), sind(a.rot)],
+    s = (b.x - a.x) * u[0] + (b.y - a.y) * u[1],
+    o = (b.y - a.y) * u[0] - (b.x - a.x) * u[1];
+  return Math.abs(o) < 2 && (a.w + b.w) / 2 - Math.abs(s) > Math.min(a.w, b.w) * 0.5;
+}
+/* A molding of this kind already runs along one of these fronts */
+export function covers(m, edges, slot) {
+  if (MOLDS[m.code]?.slot !== slot) return false;
+  const u = [cosd(m.rot), sind(m.rot)];
+  return edges.some((e) => {
+    if (!sameRot(e.rot, m.rot)) return false;
+    const x = (e.a[0] + e.b[0]) / 2 - m.x,
+      y = (e.a[1] + e.b[1]) / 2 - m.y;
+    return Math.abs(x * u[0] + y * u[1]) < m.w / 2 && Math.abs(y * u[0] - x * u[1]) < 6;
+  });
+}
+/* Keeps moldings on their cabinets after a change. find(slot) gives the runs for that kind.
+   Moldings whose cabinets are gone disappear, and two that end up on one run become one. */
+export function follow(items, find, place) {
+  const seen = new Set();
+  return items.filter((m) => {
+    if (!isMold(m) || !m.on) return true;
+    const slot = MOLDS[m.code]?.slot;
+    let best = null,
+      n = 0;
+    for (const r of find(slot)) {
+      const k = r.keys.filter((q) => m.on.includes(q)).length;
+      if (k > n) {
+        n = k;
+        best = r;
+      }
+    }
+    if (!best) return false;
+    const id = slot + '|' + best.keys.join();
+    if (seen.has(id)) return false;
+    seen.add(id);
+    Object.assign(m, place(m.code, best));
+    return true;
+  });
+}
+
+/* ----- Profiles, seen from the left end: [distance from the back, height] ----- */
+export function profile(code, h, d) {
+  const slot = MOLDS[code]?.slot,
+    out = [[0, 0]];
+  if (slot === 'crown') {
+    /* a cove between two small steps */
+    const a = d * 0.2,
+      b = d * 0.84,
+      lo = h * 0.13,
+      hi = h * 0.84;
+    out.push([a, 0], [a, lo]);
+    for (let k = 1; k <= 8; k++) {
+      const t = (k / 8) * (Math.PI / 2);
+      out.push([a + (b - a) * (1 - Math.cos(t)), lo + (hi - lo) * Math.sin(t)]);
+    }
+    out.push([d, hi], [d, h]);
+  } else if (slot === 'rail') out.push([d, 0], [d, h * 0.7], [d * 0.6, h * 0.85], [d * 0.6, h]);
+  else if (slot === 'base') out.push([d, 0], [d, h * 0.8], [d * 0.55, h * 0.88], [d * 0.4, h]);
+  else if (slot === 'round') {
+    for (let k = 0; k <= 6; k++) {
+      const t = (k / 6) * (Math.PI / 2);
+      out.push([d * Math.cos(t), h * Math.sin(t)]);
+    }
+    return out;
+  } else out.push([d, 0], [d, h]);
+  out.push([0, h]);
+  return out;
+}
+/* Outline of the molding at distance o from its back, seen from above: around exposed ends and with
+   mitred corners. Local coordinates of the item. */
+export function sweep(i, o) {
+  const y = -i.d / 2,
+    tan = (t) => Math.tan(((t || 0) * Math.PI) / 360),
+    x0 = -i.w / 2 + (i.rl ? -o : o * tan(i.tl)),
+    x1 = i.w / 2 - (i.rr ? -o : o * tan(i.tr)),
+    out = [
+      [x0, y + o],
+      [x1, y + o],
+    ];
+  if (i.rl) out.unshift([x0, y - i.rl]);
+  if (i.rr) out.push([x1, y - i.rr]);
+  return out;
+}
+
+/* ----- Accessories in or under a cabinet ----- */
+/* kind: tray (roll-out), bin (trash organizer), rack (glasses); w: the cabinet width it is made for */
+export function accessoryKind(code) {
+  const m = /^(ROT|TCO|GR)(\d+)/i.exec(code);
+  return m && { kind: { ROT: 'tray', TCO: 'bin', GR: 'rack' }[m[1].toUpperCase()], w: +m[2] };
+}
+const HOLDS = {
+  tray: new Set(['base', 'basefull', 'tall', 'waste', 'sink', 'vanitycombo']),
+  bin: new Set(['base', 'basefull', 'waste']),
+  rack: new Set(['wall', 'wallglass', 'wallopen']),
+};
+export const holds = (i, code) => {
+  const a = accessoryKind(code);
+  return !!a && HOLDS[a.kind].has(i.type) && i.w >= a.w && i.w < a.w + 3;
+};
+/* Where the accessories of a cabinet are: { code, kind, x, y, w, h, d }, x from the middle of the
+   cabinet and y from its bottom */
+export function accessoryBoxes(i, sizeOf) {
+  const list = (i.acc || []).flatMap((a) => Array.from({ length: a.q }, () => a.code)),
+    kind = (k) => list.filter((c) => accessoryKind(c)?.kind === k),
+    out = [],
+    trays = kind('tray'),
+    top = i.type === 'tall' ? 50 : i.h - (i.type === 'basefull' ? 1 : 7.5),
+    gap = (top - 5.5) / Math.max(1, trays.length);
+  trays.forEach((code, n) => {
+    const s = sizeOf(code);
+    out.push({ code, kind: 'tray', x: 0, y: 5.5 + n * gap, ...s });
+  });
+  for (const code of kind('bin')) out.push({ code, kind: 'bin', x: 0, y: 5.5, ...sizeOf(code) });
+  for (const code of kind('rack')) {
+    const s = sizeOf(code);
+    out.push({ code, kind: 'rack', x: 0, y: -s.h, ...s });
+  }
+  return out.map((b) => ({ ...b, w: Math.min(b.w, i.w - 1.5), d: Math.min(b.d, i.d - 1) }));
+}

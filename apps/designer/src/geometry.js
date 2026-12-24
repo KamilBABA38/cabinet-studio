@@ -118,6 +118,120 @@ export function clockwise(p) {
     return q;
   });
 }
+/* The room for walls drawn in one go. One wall gets a floor in front of it, two walls the floor
+   between them, and the sides without a wall are open. */
+export function openRoom(p, depth = 120, other = false) {
+  const c = p.map(({ x, y }) => ({ x, y })),
+    [a, b] = c;
+  if (c.length === 2) {
+    /* the room lies below a wall drawn across the plan, and to the right of one drawn down it */
+    const r = degrees(b.x - a.x, b.y - a.y),
+      n = [-sind(r), cosd(r)],
+      s = (n[1] > 0.01 || (Math.abs(n[1]) <= 0.01 && n[0] > 0)) !== other ? 1 : -1,
+      q = [n[0] * s * depth, n[1] * s * depth];
+    c.push({ x: b.x + q[0], y: b.y + q[1] }, { x: a.x + q[0], y: a.y + q[1] });
+    for (const k of [1, 2, 3]) c[k].open = true;
+  } else {
+    const z = c.at(-1);
+    z.open = true;
+    if (c.length === 3) {
+      const t = Math.abs(sind(degrees(b.x - a.x, b.y - a.y) - degrees(z.x - b.x, z.y - b.y)));
+      if (t > 0.4) c.push({ x: a.x + z.x - b.x, y: a.y + z.y - b.y, open: true });
+    }
+  }
+  return clockwise(c);
+}
+/* Walls that stand outside the room are a room of their own: connected ones share one floor.
+   Returns a list of outlines like room.pts. */
+export function wallFloors(P) {
+  const walls = P.walls || [],
+    room = outline(P.room),
+    left = new Set(
+      walls.filter((w) => {
+        const m = [(w.ax + w.bx) / 2, (w.ay + w.by) / 2];
+        return !inside(room, ...m) && edgeDist(room, ...m) > w.t;
+      }),
+    ),
+    out = [];
+  while (left.size) {
+    const free = [...left],
+      ends = (w) => [
+        { x: w.ax, y: w.ay },
+        { x: w.bx, y: w.by },
+      ],
+      next = (p) => endsAt(free, p).filter((n) => left.has(n.w)),
+      /* begin at a loose end when there is one */
+      w0 = free.find((w) => ends(w).some((p) => next(p).length === 1)) ?? free[0],
+      p = [ends(w0).find((q) => next(q).length === 1) ?? ends(w0)[0]];
+    for (let n = next(p[0])[0]; n; n = next(p.at(-1))[0]) {
+      left.delete(n.w);
+      p.push({ x: n.w[n.o + 'x'], y: n.w[n.o + 'y'] });
+    }
+    const loop = p.length > 3 && near(p[0], p.at(-1));
+    let f = loop ? clockwise(p.slice(0, -1)) : openRoom(p);
+    if (p.length === 2) {
+      /* the side with cabinets, or else the one away from the room */
+      const a = face(p[0], p[1], {}),
+        n = (P.items || []).reduce((s, i) => {
+          const o = off(a, i.x, i.y),
+            t = along(a, i.x, i.y);
+          return Math.abs(o) < 40 && t > 0 && t < a.len ? s + Math.sign(o) : s;
+        }, 0),
+        mid = (q) => [(q[0].x + q[2].x) / 2, (q[0].y + q[2].y) / 2];
+      const g = openRoom(p, 120, true);
+      if (n ? off(a, ...mid(f)) * n < 0 : inside(room, ...mid(f)) && !inside(room, ...mid(g)))
+        f = g;
+    }
+    if (!tangled(f)) out.push(f);
+  }
+  return out;
+}
+/* Ends of the outside walls where an open side starts */
+export const openEnds = (p) =>
+  p.flatMap((q, k) => {
+    const n = p.length,
+      out = [];
+    if (q.open && !p[(k + n - 1) % n].open) out.push({ x: q.x, y: q.y, k, fwd: true });
+    if (!q.open && p[(k + n - 1) % n].open) out.push({ x: q.x, y: q.y, k, fwd: false });
+    return out;
+  });
+/* Goes on drawing the outside walls from an open end (from openEnds) through the points q.
+   Returns the new outline, or nothing when the walls would not leave a proper room. */
+export function extendOutline(p, end, q) {
+  const n = p.length,
+    r = Array.from({ length: n }, (_, j) => ({ ...p[(end.k + (end.fwd ? j : -j) + n) % n] })),
+    /* open corners after the end, up to where the walls go on */
+    m = r.findIndex((v, j) => j && !(end.fwd ? v.open : r[(j + 1) % n].open)),
+    spare = r.slice(1, m < 0 ? n : m),
+    rest = r.slice(m < 0 ? n : m),
+    add = q.map(({ x, y }) => ({ x, y })),
+    strip = (a) => a.map(({ x, y }) => ({ x, y })),
+    closes = rest.length && near(add.at(-1), rest[0]);
+  if (closes) add.pop();
+  /* side j runs from corner j to the next one */
+  const build = (keep) => {
+    const pts = [...strip([r[0]]), ...add, ...(closes ? [] : strip(keep)), ...strip(rest)],
+      open = pts.map((_, j) => !closes && j >= add.length && j <= add.length + keep.length),
+      was = rest.map((v, j) => (end.fwd ? !!v.open : !!rest[j + 1]?.open));
+    rest.forEach((_, j) => {
+      if (j < rest.length - 1) open[pts.length - rest.length + j] = was[j];
+    });
+    /* the side back to the end the drawing started from */
+    if (rest.length) open[pts.length - 1] = false;
+    const out = end.fwd
+      ? pts.map((v, j) => (open[j] ? { ...v, open: true } : v))
+      : pts.map((_, j) => {
+          const i = pts.length - 1 - j;
+          return open[(i + pts.length - 1) % pts.length] ? { ...pts[i], open: true } : pts[i];
+        });
+    return out;
+  };
+  for (const keep of [spare, []]) {
+    const o = build(keep);
+    if (!tangled(o) && area2(o) > 0) return o;
+  }
+  return null;
+}
 /* A plain rectangle needs no outline: { w, d } says it all */
 export const isRect = (p) =>
   p.length === 4 &&
@@ -155,13 +269,11 @@ export function faces(P) {
       }),
     );
   for (const w of P.walls || []) {
-    const f = face({ x: w.ax, y: w.ay }, { x: w.bx, y: w.by }, {}),
-      k = w.t / 2,
-      off = (q, s) => ({ x: q.x + f.n[0] * k * s, y: q.y + f.n[1] * k * s }),
+    const q = wallQuad(w, P.walls).map(([x, y]) => ({ x, y })),
       o = { wall: w.id, t: w.t, h: Math.min(w.h || P.room.h, P.room.h) };
     out.push(
-      face(off(f.a, 1), off(f.b, 1), { ...o, key: w.id + ':a', twin: w.id + ':b' }),
-      face(off(f.b, -1), off(f.a, -1), { ...o, key: w.id + ':b', twin: w.id + ':a' }),
+      face(q[3], q[2], { ...o, key: w.id + ':a', twin: w.id + ':b' }),
+      face(q[1], q[0], { ...o, key: w.id + ':b', twin: w.id + ':a' }),
     );
   }
   return out;
@@ -180,7 +292,9 @@ export function touching(i, f) {
   if (f.open || !square(i.rot - f.rot)) return false;
   const q = span(i, f);
   if (q.d0 >= 1) return false;
-  return f.plain || (q.d0 > -6 && q.s1 > 0.5 && q.s0 < f.len - 0.5);
+  /* a plain room: anything but what stands outside, at walls of its own */
+  if (f.plain) return q.d0 > -i.w - i.d;
+  return q.d0 > -6 && q.s1 > 0.5 && q.s0 < f.len - 0.5;
 }
 /* The face a window or door belongs to */
 export function hostOf(i, F) {
@@ -198,20 +312,177 @@ export function hostOf(i, F) {
   }
   return best;
 }
-/* Footprint of a free-standing wall. Ends that meet another one are extended to close the corner. */
+/* Footprint of a free-standing wall: start and end on its left side, then end and start on its right.
+   Where walls meet at a corner, each side stops exactly where it runs into the side of the next wall. */
 export function wallQuad(w, all = []) {
   const f = face({ x: w.ax, y: w.ay }, { x: w.bx, y: w.by }, {}),
     k = w.t / 2,
-    meets = (p) =>
-      all.some(
-        (o) =>
-          o.id !== w.id &&
-          (near(p, { x: o.ax, y: o.ay }) || near(p, { x: o.bx, y: o.by })) &&
-          !sameRot(2 * degrees(o.bx - o.ax, o.by - o.ay), 2 * f.rot),
-      ),
-    s0 = meets(f.a) ? -k : 0,
-    s1 = f.len + (meets(f.b) ? k : 0);
-  return [at(f, s0, -k), at(f, s1, -k), at(f, s1, k), at(f, s0, k)];
+    /* how much shorter (or, below 0, longer) both sides are at the end p; r points away from p */
+    trim = (p, r) => {
+      const o = all
+        .filter((q) => q.id !== w.id)
+        .flatMap((q) => {
+          const a = { x: q.ax, y: q.ay },
+            b = { x: q.bx, y: q.by };
+          return [
+            ...(near(p, a) ? [[degrees(b.x - a.x, b.y - a.y), q.t / 2]] : []),
+            ...(near(p, b) ? [[degrees(a.x - b.x, a.y - b.y), q.t / 2]] : []),
+          ];
+        })
+        .map(([d, t]) => [norm(d - r), t])
+        .filter(([d]) => d > 1 && d < 359)
+        .sort((a, b) => a[0] - b[0]);
+      if (!o.length) return [0, 0];
+      const cut = (d, t) => {
+        const s = sind(d);
+        /* almost straight on: walls of different thickness just touch */
+        if (Math.abs(s) < 0.02 || (Math.abs(d - 180) < 15 && Math.abs(k - t) > 0.01)) return 0;
+        const v = (k * cosd(d) + t) / s;
+        /* very sharp corners would grow a spike */
+        return v < -4 * Math.max(k, t) ? -k : Math.min(v, f.len * 0.9);
+      };
+      return [cut(...o[0]), cut(360 - o.at(-1)[0], o.at(-1)[1])];
+    },
+    a = trim(f.a, f.rot),
+    b = trim(f.b, norm(f.rot + 180));
+  return [at(f, a[1], -k), at(f, f.len - b[0], -k), at(f, f.len - b[1], k), at(f, a[0], k)];
+}
+/* Ends of inner walls that are at the same corner as p */
+export const endsAt = (walls, p, but) =>
+  walls
+    .filter((w) => w.id !== but)
+    .flatMap((w) =>
+      ['a', 'b']
+        .filter((e) => near(p, { x: w[e + 'x'], y: w[e + 'y'] }))
+        .map((e) => ({ w, e, o: e === 'a' ? 'b' : 'a' })),
+    );
+/* Closes small gaps between inner walls: ends that nearly meet become one corner, and an end that
+   nearly reaches the side of another wall runs up to it. ids: the walls that may move. */
+export function joinWalls(walls, ids, m = 6) {
+  const end = (w, e) => ({ x: w[e + 'x'], y: w[e + 'y'] }),
+    put = (w, e, q) => {
+      w[e + 'x'] = q.x;
+      w[e + 'y'] = q.y;
+    };
+  for (const w of walls.filter((w) => ids.includes(w.id)))
+    for (const e of ['a', 'b']) {
+      const p = end(w, e),
+        z = end(w, e === 'a' ? 'b' : 'a'),
+        L = Math.hypot(p.x - z.x, p.y - z.y);
+      if (endsAt(walls, p, w.id).length || L < 2 * m) continue;
+      const u = [(p.x - z.x) / L, (p.y - z.y) / L];
+      let best = null,
+        bd = m;
+      for (const o of walls) {
+        if (o.id === w.id) continue;
+        for (const s of ['a', 'b']) {
+          const q = end(o, s),
+            d = Math.hypot(q.x - p.x, q.y - p.y);
+          if (d < bd) {
+            bd = d;
+            best = { o, s, q };
+          }
+        }
+      }
+      if (best) {
+        const { o, s, q } = best,
+          y = end(o, s === 'a' ? 'b' : 'a'),
+          l = Math.hypot(q.x - y.x, q.y - y.y),
+          c = meet(p, u, q, [(q.x - y.x) / l, (q.y - y.y) / l]);
+        /* both walls keep their direction when their lines cross close by */
+        if (c && Math.hypot(c.x - q.x, c.y - q.y) < 2 * m && !endsAt(walls, q, o.id).length) {
+          put(o, s, c);
+          put(w, e, c);
+        } else put(w, e, q);
+        continue;
+      }
+      for (const o of walls) {
+        if (o.id === w.id) continue;
+        const f = face(end(o, 'a'), end(o, 'b'), {}),
+          v = u[0] * f.n[0] + u[1] * f.n[1];
+        if (Math.abs(v) < 0.3) continue;
+        const side = off(f, z.x, z.y) > 0 ? 1 : -1,
+          t = (side * (o.t / 2) - off(f, p.x, p.y)) / v,
+          q = { x: p.x + u[0] * t, y: p.y + u[1] * t },
+          s = along(f, q.x, q.y);
+        if (Math.abs(t) < m && s > 0 && s < f.len) {
+          put(w, e, q);
+          break;
+        }
+      }
+    }
+}
+/* Ends of other walls that stand against the side of this one */
+export function teesOn(walls, id) {
+  const w = walls.find((q) => q.id === id),
+    f = face({ x: w.ax, y: w.ay }, { x: w.bx, y: w.by }, {});
+  return walls
+    .filter((o) => o.id !== id)
+    .flatMap((o) =>
+      ['a', 'b']
+        .filter((e) => {
+          const s = along(f, o[e + 'x'], o[e + 'y']);
+          return (
+            s > 0.6 &&
+            s < f.len - 0.6 &&
+            Math.abs(Math.abs(off(f, o[e + 'x'], o[e + 'y'])) - w.t / 2) < 0.6
+          );
+        })
+        .map((e) => ({ w: o, e, o: e === 'a' ? 'b' : 'a' })),
+    );
+}
+/* Moves an inner wall sideways by v. Walls that meet it get longer or shorter and stay connected. */
+export function pushWall(walls, id, v) {
+  const w = walls.find((q) => q.id === id),
+    f = face({ x: w.ax, y: w.ay }, { x: w.bx, y: w.by }, {});
+  for (const { w: o, e, o: s } of teesOn(walls, id)) {
+    const p = { x: o[e + 'x'], y: o[e + 'y'] },
+      l = Math.hypot(p.x - o[s + 'x'], p.y - o[s + 'y']),
+      q = meet({ x: p.x + f.n[0] * v, y: p.y + f.n[1] * v }, f.u, p, [
+        (p.x - o[s + 'x']) / l,
+        (p.y - o[s + 'y']) / l,
+      ]);
+    if (!q) continue;
+    o[e + 'x'] = q.x;
+    o[e + 'y'] = q.y;
+  }
+  for (const e of ['a', 'b']) {
+    const p = f[e],
+      to = { x: p.x + f.n[0] * v, y: p.y + f.n[1] * v },
+      j = endsAt(walls, p, id),
+      { w: o, o: s } = j[0] || {},
+      l = o && Math.hypot(p.x - o[s + 'x'], p.y - o[s + 'y']),
+      c = o && meet(to, f.u, p, [(p.x - o[s + 'x']) / l, (p.y - o[s + 'y']) / l]),
+      q = c && Math.hypot(c.x - to.x, c.y - to.y) <= 3 * Math.abs(v) + 0.01 ? c : to;
+    for (const n of [{ w, e }, ...j]) {
+      n.w[n.e + 'x'] = q.x;
+      n.w[n.e + 'y'] = q.y;
+    }
+  }
+}
+/* Gives an inner wall a new length. Its start stays; everything connected to its end moves along. */
+export function stretchWall(walls, id, len) {
+  const w = walls.find((q) => q.id === id),
+    l = Math.hypot(w.bx - w.ax, w.by - w.ay),
+    dx = ((w.bx - w.ax) * (len - l)) / l,
+    dy = ((w.by - w.ay) * (len - l)) / l,
+    first = endsAt(walls, { x: w.bx, y: w.by }, id),
+    go = new Set(first.map((q) => q.w));
+  for (const q of go)
+    for (const e of ['a', 'b'])
+      for (const n of endsAt(walls, { x: q[e + 'x'], y: q[e + 'y'] }, id)) go.add(n.w);
+  /* walls that lead back to the start cannot move as a whole: only the corner does */
+  const loop = endsAt(walls, { x: w.ax, y: w.ay }, id).some((q) => go.has(q.w)),
+    move = loop
+      ? first.map((q) => [q.w, q.e])
+      : [...go].flatMap((q) => [
+          [q, 'a'],
+          [q, 'b'],
+        ]);
+  for (const [q, e] of [...move, [w, 'b']]) {
+    q[e + 'x'] += dx;
+    q[e + 'y'] += dy;
+  }
 }
 /* An item pokes out of the outline by more than e */
 export function outOfRoom(p, rects, e) {

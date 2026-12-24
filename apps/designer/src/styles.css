@@ -35,6 +35,9 @@
   --top1: #efe3cfcc;
   --top2: #e7cf9f59;
   --topline: #8a6a3c;
+  --mold: #e9b872;
+  --moldl: #8f4f12;
+  --floor: #8a6a3c12;
   --scene: #dbe4e9;
   --raise: #fff;
 }
@@ -78,6 +81,9 @@
     --top1: #574729cc;
     --top2: #d4ae6333;
     --topline: #d4ae63;
+    --mold: #b98236;
+    --moldl: #f0c98a;
+    --floor: #d4ae6310;
     --scene: #1b1916;
     --raise: #453d2d;
   }
@@ -642,6 +648,62 @@ section + section {
   stroke-width: 1.4;
   vector-effect: non-scaling-stroke;
 }
+.ctp,
+.tp {
+  cursor: pointer;
+}
+.ctp:hover {
+  stroke: var(--blue);
+}
+.tp.on {
+  stroke: var(--blue);
+  stroke-width: 2.4;
+}
+.tsel {
+  fill: color-mix(in srgb, var(--blue) 12%, transparent);
+  stroke: var(--blue);
+  stroke-width: 2.4;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.te {
+  fill: none;
+  stroke: transparent;
+}
+.te:hover {
+  stroke: color-mix(in srgb, var(--blue) 25%, transparent);
+}
+.it.mold .b {
+  fill: var(--mold);
+  stroke: var(--moldl);
+  stroke-width: 1;
+  stroke-dasharray: none;
+}
+.it.mold.sel .b {
+  stroke: var(--blue);
+  stroke-width: 2.6;
+}
+.it.mold .hit {
+  fill: transparent;
+  stroke: none;
+}
+.it.mold:hover .b {
+  stroke: var(--blue);
+}
+.ac {
+  fill: none;
+  stroke: var(--moldl);
+  stroke-width: 1.2;
+  stroke-dasharray: 4 2;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.over {
+  fill: color-mix(in srgb, var(--blue) 30%, transparent);
+  stroke: var(--blue);
+  stroke-width: 2.4;
+  vector-effect: non-scaling-stroke;
+}
 .wh {
   fill: none;
   stroke: transparent;
@@ -666,6 +728,13 @@ section + section {
 }
 .cu {
   fill: var(--blue);
+  pointer-events: none;
+}
+.jn {
+  fill: none;
+  stroke: var(--blue);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
   pointer-events: none;
 }
 .dr {

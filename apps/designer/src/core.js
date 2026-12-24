@@ -1,6 +1,7 @@
 import * as G from './geometry.js';
 import { box, ext, sameRot, toWorld } from './geometry.js';
 import { LC_DATE, LC_REV, lineCraftItems } from './linecraft.js';
+import * as M from './moldings.js';
 import {
   MATS,
   cutPhoto,
@@ -114,7 +115,7 @@ const TYPES = {
   backpanel: 'Back panel',
   decor: 'Decorative door',
   post: 'Post',
-  accessory: 'Accessory (not drawn)',
+  accessory: 'Molding or accessory',
 };
 const CATS = {
   base: 'Base cabinets',
@@ -567,6 +568,9 @@ const ui = {
   tool: null,
   wsel: null,
   nsel: null,
+  tsel: null,
+  over: null,
+  crown: 'CM',
   px: 0.2,
   step: 15,
   win: { w: 36, h: 42, z: 38 },
@@ -584,6 +588,9 @@ function save() {
   store.set('last', P.id);
 }
 function commit() {
+  if (P.items.some((i) => M.isMold(i) && i.on))
+    P.items = M.follow(P.items, moldRuns, (code, r) => alongRun(code, r));
+  if (!P.items.some((i) => i.id === ui.sel)) ui.sel = null;
   const s = JSON.stringify(P);
   if (s !== snap0) {
     undoS.push(snap0);
@@ -608,7 +615,7 @@ function travel(a, b) {
 }
 function openProject(p) {
   P = migrate(p);
-  ui.sel = ui.wsel = ui.nsel = ui.tool = null;
+  ui.sel = ui.wsel = ui.nsel = ui.tsel = ui.tool = null;
   ui.vb = null;
   undoS.length = redoS.length = 0;
   save();
@@ -651,13 +658,142 @@ const worldQuads = (i) =>
       [a, e],
     ].map((q) => toWorld(i, ...q)),
   );
+/* ----- Moldings: what they run along ----- */
+const cornerKind = (i) => (LTYPE[i.type] ? 'L' : DTYPE[i.type] ? 'D' : null);
+const edgesOf = (i) => M.frontEdges(i, cornerKind(i), legOf(i));
+/* Rows of cabinet fronts for one kind of molding: crown, rail (light rail), toe, base, round, or
+   'up' for pieces that stand upright */
+function moldRuns(slot) {
+  const E = [],
+    top = slot === 'crown',
+    rail = slot === 'rail';
+  for (const i of P.items) {
+    if (!isCab(i) || i.type === 'shelf' || THIN.has(i.type)) continue;
+    const soft = TRIM.has(i.type),
+      high = UPPER.has(i.type) || i.z >= 36,
+      z = top ? topOf(i) : i.z;
+    if (
+      top
+        ? !(high || TALLT.has(i.type) || (soft && topOf(i) > 60))
+        : rail
+          ? !high || i.type === 'ctd'
+          : slot !== 'up' && (i.z > 0 || (!soft && !toeLen(i)))
+    )
+      continue;
+    const foot = i.z === 0 && !soft ? 4.5 : 0;
+    for (const e of edgesOf(i)) E.push({ ...e, z, soft, foot: i.z + foot, top: topOf(i) });
+  }
+  return M.moldingRuns(E);
+}
+/* A place next to a cabinet that something covers, at heights from z to z + h */
+function blockedAt(z, h) {
+  const at = { z, h },
+    Q = P.items
+      .filter(
+        (i) =>
+          !OPEN.has(i.type) && !M.isMold(i) && !['top', 'hood'].includes(i.type) && zHit(at, i),
+      )
+      .flatMap(worldQuads)
+      .concat(P.walls.map((w) => G.wallQuad(w, P.walls)))
+      .map((q) => q.map(([x, y]) => ({ x, y }))),
+    floors = [G.outline(P.room), ...G.wallFloors(P)];
+  return (x, y) => !floors.some((p) => G.inside(p, x, y)) || Q.some((q) => G.inside(q, x, y));
+}
+function alongRun(code, r) {
+  const m = M.MOLDS[code];
+  return M.alongRun(code, r, {
+    ceiling: P.room.h,
+    /* just below the top of the cabinets, or just above their bottom */
+    blocked: blockedAt(m.slot === 'crown' ? r.z - 3 : r.z + 1, 2),
+  });
+}
+/* Where molding m goes when it is held at (x, y): along the cabinets there, or free */
+function moldAt(m, x, y) {
+  const k = M.MOLDS[m.code];
+  if (!k) return { x, y };
+  if (k.up) {
+    const u = M.uprightAt(m.code, moldRuns('up'), x, y);
+    if (u) return u;
+  } else {
+    const r = M.nearestRun(moldRuns(k.slot), x, y);
+    if (r) return alongRun(m.code, r);
+  }
+  return {
+    x: Math.round(x * 4) / 4,
+    y: Math.round(y * 4) / 4,
+    on: undefined,
+    rl: 0,
+    rr: 0,
+    tl: 0,
+    tr: 0,
+  };
+}
+const newMold = (c) => {
+  const k = M.MOLDS[c.code],
+    top = P.room.top || 84;
+  return {
+    ...make({ ...c, src: 'mold', type: 'molding', cfg: undefined }, 0, 0, 0, 0),
+    w: k.up ? k.w : 96,
+    d: k.d,
+    h: k.up ? 30 : k.h,
+    z: k.slot === 'crown' ? top : k.slot === 'rail' ? 52 : 0,
+  };
+};
+/* A new molding takes the place of the same kind that was there */
+function addMold(m) {
+  P.items = P.items.filter((q) => !(M.isMold(q) && q.id !== m.id && M.sameSpot(q, m)));
+  P.items.push(m);
+}
+/* The user put a molding of this kind on cabinet i, so the automatic one stays away */
+const molded = (i, slot) => {
+  const E = edgesOf(i);
+  return P.items.some(
+    (m) =>
+      M.isMold(m) && Math.abs(slot === 'crown' ? m.z - topOf(i) : m.z) < 6 && M.covers(m, E, slot),
+  );
+};
+/* The cabinet at (x, y) that can hold this accessory; else any cabinet there */
+function holderAt(code, x, y) {
+  const a = P.items
+    .filter(
+      (i) =>
+        isCab(i) &&
+        !TRIM.has(i.type) &&
+        worldQuads(i).some((q) =>
+          G.inside(
+            q.map(([x, y]) => ({ x, y })),
+            x,
+            y,
+          ),
+        ),
+    )
+    .sort((p, q) => q.z - p.z);
+  return a.find((i) => M.holds(i, code)) ?? a[0];
+}
+const accSize = (code) => {
+  const { w = 12, h = 3, d = 12 } = activeCat().items.find((i) => i.code === code) || {};
+  return { w, h, d };
+};
+const accBoxes = (i) => (i.acc?.length ? M.accessoryBoxes(i, accSize) : []);
+/* Lists on a cabinet are replaced, never changed in place: a copied cabinet shares them */
+function setAcc(i, code, n) {
+  const a = (i.acc || []).filter((q) => q.code !== code || n > 0),
+    k = a.findIndex((q) => q.code === code);
+  i.acc = k < 0 ? (n > 0 ? [...a, { code, q: n }] : a) : a.with(k, { code, q: n });
+  if (!i.acc.length) {
+    delete i.acc;
+    delete i.show;
+  }
+}
+const accCount = (i, code) => i.acc?.find((a) => a.code === code)?.q || 0;
 const zHit = (a, b) => a.z < b.z + b.h - 0.2 && b.z < a.z + a.h - 0.2;
 function conflicts() {
-  if (!simple() || P.items.some((i) => i.rot % 90)) return conflictsAny();
+  if (!simple() || P.items.some((i) => i.rot % 90 && !M.isMold(i))) return conflictsAny();
   const bad = new Set(),
-    R = P.items.map(worldRects),
+    I = P.items.filter((i) => !M.isMold(i)),
+    R = I.map(worldRects),
     E = 0.2;
-  P.items.forEach((a, i) => {
+  I.forEach((a, i) => {
     if (!OPEN.has(a.type)) {
       const b = box(a);
       if (
@@ -669,8 +805,8 @@ function conflicts() {
       )
         bad.add(a.id);
     }
-    for (let j = i + 1; j < P.items.length; j++) {
-      const b = P.items[j];
+    for (let j = i + 1; j < I.length; j++) {
+      const b = I[j];
       if (!zHit(a, b)) continue;
       if (
         R[i].some((r) =>
@@ -690,23 +826,24 @@ function conflicts() {
 function conflictsAny() {
   const bad = new Set(),
     E = 0.2,
-    Q = P.items.map(worldQuads),
+    I = P.items.filter((i) => !M.isMold(i)),
+    Q = I.map(worldQuads),
     F = faces(),
-    pts = G.outline(P.room),
+    floors = [G.outline(P.room), ...G.wallFloors(P)],
     W = P.walls.map((w) => [G.wallQuad(w), w.h || P.room.h]);
-  P.items.forEach((a, i) => {
+  I.forEach((a, i) => {
     if (OPEN.has(a.type)) {
       const f = G.hostOf(a, F),
         s = f && G.span(a, f);
       if (!f || s.s0 < -E || s.s1 > f.len + E || a.z + a.h > f.h + E) bad.add(a.id);
     } else if (
       a.z + a.h > P.room.h + E ||
-      G.outOfRoom(pts, Q[i], E) ||
+      floors.every((p) => G.outOfRoom(p, Q[i], E)) ||
       W.some(([w, h]) => a.z < h - E && Q[i].some((q) => G.overlap(q, w, E)))
     )
       bad.add(a.id);
-    for (let j = i + 1; j < P.items.length; j++) {
-      const b = P.items[j];
+    for (let j = i + 1; j < I.length; j++) {
+      const b = I[j];
       if (zHit(a, b) && Q[i].some((p) => Q[j].some((q) => G.overlap(p, q, E)))) {
         bad.add(a.id);
         bad.add(b.id);
@@ -721,8 +858,10 @@ function layerOf(i) {
   return i.z + i.h >= 54 ? 'tall' : 'base';
 }
 function clampSnap(i, px, py) {
+  if (M.isMold(i)) return moldAt(i, px, py);
+  const items = P.items.filter((q) => !M.isMold(q));
   if (!simple() || i.rot % 90)
-    return G.snapItem(P, faces(), i, px, py, {
+    return G.snapItem({ ...P, items }, faces(), i, px, py, {
       open: OPEN.has(i.type),
       corner: isCorner(i),
       thin: THIN.has(i.type),
@@ -747,7 +886,7 @@ function clampSnap(i, px, py) {
       o.y = o.rot === 180 ? R.d + i.d / 2 : -i.d / 2;
       o.x = cl(Math.round(px), i.w / 2, R.w - i.w / 2);
     }
-    for (const q of P.items)
+    for (const q of items)
       if (q.id !== i.id && !OPEN.has(q.type) && q.rot === o.rot) {
         const k = o.rot % 180 ? 'y' : 'x';
         if (Math.abs(q[k] - o[k]) < 2.5) {
@@ -790,7 +929,7 @@ function clampSnap(i, px, py) {
       [hy, 3],
       [R.d - hy, 3],
     ];
-  for (const q of P.items) {
+  for (const q of items) {
     if (q.id === i.id) continue;
     if (OPEN.has(q.type)) {
       if (q.rot === o.rot) (q.rot % 180 ? Y : X).push([q.rot % 180 ? q.y : q.x, 1.5]);
@@ -839,8 +978,85 @@ const coveredBy = (i) =>
   });
 const canTop = (i) =>
   TOP.has(i.type) && !(i.z > 0 && i.type !== 'knee') && topOf(i) >= 30 && topOf(i) <= 36;
-/* i.ct: how far this cabinet's top hangs over at the front, left and right; off = no top */
-const overhang = (i) => ({ f: P.opts.ctO, l: 0, r: 0, ...i.ct });
+/* i.ct: how far this cabinet's top hangs over at the front, back, left and right (below 0 it is
+   shorter than the cabinet); off = no top */
+const overhang = (i) => ({ f: P.opts.ctO, b: 0, l: 0, r: 0, ...i.ct });
+function setCt(i, k, v) {
+  const o = { ...i.ct, [k]: v };
+  if (!o[k] && k !== 'f') delete o[k];
+  if (o.f === P.opts.ctO) delete o.f;
+  if (Object.keys(o).length) i.ct = o;
+  else delete i.ct;
+}
+/* The straight piece of countertop over cabinet i and the cabinets in line with it. Sizes are
+   measured in the direction of i: x along the front, y from back to front. */
+function topRun(i) {
+  if (!i || i.type === 'top' || !counterPoly(i)) return null;
+  const c = G.cosd(i.rot),
+    s = G.sind(i.rot),
+    loc = (q) => {
+      const x = (q.x - i.x) * c + (q.y - i.y) * s,
+        y = (q.y - i.y) * c - (q.x - i.x) * s;
+      return { q, x0: x - q.w / 2, x1: x + q.w / 2, y0: y - q.d / 2, y1: y + q.d / 2 };
+    },
+    me = loc(i),
+    all = isCorner(i)
+      ? []
+      : P.items
+          .filter(
+            (q) =>
+              q !== i &&
+              q.type !== 'top' &&
+              !isCorner(q) &&
+              sameRot(q.rot, i.rot) &&
+              Math.abs(topOf(q) - topOf(i)) < 0.1 &&
+              counterPoly(q),
+          )
+          .map(loc)
+          .filter((q) => Math.abs(q.y0 - me.y0) < 0.3),
+    row = [me];
+  for (let n = 0; n < row.length; n++)
+    for (const q of all)
+      if (
+        !row.includes(q) &&
+        (Math.abs(q.x0 - row[n].x1) < 0.3 || Math.abs(q.x1 - row[n].x0) < 0.3)
+      )
+        row.push(q);
+  row.sort((a, b) => a.x0 - b.x0);
+  const L = row[0],
+    R = row.at(-1),
+    F = solid();
+  return {
+    i,
+    row,
+    items: row.map((r) => r.q),
+    corner: isCorner(i),
+    wall: row.some((r) => F.some((f) => sameRot(f.rot, r.q.rot) && touches(r.q, f))),
+    /* the cabinets */
+    c0: L.x0,
+    c1: R.x1,
+    b0: me.y0,
+    /* the countertop */
+    x0: L.x0 - overhang(L.q).l,
+    x1: R.x1 + overhang(R.q).r,
+    y0: Math.min(...row.map((r) => r.y0 - overhang(r.q).b)),
+    y1: Math.max(...row.map((r) => r.y1 + overhang(r.q).f)),
+  };
+}
+/* Puts one side of a run at a new place: l, r, f(ront) or b(ack) at v, in the run's own measures */
+function moveTop(t, side, v) {
+  const lim = (n, a, b) => Math.max(a, Math.min(b, n)),
+    L = t.row[0],
+    R = t.row.at(-1);
+  if (side === 'l') setCt(L.q, 'l', lim(L.x0 - v, 1 - L.q.w - Math.min(0, overhang(L.q).r), 120));
+  if (side === 'r') setCt(R.q, 'r', lim(v - R.x1, 1 - R.q.w - Math.min(0, overhang(R.q).l), 120));
+  for (const r of t.row) {
+    if (side === 'f') setCt(r.q, 'f', lim(v - r.y1, 4 - r.q.d, 96));
+    if (side === 'b') setCt(r.q, 'b', lim(r.y0 - v, 4 - r.q.d, 96));
+  }
+}
+/* The countertop that is selected */
+const selTop = () => (ui.tsel ? topRun(P.items.find((i) => i.id === ui.tsel)) : null);
 const topThick = () => P.opts.ctT;
 /* Height of the finished work surface */
 const workTop = (i) => (i.type === 'top' ? topOf(i) : topOf(i) + topThick());
@@ -879,8 +1095,8 @@ function counterPoly(i) {
         ];
   }
   return [
-    [-w - h.l, -d],
-    [w + h.r, -d],
+    [-w - h.l, -d - h.b],
+    [w + h.r, -d - h.b],
     [w + h.r, d + o],
     [-w - h.l, d + o],
   ];
@@ -1041,11 +1257,17 @@ function calc() {
   };
   for (const i of P.items.filter(isCab))
     add([i.code, i.price, i.note].join('|'), i.code, i, 1, num.get(i.id), i.price, i.note);
+  for (const i of P.items.filter(isCab))
+    for (const a of i.acc || [])
+      add('c|' + a.code, a.code, { name: a.code, type: 'accessory' }, a.q, num.get(i.id), null, '');
   for (const e of P.extras)
     add('x|' + e.code, e.code, { name: e.code, type: 'accessory' }, e.qty, 0, null, '');
   const cabs = P.items.filter(isCab),
-    toeLF = cabs.reduce((a, i) => a + toeLen(i), 0) / 12,
-    crownLF = cabs.filter(crowned).reduce((a, i) => a + (isCorner(i) ? 17 : i.w), 0) / 12,
+    toeLF = cabs.reduce((a, i) => a + (molded(i, 'toe') ? 0 : toeLen(i)), 0) / 12,
+    crownLF =
+      cabs
+        .filter((i) => crowned(i) && !molded(i, 'crown'))
+        .reduce((a, i) => a + (isCorner(i) ? 17 : i.w), 0) / 12,
     stock = (re, d) =>
       activeCat().items.find((i) => i.type === 'accessory' && re.test(i.code)) || {
         code: d,
@@ -1054,9 +1276,19 @@ function calc() {
       },
     TK = stock(/^TK/i, 'TK8'),
     CM = stock(/^CM/i, 'CM');
-  const pcs = (l) => Math.ceil((l * 1.1) / 8);
-  if (P.opts.toe && toeLF) add('a|TK', TK.code, TK, pcs(toeLF), 0, null, '', true);
-  if (P.opts.crown && crownLF) add('a|CM', CM.code, CM, pcs(crownLF), 0, null, '', true);
+  /* moldings in the design: one row per code, together with what is added automatically */
+  const feet = new Map();
+  for (const i of P.items)
+    if (M.isMold(i)) feet.set(i.code, (feet.get(i.code) || 0) + M.moldLength(i) / 12);
+  const auto = (on, lf, key, z) => {
+    const ft = (on ? lf : 0) + (feet.get(z.code) || 0);
+    feet.delete(z.code);
+    if (ft) add(key, z.code, z, M.pieces(ft), 0, null, '', true);
+  };
+  auto(P.opts.toe, toeLF, 'a|TK', TK);
+  auto(P.opts.crown, crownLF, 'a|CM', CM);
+  for (const [code, ft] of feet)
+    add('m|' + code, code, { name: code, type: 'accessory' }, M.pieces(ft), 0, null, '', true);
   for (const r of rows) {
     r.total = (r.unit || 0) * r.qty;
     cab += r.total;
@@ -1252,7 +1484,7 @@ const touches = G.touching;
 function runs(f, upper) {
   const iv = [];
   for (const i of P.items) {
-    if (OPEN.has(i.type) || i.type === 'top' || !touches(i, f)) continue;
+    if (OPEN.has(i.type) || i.type === 'top' || M.isMold(i) || !touches(i, f)) continue;
     const l = layerOf(i);
     if (upper ? l === 'base' : l === 'upper') continue;
     const s = G.span(i, f);
@@ -1301,8 +1533,18 @@ function dimsOn(f, segs, at) {
   )}</g>`;
 }
 const wallName = (f, F = faces()) => {
-  if (f.wall)
-    return `Inner wall ${String.fromCharCode(65 + P.walls.findIndex((w) => w.id === f.wall))}, side ${f.key.endsWith(':a') ? 1 : 2}`;
+  if (f.wall) {
+    const name = 'Wall ' + String.fromCharCode(65 + P.walls.findIndex((w) => w.id === f.wall)),
+      p = G.at(f, f.len / 2, 6),
+      /* a wall outside the room has a floor on one side */
+      own = G.wallFloors(P),
+      on = (x, y) => own.some((q) => G.inside(q, x, y)),
+      front = on(...p),
+      back = on(...G.at(f, f.len / 2, -f.t - 6));
+    return front !== back
+      ? name + (front ? '' : ', back')
+      : `${name}, side ${f.key.endsWith(':a') ? 1 : 2}`;
+  }
   if (f.plain) return ['Back', 'Right', 'Front', 'Left'][f.side];
   return 'Wall ' + (F.filter((q) => !q.wall && !q.open && q.side <= f.side).length || f.side + 1);
 };
@@ -1342,13 +1584,20 @@ function wallsSVG(print, F) {
       if (f.open)
         s += `<path d="M${poly([f.a, f.b])}" stroke="var(--edge)" stroke-width="1.2" stroke-dasharray="6 4" fill="none"/>`;
   }
+  for (const p of G.wallFloors(P)) {
+    s += `<path d="M${poly(p)}Z" fill="var(--floor)"/>`;
+    p.forEach((q, k) => {
+      if (q.open)
+        s += `<path d="M${poly([q, p[(k + 1) % p.length]])}" stroke="var(--edge)" stroke-width="1.2" stroke-dasharray="6 4" fill="none"/>`;
+    });
+  }
   for (const w of P.walls)
     s += `<path d="M${poly(G.wallQuad(w, P.walls))}Z" fill="${w.h && w.h < R.h ? 'var(--half)' : 'var(--wall)'}"/>`;
   if (!simple())
     for (const f of F) {
       if (f.open || f.key.endsWith(':b')) continue;
       const [x, y] = G.at(f, Math.min(9, f.len / 2), -f.t / 2);
-      s += `<text x="${x}" y="${y + 1.3}" text-anchor="middle" style="font-size:3.8px;font-weight:700;fill:var(--paper)">${wallName(f, F).replace(/^Wall |^Inner wall |,.*/g, '')}</text>`;
+      s += `<text x="${x}" y="${y + 1.3}" text-anchor="middle" style="font-size:3.8px;font-weight:700;fill:var(--paper)">${wallName(f, F).replace(/^Wall |,.*/g, '')}</text>`;
     }
   if (ui.tool?.k === 'room') return s + '</g>';
   if (ui.tab === 'room' && !print)
@@ -1372,17 +1621,12 @@ function overSVG() {
       for (const e of ['a', 'b'])
         s += `<circle class="vx" data-vx="${w.id}:${e}" cx="${w[e + 'x']}" cy="${w[e + 'y']}" r="${r}"/>`;
   }
-  const i = sel();
-  if (i?.type === 'top')
-    for (const [k, x, y] of [
-      ['l', -i.w / 2, 0],
-      ['r', i.w / 2, 0],
-      ['b', 0, -i.d / 2],
-      ['f', 0, i.d / 2],
-    ]) {
-      const q = toWorld(i, x, y);
-      s += `<circle class="vx" data-rz="${k}" cx="${q[0]}" cy="${q[1]}" r="${r}"/>`;
-    }
+  const i = sel(),
+    T = i ? null : selTop();
+  if (i?.type === 'top') s += edges(i, -i.w / 2, i.w / 2, -i.d / 2, i.d / 2, 'rz', 'lrbf');
+  if (T?.corner)
+    s += `<path class="tsel" d="M${poly(counterPoly(T.i).map((q) => toWorld(T.i, ...q)))}Z"/>`;
+  else if (T) s += edges(T.i, T.x0, T.x1, T.y0, T.y1, 'tz', T.wall ? 'lrf' : 'lrbf');
   const t = ui.tool;
   if (!t) return s;
   const pts = [...t.pts, ...(t.cur ? [t.cur] : [])];
@@ -1400,8 +1644,33 @@ function overSVG() {
       s += `<circle class="vx ${t.k === 'room' && !j && t.pts.length > 2 ? 'end' : ''}" cx="${q.x}" cy="${q.y}" r="${j ? r * 0.7 : r * 1.2}" style="pointer-events:none"/>`;
     });
   } else if (pts.length > 1) s += noteSVG(draft(t), true);
+  if (t.cur?.snap) s += `<circle class="jn" cx="${t.cur.x}" cy="${t.cur.y}" r="${r * 1.7}"/>`;
   if (t.cur) s += `<circle class="cu" cx="${t.cur.x}" cy="${t.cur.y}" r="${3 * p}"/>`;
   return s;
+}
+/* Outline of a selected countertop with its size. Every side can be dragged. */
+function edges(i, x0, x1, y0, y1, k, sides) {
+  const p = ui.px,
+    at = (x, y) => toWorld(i, x, y),
+    c = [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)],
+    mx = (x0 + x1) / 2,
+    my = (y0 + y1) / 2,
+    E = {
+      l: [c[3], c[0], at(x0, my)],
+      r: [c[1], c[2], at(x1, my)],
+      b: [c[0], c[1], at(mx, y0)],
+      f: [c[2], c[3], at(mx, y1)],
+    };
+  let s = `<path class="tsel" d="M${poly(c)}Z"/>`;
+  for (const q of sides) {
+    /* the pointer shows which way the side moves */
+    const [a, b, m] = E[q],
+      h = Math.abs(a[0] - b[0]) > Math.abs(a[1] - b[1]);
+    s += `<path class="te" data-${k}="${q}" d="M${poly([a, b])}" stroke-width="${14 * p}" style="cursor:${h ? 'ns' : 'ew'}-resize"/><circle class="vx" data-${k}="${q}" cx="${m[0]}" cy="${m[1]}" r="${5.5 * p}" style="cursor:${h ? 'ns' : 'ew'}-resize"/>`;
+  }
+  const u = at(mx, y1 + 20 * p),
+    v = at(x1 + 34 * p, my);
+  return s + label(...u, fmt(x1 - x0), true) + label(...v, fmt(y1 - y0), true);
 }
 const label = (x, y, t, on) => {
   const k = 12 * ui.px,
@@ -1466,6 +1735,10 @@ function planSVG(print) {
         ui.layer !== 'all' &&
         !print &&
         ((ui.layer === 'lower' && l === 'upper') || (ui.layer === 'upper' && l === 'base'));
+    if (M.isMold(i)) {
+      s += moldPlan(i, print, off);
+      continue;
+    }
     let g;
     const g0 = legOf(i);
     if (LTYPE[i.type])
@@ -1517,8 +1790,12 @@ function planSVG(print) {
       : `<g transform="translate(${cx} ${cy})${vert ? ' rotate(-90)' : ''}"><text text-anchor="middle" y="${n ? 0 : fs * 0.35}" style="font-size:${fs}px;font-weight:600">${esc(lab)}</text>${n ? `<text text-anchor="middle" y="${fs * 0.95}" style="font-size:${fs * 0.8}px;fill:var(--blue)">${n}</text>` : ''}</g>`;
     if (ui.tab === 'surfaces' && !print && i.type !== 'top' && P.opts.counter) {
       const c = counterPoly(i);
-      if (c) g += `<path class="ctp" d="M${poly(c)}Z"/>`;
+      if (c) g += `<path class="ctp" data-top="${i.id}" d="M${poly(c)}Z"/>`;
     }
+    for (const a of accBoxes(i))
+      g += `<rect class="ac" x="${-a.w / 2}" y="${i.d / 2 - 1 - a.d}" width="${a.w}" height="${a.d}"/>`;
+    if (ui.over === i.id && !print)
+      g += `<rect class="over" x="${-w}" y="${-d}" width="${i.w}" height="${i.d}"/>`;
     s += `<g class="it ${l === 'open' ? 'open' : up ? 'upper' : ''} ${i.src === 'app' ? 'app' : ''} ${i.type === 'top' ? 'top' : ''} ${bad.has(i.id) ? 'bad' : ''} ${ui.sel === i.id && !print ? 'sel' : ''} ${off ? 'off' : ''}" data-id="${i.id}" ${i === ui.ghost ? 'style="opacity:.6;pointer-events:none"' : ''}><g transform="translate(${i.x} ${i.y}) rotate(${i.rot})">${g}</g>${tx}</g>`;
   }
   const up = ui.layer === 'upper' && !print;
@@ -1549,6 +1826,19 @@ function planSVG(print) {
   for (const n of P.notes) s += noteSVG(n);
   return s + (print ? '' : overSVG());
 }
+/* A molding from above: its real outline, and a wider invisible one that is easy to click */
+function moldPlan(i, print, off) {
+  const on = ui.sel === i.id && !print,
+    w = i.w / 2,
+    line = [...M.sweep(i, 0), ...M.sweep(i, i.d).reverse()],
+    up = M.MOLDS[i.code]?.up,
+    a = i.rot > 90 && i.rot <= 270 ? 180 : 0;
+  return `<g class="it mold ${on ? 'sel' : ''} ${off ? 'off' : ''}" data-id="${i.id}" ${i === ui.ghost ? 'style="opacity:.75;pointer-events:none"' : ''}><title>${esc(i.code)} ${esc(nm(i))}, ${fmt(M.moldLength(i))}</title><g transform="translate(${i.x} ${i.y}) rotate(${i.rot})"><rect class="hit" x="${-w - 1}" y="${-i.d / 2 - 0.75}" width="${i.w + 2}" height="${i.d + 1.5}"/><path class="b" d="M${poly(line)}Z"/>${
+    on || i === ui.ghost || (print && !up)
+      ? `<text text-anchor="middle" transform="translate(0 ${i.d / 2 + (a ? 1 : 3.2)}) rotate(${a})" style="font-size:3px;font-weight:600">${esc(i.code)}${print ? '' : ' ' + fmt(up ? i.h : i.w)}</text>`
+      : ''
+  }</g></g>`;
+}
 /* The part of the plan to show: the room, inner walls and notes, with space for dimensions */
 function planBox(print) {
   const X = [0, P.room.w],
@@ -1556,6 +1846,10 @@ function planBox(print) {
   for (const w of P.walls) {
     X.push(w.ax, w.bx);
     Y.push(w.ay, w.by);
+  }
+  for (const q of G.wallFloors(P).flat()) {
+    X.push(q.x);
+    Y.push(q.y);
   }
   for (const n of P.notes) {
     X.push(n.x, n.x2 ?? n.x + String(n.t || '').length * 2.5);
@@ -1586,6 +1880,7 @@ function elevSVG(f) {
   let a = '',
     b = '',
     c = '',
+    m = '',
     o = '';
   const t = (i) =>
     `<text text-anchor="middle" x="${u(i)}" y="${H - i.z - i.h / 2 + 1.5}" style="font-size:${Math.min(4.6, (wide(i) - 1) / (i.code.length * 0.62))}px;font-weight:600;paint-order:stroke;stroke:var(--draw);stroke-width:1.4px">${esc(i.code)}</text>` +
@@ -1602,8 +1897,32 @@ function elevSVG(f) {
       c += `<text text-anchor="middle" x="${u(i)}" y="${H - i.z - 4}" style="font-size:${Math.min(3.4, i.w / 11)}px;fill:var(--dt);paint-order:stroke;stroke:var(--draw);stroke-width:1.4px">${fmt(i.z)} from floor</text>`;
   }
   for (const i of P.items) {
+    if (M.isMold(i)) {
+      /* along cabinets on this wall */
+      const q = G.off(f, i.x, i.y);
+      if (!sameRot(i.rot, r) || q < 0 || q > 34 || u(i) < -1 || u(i) > len + 1) continue;
+      const x0 = i.rl ? i.d : 0,
+        w = i.w + x0 + (i.rr ? i.d : 0),
+        P0 = M.profile(i.code, i.h, i.d),
+        lines = M.MOLDS[i.code]?.up
+          ? []
+          : [...new Set(P0.map((p) => p[1]))].filter((y) => y > 0.2 && y < i.h - 0.2);
+      m += `<g class="it mold ${ui.sel === i.id ? 'sel' : ''}" data-id="${i.id}" style="cursor:pointer" transform="translate(${u(i) - i.w / 2 - x0} ${H - i.z - i.h})"><title>${esc(i.code)}, ${fmt(M.moldLength(i))}</title><rect class="hit" y="-1" width="${w}" height="${i.h + 2}"/><rect class="b" width="${w}" height="${i.h}"/>${[
+        lines[0],
+        lines.at(-1),
+      ]
+        .filter((y) => y)
+        .map((y) => `<path class="in" d="M0 ${i.h - y}H${w}"/>`)
+        .join(
+          '',
+        )}${i.h >= 3 && !M.MOLDS[i.code]?.up ? `<text x="${w / 2}" y="${i.h / 2 + 0.9}" text-anchor="middle" style="font-size:2.6px;font-weight:600">${esc(i.code)}</text>` : ''}</g>`;
+      continue;
+    }
     if (OPEN.has(i.type) || !touches(i, f)) continue;
     const co = isCorner(i);
+    if (sameRot(i.rot, r))
+      for (const q of accBoxes(i))
+        m += `<g style="pointer-events:none" transform="translate(${u(i) - q.w / 2} ${H - i.z - q.y - q.h})"><title>${esc(q.code)}</title><rect class="ac" width="${q.w}" height="${q.h}"/></g>`;
     if (sameRot(i.rot, r)) {
       a += g(i, i.w, frontSVG(i));
       if (i.type !== 'top') c += t(i);
@@ -1618,11 +1937,11 @@ function elevSVG(f) {
     if (P.opts.counter && i.type !== 'top' && counterPoly(i)) {
       const w = wide(i),
         q = sameRot(i.rot, r) && !co ? overhang(i) : { l: 0, r: 0 };
-      b += `<rect class="st" x="${u(i) - w / 2 - q.l}" y="${H - topOf(i) - topThick()}" width="${w + q.l + q.r}" height="${topThick()}"/>`;
+      b += `<rect class="st tp ${selTop()?.items.includes(i) && !ui.sel ? 'on' : ''}" data-top="${i.id}" x="${u(i) - w / 2 - q.l}" y="${H - topOf(i) - topThick()}" width="${w + q.l + q.r}" height="${topThick()}"/>`;
     }
   }
   return (
-    `<rect x="0" y="0" width="${len}" height="${H}" fill="var(--sheet)" stroke="var(--ink)" stroke-width=".7"/>${o}${a}${b}${c}<path d="M-6 ${H}H${len + 6}" stroke="var(--ink)" stroke-width="1.2"/>` +
+    `<rect x="0" y="0" width="${len}" height="${H}" fill="var(--sheet)" stroke="var(--ink)" stroke-width=".7"/>${o}${a}${b}${m}${c}<path d="M-6 ${H}H${len + 6}" stroke="var(--ink)" stroke-width="1.2"/>` +
     dims(runs(f, true), -7) +
     dims(runs(f, false), H + 8, 0, -1) +
     dims([[0, len]], H + 19, 0, -1) +
@@ -1663,6 +1982,8 @@ export const K = {
   opensOn,
   overhang,
   coveredBy,
+  molded,
+  accBoxes,
   workTop,
   topThick,
   ext,
@@ -1677,6 +1998,7 @@ const opt = (v, l, s) =>
 const pair = (x) => (Array.isArray(x) ? L(...x) : x);
 function render() {
   document.documentElement.lang = S.lang;
+  if (ui.sel || ui.wsel || ui.nsel || ui.placing || ui.tool) ui.tsel = null;
   renderTop();
   renderRibbon();
   renderLib();
@@ -1719,6 +2041,11 @@ const IC = {
   vanity: 'M3 8h14v9H3zM2 6h16v2H2zM7 6q3 3.5 6 0M10 3v2',
   trim: 'M4 3h3v14H4zM10 3h6v14h-6zM12 5h2v10h-2z',
   acc: 'M3 15q5 0 6-5t8-5v4q-5 0-6 5t-8 5z',
+  crown: 'M3 17V3h13v3q-7 1-8 8H5v3z',
+  rail: 'M4 2v9h12V2M6 11v5h8v-5',
+  toe: 'M3 3h14v9H3zM5 12v5h12v-5',
+  fbase: 'M3 3h14v7H3zM2 10h16v7H2z',
+  round: 'M4 3v14h12q0-12-12-14z',
   app: 'M3 4h14v13H3zM3 8h14M5.5 11h9v4h-9zM6 6h.5M9 6h.5M12 6h.5',
   photo: 'M3 5h3l1.5-2h5L14 5h3v11H3zM10 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
   piece: 'M2 8l5-4h11l-5 4zM2 8v2.5h11V8M13 10.5l5-4V4',
@@ -1759,7 +2086,7 @@ const CATI = {
 function ribbonHTML() {
   const i = sel(),
     k = ui.tool?.k,
-    any = i || ui.nsel || (ui.wsel && !/^s\d/.test(ui.wsel)),
+    any = i || ui.nsel || ui.tsel || (ui.wsel && !/^s\d/.test(ui.wsel)),
     mat = (q) =>
       styles(q)
         .map((x) => opt(x[0], pair(x[1]), styleOf(q)[0]))
@@ -1789,10 +2116,10 @@ function ribbonHTML() {
           on: k === 'room',
           tip: 'Click each corner of the room',
         }) +
-          tb('tool', 'Draw inner wall', 'wall', {
+          tb('tool', 'Draw wall', 'wall', {
             v: 'wall',
             on: k === 'wall',
-            tip: 'A wall inside the room',
+            tip: 'A wall inside the room, or outside it with its own floor',
           }) +
           tb('rectroom', 'Rectangle', 'rect', {
             dis: !P.room.pts,
@@ -1835,6 +2162,30 @@ function ribbonHTML() {
         Object.entries(CATI)
           .map(([q, [text, icon]]) => tb('cat', text, icon, { v: q, on: ui.cat === q && !ui.q }))
           .join(''),
+      ) +
+      grp(
+        'Add along all cabinets',
+        usel(
+          'Crown',
+          'data-ui="crown" data-k="text"',
+          ['CM', 'CM4R'].map((q) => opt(q, q, ui.crown)).join(''),
+        ) +
+          [
+            [ui.crown, 'Crown', 'crown'],
+            ['LRM8', 'Light rail', 'rail'],
+            ['TK8', 'Toe kick', 'toe'],
+            ['FBM8', 'Furniture base', 'fbase'],
+            ['QR8', 'Quarter round', 'round'],
+          ]
+            .filter(([q]) => activeCat().items.some((i) => i.code === q))
+            .map(([q, text, icon]) =>
+              tb('moldall', text, icon, {
+                v: q,
+                on: moldedAll(q),
+                tip: moldedAll(q) ? 'Take it off all cabinets' : q + ' on every cabinet it fits',
+              }),
+            )
+            .join(''),
       ),
     surfaces: () =>
       grp(
@@ -1880,6 +2231,16 @@ function ribbonHTML() {
       grp('Customer', tb('print', 'Print quote', 'quote')),
   }[ui.tab]();
 }
+/* Rows that get this molding with one click: no light rail high up, over a refrigerator */
+const moldRows = (s) => moldRuns(s).filter((r) => s !== 'rail' || r.z < 66);
+const moldedAll = (code) => {
+  const s = M.MOLDS[code].slot,
+    R = moldRows(s);
+  return (
+    R.length > 0 &&
+    R.every((r) => P.items.some((m) => m.code === code && M.isMold(m) && M.covers(m, r.edges, s)))
+  );
+};
 function renderRibbon() {
   const h = `<div class="rt" role="tablist">${Object.entries(TABS)
     .map(
@@ -1985,8 +2346,10 @@ function drawPlan() {
         room:
           T.pts.length > 2
             ? 'Click the first corner to close the room. Or press Finish to leave the last side open.'
-            : 'Click each corner of the room. Type a number for an exact length. Shift: any angle.',
-        wall: 'Click where the wall starts and ends. Enter finishes. Shift: any angle.',
+            : T.pts.length > 1
+              ? 'Click the next corner, or press Finish: a room can have only one or two walls.'
+              : 'Click each corner of the room. Type a number for an exact length. Shift: any angle.',
+        wall: 'Click where the wall starts and ends. Start or end on another wall to connect them. Enter finishes. Shift: any angle.',
         note: 'Click where the text goes.',
         arrow: 'Click what the arrow points at, then where the text goes.',
         dim: [
@@ -1997,15 +2360,23 @@ function drawPlan() {
       }[T.k]
     : ui.tab === 'room' && !ui.placing
       ? 'Drag a corner or a wall to change the room. Click a wall for its exact size. Right drag: move the view.'
-      : ui.placing
-        ? L(
-            `${ui.placing.code}: koymak istediğin yere tıkla. Vazgeçmek için Esc.`,
-            `${ui.placing.code}: click where you want it. Esc to cancel.`,
-          )
-        : L(
-            'Soldan dolap seç, plana tıkla. Taşı: sürükle. R: döndür. Delete: sil. Ctrl+D: çoğalt.',
-            'Pick a cabinet, click the plan. Drag to move. R: rotate. Delete: remove. Ctrl+D: duplicate.',
-          );
+      : ui.placing?.type === 'accessory'
+        ? M.MOLDS[ui.placing.code]
+          ? `${ui.placing.code}: point at a row of cabinets and click. It takes the length of the whole row. Esc to cancel.`
+          : `${ui.placing.code}: click the cabinet that gets it. Esc to cancel.`
+        : ui.tab === 'surfaces' && !ui.placing
+          ? selTop()
+            ? 'Drag a side of the countertop to make it bigger or smaller, or type the size on the right.'
+            : 'Click a countertop, then drag its sides to resize it.'
+          : ui.placing
+            ? L(
+                `${ui.placing.code}: koymak istediğin yere tıkla. Vazgeçmek için Esc.`,
+                `${ui.placing.code}: click where you want it. Esc to cancel.`,
+              )
+            : L(
+                'Soldan dolap seç, plana tıkla. Taşı: sürükle. R: döndür. Delete: sil. Ctrl+D: çoğalt.',
+                'Pick a cabinet, click the plan. Drag to move. R: rotate. Delete: remove. Ctrl+D: duplicate.',
+              );
 }
 /* Exact length and angle for the wall being drawn */
 function renderDraw() {
@@ -2015,7 +2386,7 @@ function renderDraw() {
   d.style.display = t ? '' : 'none';
   if (!t) return;
   const w = t.k === 'room' || t.k === 'wall';
-  d.innerHTML = `${w && t.pts.length ? `<label class="ui"><span>Length</span><input id="dl" autocomplete="off"></label>${t.pts.length > 1 ? '<label class="ui"><span>Corner angle</span><input id="da" autocomplete="off"></label>' : ''}<button data-act="tooladd">Add wall</button>` : ''}${t.pts.length ? '<button data-act="toolback">Undo corner</button>' : ''}${w && t.pts.length > (t.k === 'room' ? 2 : 1) ? '<button class="pri" data-act="toolend">Finish</button>' : ''}<button data-act="toolstop">Cancel</button>`;
+  d.innerHTML = `${w && t.pts.length ? `<label class="ui"><span>Length</span><input id="dl" autocomplete="off"></label>${t.pts.length > 1 ? '<label class="ui"><span>Corner angle</span><input id="da" autocomplete="off"></label>' : ''}<button data-act="tooladd">Add wall</button>` : ''}${t.pts.length ? '<button data-act="toolback">Undo corner</button>' : ''}${w && t.pts.length > 1 ? '<button class="pri" data-act="toolend">Finish</button>' : ''}<button data-act="toolstop">Cancel</button>`;
   liveDraw();
 }
 function liveDraw() {
@@ -2040,8 +2411,9 @@ const numf = (l, p, v) =>
 function renderProps() {
   const i = P.items.find((x) => x.id === ui.sel),
     bad = conflicts();
-  let h = noteProps() || wallProps();
-  if (i) {
+  let h = placeProps() || noteProps() || wallProps() || (i ? '' : runProps());
+  if (i && M.isMold(i)) h = moldProps(i);
+  else if (i) {
     const b = box(i),
       F = faces(),
       on = OPEN.has(i.type)
@@ -2069,7 +2441,7 @@ function renderProps() {
   ${isCab(i) && (/blind/.test(i.type) || DTYPE[i.type] || (['base', 'basefull', 'wall', 'wallglass', 'tall'].includes(i.type) && i.w <= 22)) ? `<span>${/blind/.test(i.type) ? L('Kör taraf', 'Blind side') : L('Menteşe', 'Hinge')}</span><select data-iset="hinge" aria-label="hinge">${opt('L', L('Sol', 'Left'), i.hinge)}${opt('R', L('Sağ', 'Right'), i.hinge)}</select>` : ''}
   ${OPEN.has(i.type) || i.type === 'top' ? '' : `<span>${L('Özel fiyat $', 'Price override $')}</span><input data-iset="price" data-k="price" inputmode="decimal" placeholder="${isCab(i) ? L('katalogdan', 'from catalog') : '0'}" value="${i.price ?? ''}">`}
   ${isCab(i) ? `<span>${L('Not', 'Note')}</span><input data-iset="note" value="${esc(i.note)}">` : ''}</div>
-  <div class="row" style="margin-top:14px"><button data-act="rot">${L('Döndür', 'Rotate')}</button><button data-act="dup">${L('Çoğalt', 'Duplicate')}</button><button class="dan" data-act="del">${L('Sil', 'Delete')}</button></div></section>${topProps(i)}`;
+  <div class="row" style="margin-top:14px"><button data-act="rot">${L('Döndür', 'Rotate')}</button><button data-act="dup">${L('Çoğalt', 'Duplicate')}</button><button class="dan" data-act="del">${L('Sil', 'Delete')}</button></div></section>${accProps(i)}${topProps(i)}`;
   } else if (!h) {
     const R = P.room;
     h = `${bad.size ? `<div class="warn">${L(`${bad.size} parça çakışıyor ya da odaya sığmıyor. Planda kırmızı görünüyorlar.`, `${bad.size} items overlap or do not fit. They are red on the plan.`)}</div>` : ''}
@@ -2098,6 +2470,47 @@ function renderProps() {
   h += `<section><div class="row" style="justify-content:space-between"><span>${P.items.filter(isCab).length} ${L('kabinet', 'cabinets')}</span><b class="num" style="font-size:18px">${hasPrices(activeCat()) || c.total ? usd(c.total) : ''}</b></div>${!hasPrices(activeCat()) ? `<p class="mut" style="font-size:13px;margin:4px 0 0">No prices loaded yet. Add them on the Catalog tab.</p>` : c.missing ? `<p style="color:var(--red);font-size:13px;margin:4px 0 0">${L(`${c.missing} ürünün fiyatı bu katalogda yok.`, `${c.missing} items have no price in this catalog.`)}</p>` : ''}</section>`;
   $('#props').innerHTML = h;
 }
+/* While a molding or accessory is on the pointer it can also go to the price list alone */
+function placeProps() {
+  const c = ui.placing;
+  if (c?.type !== 'accessory') return '';
+  return `<section><h3>${esc(c.code)} <span class="mut" style="font-weight:400">${esc(nm(c))}</span></h3><p style="margin:0 0 12px">${M.MOLDS[c.code] ? 'Click a row of cabinets on the plan to put it there.' : 'Click a cabinet on the plan to put it in.'}</p><button data-act="extra">Only add to the price list</button></section>`;
+}
+function moldProps(i) {
+  const k = M.MOLDS[i.code] || {},
+    b = box(i),
+    same = activeCat().items.filter((c) => M.MOLDS[c.code]?.slot === k.slot);
+  return `<section><h3>${esc(i.code)} <span class="mut" style="font-weight:400">${esc(nm(i))}</span></h3><div class="f"><span>Swap to</span><select data-act="swap" aria-label="Swap to">${same.some((c) => c.code === i.code) ? '' : opt(i.code, i.code, i.code)}${same.map((c) => opt(c.code, c.code, i.code)).join('')}</select>${
+    k.up
+      ? len('Length', 'h', i.h, 'iset')
+      : len('Length', 'w', i.w, 'iset') +
+        len('Height', 'h', i.h, 'iset') +
+        len('Stands out', 'd', i.d, 'iset') +
+        len('Around left end', 'rl', i.rl || 0, 'iset') +
+        len('Around right end', 'rr', i.rr || 0, 'iset')
+  }${i.rot % 90 ? '' : len('From left', 'px', b.x0, 'iset') + len('From back', 'py', b.y0, 'iset')}${len('From floor', 'z', i.z, 'iset')}</div><p class="mut" style="font-size:12.5px;margin:8px 0 0">${
+    i.on
+      ? 'It follows its cabinets when you move or change them. After you type a size it stays as you set it.'
+      : 'Drag it onto a row of cabinets to fit it to them.'
+  }</p><div class="row" style="margin-top:14px"><button data-act="rot">Rotate</button><button data-act="dup">Duplicate</button><button class="dan" data-act="del">Delete</button></div></section>`;
+}
+/* What is inside or under the selected cabinet */
+function accProps(i) {
+  if (!isCab(i)) return '';
+  const fit = activeCat().items.filter((c) => c.type === 'accessory' && M.holds(i, c.code)),
+    has = i.acc || [];
+  if (!fit.length && !has.length) return '';
+  const more = fit.filter((c) => !accCount(i, c.code)),
+    inside = accBoxes(i).some((a) => a.kind !== 'rack');
+  return `<section><h3>Accessories</h3>${has
+    .map(
+      (a) =>
+        `<div class="row" style="justify-content:space-between;margin-bottom:6px"><span>${esc(a.code)}</span><span class="row"><button data-act="acc" data-v="${esc(a.code)}" data-n="-1" aria-label="One less ${esc(a.code)}">−</button><b class="num">${a.q}</b><button data-act="acc" data-v="${esc(a.code)}" data-n="1" aria-label="One more ${esc(a.code)}">+</button></span></div>`,
+    )
+    .join(
+      '',
+    )}${more.length ? `<select data-accadd aria-label="Add accessory">${opt('', 'Add accessory', '')}${more.map((c) => opt(c.code, c.code + ' ' + nm(c), '')).join('')}</select>` : ''}${inside ? `<label class="row" style="margin-top:8px"><input type="checkbox" data-show ${i.show ? 'checked' : ''}>Show it open in 3D</label>` : ''}</section>`;
+}
 /* Countertop over the selected cabinet, or the selected countertop piece */
 function topProps(i) {
   const top = i.type === 'top';
@@ -2105,13 +2518,67 @@ function topProps(i) {
   const h = overhang(i),
     ct = (l, k) =>
       `<span>${l}</span><input data-ct="${k}" aria-label="${l}" value="${esc(fmt(h[k]))}">`;
-  return `<section><h3>Countertop${top ? '' : ' here'}</h3><div class="f">${top ? '' : i.ct?.off ? '' : ct('Front overhang', 'f') + (isCorner(i) ? '' : ct('Extra on left', 'l') + ct('Extra on right', 'r'))}<span>Material</span><select data-cmat aria-label="Countertop material">${opt('', 'Same as kitchen', i.cmat || '')}${styles(
+  return `<section><h3>Countertop${top ? '' : ' here'}</h3><div class="f">${top ? '' : i.ct?.off ? '' : ct('Front overhang', 'f') + (isCorner(i) ? '' : ct('Extra on left', 'l') + ct('Extra on right', 'r') + (topRun(i)?.wall ? '' : ct('Extra at the back', 'b')))}<span>Material</span><select data-cmat aria-label="Countertop material">${opt('', 'Same as kitchen', i.cmat || '')}${styles(
     'counter',
   )
     .map((x) => opt(x[0], pair(x[1]), i.cmat || ''))
     .join(
       '',
-    )}</select></div>${top ? '' : `<label class="row" style="margin-top:8px"><input type="checkbox" data-ct="off" ${i.ct?.off ? 'checked' : ''}>No countertop on this cabinet</label>`}</section>`;
+    )}</select></div>${top ? '' : `<label class="row" style="margin-top:8px"><input type="checkbox" data-ct="off" ${i.ct?.off ? 'checked' : ''}>No countertop on this cabinet</label>${i.ct?.off || isCorner(i) ? '' : '<div class="row" style="margin-top:10px"><button data-act="toprun">Resize by dragging</button></div>'}`}</section>`;
+}
+/* The countertop selected on the plan or an elevation: one size for the whole piece */
+function runProps() {
+  const t = selTop();
+  if (!t) return '';
+  const { i } = t,
+    o = overhang(i),
+    row = (l, k, v) =>
+      `<span>${l}</span><input data-tt="${k}" aria-label="${l}" value="${esc(fmt(v))}">`,
+    mats = new Set(t.items.map((q) => q.cmat || ''));
+  return `<section><h3>Countertop</h3><div class="f">${
+    t.corner
+      ? row('Front overhang', 'f', o.f)
+      : row('Length', 'w', t.x1 - t.x0) +
+        row('Depth', 'd', t.y1 - t.y0) +
+        row('Front overhang', 'f', t.y1 - Math.max(...t.row.map((r) => r.y1))) +
+        row('Extra on left', 'l', t.c0 - t.x0) +
+        row('Extra on right', 'r', t.x1 - t.c1) +
+        (t.wall ? '' : row('Extra at the back', 'b', t.b0 - t.y0))
+  }<span>Material</span><select data-tt="mat" aria-label="Countertop material">${opt('', 'Same as kitchen', mats.size === 1 ? [...mats][0] : '')}${styles(
+    'counter',
+  )
+    .map((x) => opt(x[0], pair(x[1]), mats.size === 1 ? [...mats][0] : ''))
+    .join('')}</select></div>${
+    t.corner
+      ? ''
+      : '<p class="mut" style="font-size:12.5px;margin:8px 0 0">It follows its cabinets when you move them. A free piece can be put anywhere.</p>'
+  }<div class="row" style="margin-top:12px">${t.corner ? '' : '<button data-act="topfree">Make it a free piece</button>'}<button class="dan" data-act="topoff">Remove</button></div></section>`;
+}
+function runChange(k, el) {
+  const t = selTop();
+  if (!t) return;
+  if (k === 'mat') {
+    for (const q of t.items)
+      if (el.value) q.cmat = el.value;
+      else delete q.cmat;
+    commit();
+    return;
+  }
+  const v = parseLen(el.value),
+    size = k === 'w' || k === 'd';
+  if (!isFinite(v) || v > 600 || (size ? v < 4 : v < -120)) {
+    toast(size ? 'Enter a size from 4" up.' : 'Enter a valid size.');
+    renderProps();
+    return;
+  }
+  if (t.corner) setCt(t.i, 'f', v);
+  else if (k === 'w') moveTop(t, 'r', t.x0 + v);
+  else if (k === 'd') moveTop(t, 'f', t.y0 + v);
+  else if (k === 'l') moveTop(t, 'l', t.c0 - v);
+  else if (k === 'r') moveTop(t, 'r', t.c1 + v);
+  else if (k === 'b') moveTop(t, 'b', t.b0 - v);
+  else moveTop(t, 'f', Math.max(...t.row.map((r) => r.y1)) + v);
+  commit();
 }
 function noteProps() {
   const n = P.notes.find((x) => x.id === ui.nsel);
@@ -2144,8 +2611,17 @@ function wallProps() {
       : row('Left corner', 'al', deg(f.side)) + row('Right corner', 'ar', deg((f.side + 1) % n))
   }</div>${
     w
-      ? '<p class="mut" style="font-size:12.5px;margin:8px 0 0">A lower height makes a half wall.</p><div class="row" style="margin-top:14px"><button class="dan" data-act="del">Delete</button></div>'
-      : `<p class="mut" style="font-size:12.5px;margin:8px 0 0">Seen from inside the room. 90° is a square corner.</p><label class="row" style="margin-top:10px"><input type="checkbox" data-wset="open" ${f.open ? 'checked' : ''}>No wall here, open side</label><div class="row" style="margin-top:12px"><button data-act="wsplit">Add a corner</button>${n > 3 ? '<button data-act="wjoin">Remove left corner</button>' : ''}</div>`
+      ? `<p class="mut" style="font-size:12.5px;margin:8px 0 0">A lower height makes a half wall.</p><div class="row" style="margin-top:14px">${[
+          'a',
+          'b',
+        ]
+          .map((s) => F.find((q) => q.key === w.id + ':' + s))
+          .map(
+            (q) =>
+              `<button data-act="showwall" data-v="${q.key}">Elevation${wallName(q, F).replace(/^[^,]*/, '')}</button>`,
+          )
+          .join('')}<button class="dan" data-act="del">Delete</button></div>`
+      : `<p class="mut" style="font-size:12.5px;margin:8px 0 0">Seen from inside the room. 90° is a square corner.</p><label class="row" style="margin-top:10px"><input type="checkbox" data-wset="open" ${f.open ? 'checked' : ''}>No wall here, open side</label><div class="row" style="margin-top:12px">${f.open ? '' : `<button data-act="showwall" data-v="${f.key}">Elevation</button>`}<button data-act="wsplit">Add a corner</button>${n > 3 ? '<button data-act="wjoin">Remove left corner</button>' : ''}</div>`
   }</section>`;
 }
 function rowsHTML(c, pub) {
@@ -2613,7 +3089,7 @@ function toolPoint(e) {
   const [x, y] = pt(e),
     t = ui.tool,
     a = t.pts.at(-1),
-    tol = 9 * ui.px,
+    tol = 12 * ui.px,
     close = (ps) =>
       ps
         .map((q) => [q, Math.hypot(q.x - x, q.y - y)])
@@ -2622,7 +3098,8 @@ function toolPoint(e) {
     ends = P.walls.flatMap((w) => [
       { x: w.ax, y: w.ay },
       { x: w.bx, y: w.by },
-    ]);
+    ]),
+    corners = [...ends, ...G.outline(P.room)];
   if (t.k !== 'room' && t.k !== 'wall') {
     if (t.k === 'dim' && t.pts.length === 2) return { x, y };
     const c =
@@ -2641,11 +3118,12 @@ function toolPoint(e) {
   }
   if (!a) {
     if (t.k === 'room') return { x: Math.round(x), y: Math.round(y) };
-    const c = close([...ends, ...G.outline(P.room)]);
-    if (c) return { x: c.x, y: c.y };
+    const c = close(corners);
+    if (c) return { x: c.x, y: c.y, snap: true };
     for (const f of solid()) {
-      const s = G.along(f, x, y);
-      if (s > 0 && s < f.len && Math.abs(G.off(f, x, y)) < tol) {
+      const s = G.along(f, x, y),
+        o = G.off(f, x, y);
+      if (s > 0 && s < f.len && o < tol && o > -Math.max(tol, f.t)) {
         const q = G.at(f, Math.round(s), 0);
         return { x: q[0], y: q[1] };
       }
@@ -2654,6 +3132,11 @@ function toolPoint(e) {
   }
   if (t.k === 'room' && t.pts.length > 2 && Math.hypot(t.pts[0].x - x, t.pts[0].y - y) < tol * 1.5)
     return { ...t.pts[0], end: true };
+  if (t.k === 'wall') {
+    /* the corner of another wall: the two become connected */
+    const c = close([...corners, ...t.pts.slice(0, -1)]);
+    if (c && Math.hypot(c.x - a.x, c.y - a.y) > 1) return { x: c.x, y: c.y, snap: true };
+  }
   const z = t.pts.at(-2);
   return G.aim(a, x, y, {
     step: e.shiftKey ? 0 : ui.step,
@@ -2669,7 +3152,7 @@ function toolClick(q) {
     twice = a && Math.hypot(q.x - a.x, q.y - a.y) < 1;
   if (t.k === 'room' || t.k === 'wall') {
     if (q.end) return finishWalls(true);
-    if (twice) return t.pts.length > (t.k === 'room' ? 2 : 1) ? finishWalls() : undefined;
+    if (twice) return t.pts.length > 1 ? finishWalls() : undefined;
     t.pts.push({ x: q.x, y: q.y });
   } else {
     if (twice && t.pts.length < 2) return;
@@ -2697,9 +3180,13 @@ function finishWalls(closed) {
   let p = t.pts;
   if (t.k === 'wall') {
     if (p.length < 2) return;
-    for (let j = 1; j < p.length; j++)
+    ui.tool = null;
+    if (goOn(p)) return;
+    const ids = [];
+    for (let j = 1; j < p.length; j++) {
+      ids.push(uid());
       P.walls.push({
-        id: uid(),
+        id: ids.at(-1),
         ax: p[j - 1].x,
         ay: p[j - 1].y,
         bx: p[j].x,
@@ -2707,20 +3194,20 @@ function finishWalls(closed) {
         t: G.WALL,
         h: null,
       });
-    ui.tool = null;
+    }
+    G.joinWalls(P.walls, ids);
     commit();
     return;
   }
-  if (p.length < 3) return;
+  if (p.length < 2) return;
   const a = p[0],
     b = p.at(-1);
   if (Math.hypot(a.x - b.x, a.y - b.y) < 1) {
     p = p.slice(0, -1);
     closed = true;
   }
-  p = G.clockwise(
-    p.map((q, j) => (!closed && j === p.length - 1 ? { ...q, open: true } : { ...q })),
-  );
+  if (p.length < 3 && closed) return;
+  p = closed ? G.clockwise(p.map((q) => ({ ...q }))) : G.openRoom(p);
   if (G.tangled(p)) {
     toast(
       'The walls cross each other or the room is too small. Undo the last corner and try again.',
@@ -2737,6 +3224,31 @@ function finishWalls(closed) {
   if (P.items.length && conflicts().size)
     toast('New room drawn. Items outside it are red. Undo brings the old room back.');
 }
+/* Walls drawn from an open end of the room go on from that wall and become part of the room */
+function goOn(p) {
+  if (!P.room.pts) return false;
+  const E = G.openEnds(P.room.pts),
+    at = (q) => E.find((o) => Math.hypot(o.x - q.x, o.y - q.y) < 0.6);
+  let q = p,
+    e = at(q[0]);
+  if (!e) {
+    q = [...p].reverse();
+    e = at(q[0]);
+  }
+  const out = e && G.extendOutline(P.room.pts, e, q.slice(1));
+  if (!out) return false;
+  /* the walls that were there keep their numbers */
+  const [o] = P.room.pts,
+    k = Math.max(
+      0,
+      out.findIndex((v) => v.x === o.x && v.y === o.y),
+    );
+  P.room.pts = [...out.slice(k), ...out.slice(0, k)];
+  tidyRoom();
+  ui.vb = null;
+  commit();
+  return true;
+}
 function keepCorner(i, fn) {
   const a = toWorld(i, -i.w / 2, -i.d / 2);
   fn();
@@ -2752,6 +3264,7 @@ function rotate(i) {
     return;
   }
   i.rot = (i.rot + 90) % 360;
+  delete i.on;
   if (OPEN.has(i.type)) {
     const R = P.room,
       c = { 0: [R.w / 2, 0], 90: [R.w, R.d / 2], 180: [R.w / 2, R.d], 270: [0, R.d / 2] }[i.rot];
@@ -2805,6 +3318,84 @@ const ACT = {
   wall(b) {
     ui.wall = b.dataset.v;
     renderMain();
+  },
+  toprun() {
+    ui.tsel = ui.sel;
+    ui.tab = 'surfaces';
+    ui.view = 'plan';
+    ui.sel = null;
+    render();
+  },
+  topoff() {
+    for (const q of selTop()?.items || []) q.ct = { ...q.ct, off: true };
+    ui.tsel = null;
+    commit();
+  },
+  topfree() {
+    const t = selTop();
+    if (!t) return;
+    const [x, y] = toWorld(t.i, (t.x0 + t.x1) / 2, (t.y0 + t.y1) / 2),
+      n = {
+        ...make(
+          {
+            src: 'top',
+            type: 'top',
+            code: 'TOP',
+            name: 'Countertop piece',
+            w: t.x1 - t.x0,
+            d: t.y1 - t.y0,
+            h: P.opts.ctT,
+          },
+          x,
+          y,
+          t.i.rot,
+          topOf(t.i),
+        ),
+        ...(t.i.cmat ? { cmat: t.i.cmat } : {}),
+      };
+    P.items.push(n);
+    ui.tsel = null;
+    ui.sel = n.id;
+    commit();
+  },
+  moldall(b) {
+    const code = b.dataset.v,
+      s = M.MOLDS[code].slot,
+      R = moldRows(s),
+      c = activeCat().items.find((i) => i.code === code);
+    if (!R.length) {
+      toast('There are no cabinets for this molding yet.');
+      return;
+    }
+    if (moldedAll(code)) P.items = P.items.filter((m) => !(M.isMold(m) && m.code === code));
+    else {
+      P.items = P.items.filter((m) => !(M.isMold(m) && M.MOLDS[m.code]?.slot === s && m.on));
+      for (const r of R) addMold({ ...newMold(c), ...alongRun(code, r) });
+      toast(
+        `${code} added along ${R.length === 1 ? 'the cabinets' : R.length + ' rows of cabinets'}.`,
+      );
+    }
+    commit();
+  },
+  extra() {
+    const i = ui.placing,
+      x = P.extras.find((x) => x.code === i.code);
+    x ? x.qty++ : P.extras.push({ code: i.code, qty: 1 });
+    ui.placing = ui.ghost = ui.over = null;
+    commit();
+    toast(`${i.code} added to the price list.`);
+  },
+  acc(b) {
+    const i = sel(),
+      code = b.dataset.v;
+    setAcc(i, code, accCount(i, code) + +b.dataset.n);
+    commit();
+  },
+  showwall(b) {
+    ui.wall = b.dataset.v;
+    ui.view = 'elev';
+    ui.wsel = ui.sel = null;
+    render();
   },
   fit() {
     ui.vb = null;
@@ -3013,6 +3604,10 @@ const ACT = {
     }
   },
   del() {
+    if (!ui.sel && selTop()) {
+      ACT.topoff();
+      return;
+    }
     if (ui.nsel) {
       P.notes = P.notes.filter((n) => n.id !== ui.nsel);
       ui.nsel = null;
@@ -3038,7 +3633,8 @@ const ACT = {
     const i = sel();
     if (!i) return;
     const n = { ...i, id: uid() };
-    const w = toWorld(i, i.w, 0);
+    delete n.on;
+    const w = toWorld(i, M.isMold(i) ? 0 : i.w, M.isMold(i) ? 6 : 0);
     n.x = w[0];
     n.y = w[1];
     const [a, b] = ext(n);
@@ -3390,10 +3986,25 @@ document.addEventListener('change', (e) => {
     commit();
     return;
   }
+  if (d.tt) {
+    runChange(d.tt, t);
+    return;
+  }
+  if (d.accadd != null) {
+    if (t.value) setAcc(sel(), t.value, 1);
+    commit();
+    return;
+  }
+  if (d.show != null) {
+    if (t.checked) sel().show = true;
+    else delete sel().show;
+    commit();
+    return;
+  }
   if (d.ct) {
     const i = sel(),
       v = d.ct === 'off' ? t.checked : parseLen(t.value);
-    if (d.ct !== 'off' && !(v >= 0 && v <= 60)) toast('Enter a size from 0" to 60".');
+    if (d.ct !== 'off' && !(v > -i.w && v <= 120)) toast('Enter a size up to 120".');
     else {
       i.ct = { ...i.ct, [d.ct]: v };
       if (d.ct === 'f' && v === P.opts.ctO) delete i.ct.f;
@@ -3449,6 +4060,16 @@ document.addEventListener('change', (e) => {
   if (d.act === 'swap') {
     const i = sel(),
       c = [...activeCat().items, ...APPL, ...OPENS].find((x) => x.code === t.value);
+    if (i && M.isMold(i) && c) {
+      const { h, d } = M.MOLDS[c.code] || i;
+      Object.assign(
+        i,
+        { code: c.code, name: c.name, tr: c.tr || '', d },
+        M.MOLDS[c.code]?.up ? {} : { h },
+      );
+      commit();
+      return;
+    }
     if (i && c) {
       keepCorner(i, () =>
         Object.assign(i, { code: c.code, name: c.name, tr: c.tr || '', cfg: c.cfg }, cutSize(c)),
@@ -3503,6 +4124,8 @@ document.addEventListener('change', (e) => {
       renderProps();
       return;
     }
+    /* from now on this molding is as the user set it */
+    if (M.isMold(i)) delete i.on;
     if (d.iset === 'sl' || d.iset === 'sr') {
       const f = OPEN.has(i.type)
         ? G.hostOf(i, faces())
@@ -3554,9 +4177,7 @@ function wallChange(k, t) {
   editWalls((p) => {
     if (w) {
       if (k === 'len') {
-        const l = Math.hypot(w.bx - w.ax, w.by - w.ay);
-        w.bx = w.ax + ((w.bx - w.ax) * v) / l;
-        w.by = w.ay + ((w.by - w.ay) * v) / l;
+        G.stretchWall(P.walls, w.id, v);
       } else if (k === 'h') w.h = v >= P.room.h ? null : v;
       else {
         /* windows and doors in the wall get its new depth */
@@ -3654,13 +4275,37 @@ function startPlacing(c) {
 }
 function ghostAt(e) {
   const c = ui.placing;
+  if (c.type === 'accessory' && !M.MOLDS[c.code]) {
+    ui.over = holderAt(c.code, ...pt(e))?.id ?? null;
+    return;
+  }
+  if (!ui.ghost && M.MOLDS[c.code] && !c.paste) ui.ghost = newMold(c);
   if (!ui.ghost) ui.ghost = c.paste ? { ...c.paste } : make(c, 0, 0, 0, c.z0);
   Object.assign(ui.ghost, clampSnap(ui.ghost, ...pt(e)));
 }
 function place(e) {
   ghostAt(e);
-  const i = ui.ghost;
-  P.items.push(i);
+  const i = ui.ghost,
+    c = ui.placing;
+  if (!i) {
+    /* an accessory goes into the cabinet that was clicked; more can be added with more clicks */
+    const q = P.items.find((x) => x.id === ui.over);
+    if (!q || !M.holds(q, c.code)) {
+      toast(
+        q
+          ? `${c.code} does not fit in ${q.code}. It is made for a ${M.accessoryKind(c.code).w}" ${M.accessoryKind(c.code).kind === 'rack' ? 'wall' : 'base'} cabinet.`
+          : `Click the cabinet that gets the ${c.code}.`,
+      );
+      return;
+    }
+    setAcc(q, c.code, accCount(q, c.code) + 1);
+    ui.placing = ui.over = null;
+    ui.sel = q.id;
+    commit();
+    return;
+  }
+  if (M.isMold(i)) addMold(i);
+  else P.items.push(i);
   ui.ghost = null;
   ui.placing = null;
   ui.sel = i.id;
@@ -3676,6 +4321,11 @@ document.addEventListener('pointerdown', (e) => {
   if (c && e.button === 0) {
     const i = [...activeCat().items, ...APPL, ...OPENS].find((x) => x.code === c.dataset.code);
     if (!i) return;
+    if (i.type === 'accessory' && (M.MOLDS[i.code] || M.accessoryKind(i.code))) {
+      startPlacing(i);
+      drag = { card: 1 };
+      return;
+    }
     if (i.type === 'accessory' || !i.w) {
       const x = P.extras.find((x) => x.code === i.code);
       x ? x.qty++ : P.extras.push({ code: i.code, qty: 1 });
@@ -3695,8 +4345,9 @@ document.addEventListener('pointerdown', (e) => {
   document.activeElement?.blur?.();
   if (s.dataset.k === 'elev') {
     ui.wsel = ui.nsel = null;
+    ui.tsel = e.target.closest('[data-top]')?.dataset.top ?? null;
     const g = e.target.closest('[data-id]');
-    ui.sel = g ? g.dataset.id : null;
+    ui.sel = g && !ui.tsel ? g.dataset.id : null;
     renderMain();
     renderProps();
     return;
@@ -3712,8 +4363,8 @@ document.addEventListener('pointerdown', (e) => {
   const g = e.target.closest('[data-id]'),
     p = pt(e);
   if (e.button === 0 && grab(e, p)) return;
-  if (ui.wsel || ui.nsel) {
-    ui.wsel = ui.nsel = null;
+  if (ui.wsel || ui.nsel || (ui.tsel && e.button === 0)) {
+    ui.wsel = ui.nsel = ui.tsel = null;
     drawPlan();
     renderProps();
   }
@@ -3746,17 +4397,32 @@ function grab(e, p) {
     drag = { ...base, rz, i0: { ...i }, top: i };
     return true;
   }
+  const tz = at('tz'),
+    top = at('top');
+  if (tz) {
+    drag = { ...base, tz, run: selTop() };
+    return true;
+  }
+  if (top) {
+    ui.tsel = top;
+    ui.sel = ui.wsel = ui.nsel = null;
+    drag = { ...base, still: true };
+    renderRibbon();
+    drawPlan();
+    renderProps();
+    return true;
+  }
   if (n) {
     const q = P.notes.find((x) => x.id === n);
     ui.nsel = n;
-    ui.sel = ui.wsel = null;
+    ui.sel = ui.wsel = ui.tsel = null;
     drag = { ...base, note: q, n0: { ...q } };
     drawPlan();
     renderProps();
     return true;
   }
   if (vx == null && w == null) return false;
-  ui.sel = ui.nsel = null;
+  ui.sel = ui.nsel = ui.tsel = null;
   if (w != null) ui.wsel = w;
   ui.vb ??= planBox();
   drag = {
@@ -3777,6 +4443,18 @@ function moveGrabbed(e) {
     dx = p[0] - d.p[0],
     dy = p[1] - d.p[1],
     tol = 8 * ui.px;
+  if (d.still) return;
+  if (d.tz) {
+    /* the side follows the pointer in steps of half an inch */
+    const { i, x0, x1, y0, y1 } = d.run,
+      side = d.tz === 'l' || d.tz === 'r',
+      by = side ? dx * G.cosd(i.rot) + dy * G.sind(i.rot) : dy * G.cosd(i.rot) - dx * G.sind(i.rot),
+      from = { l: x0, r: x1, b: y0, f: y1 }[d.tz],
+      size = { l: x1 - x0 - by, r: x1 - x0 + by, b: y1 - y0 - by, f: y1 - y0 + by }[d.tz],
+      snap = Math.round(size * 2) / 2 - { l: x1 - x0, r: x1 - x0, b: y1 - y0, f: y1 - y0 }[d.tz];
+    moveTop(d.run, d.tz, from + ('lb'.includes(d.tz) ? -snap : snap));
+    return;
+  }
   if (d.rz) {
     const i = d.i0,
       c = G.cosd(i.rot),
@@ -3806,17 +4484,45 @@ function moveGrabbed(e) {
     if (d.vx) {
       const end = d.vx.endsWith(':a') ? 'a' : 'b',
         o = end === 'a' ? 'b' : 'a',
-        q = G.aim({ x: w0[o + 'x'], y: w0[o + 'y'] }, ...p, {
-          step: e.shiftKey ? 0 : ui.step,
-          guides: G.outline(P.room),
-          F: solid().filter((f) => f.wall !== id),
-          tol,
-        });
+        /* everything connected at this corner moves together */
+        with0 = G.endsAt(d.walls, { x: w0[end + 'x'], y: w0[end + 'y'] }, id),
+        near0 = [
+          ...G.outline(P.room),
+          ...d.walls
+            .filter((v) => v.id !== id && !with0.some((n) => n.w === v))
+            .flatMap((v) => [
+              { x: v.ax, y: v.ay },
+              { x: v.bx, y: v.by },
+            ]),
+        ].find((v) => Math.hypot(v.x - p[0], v.y - p[1]) < tol),
+        q =
+          near0 ??
+          G.aim({ x: w0[o + 'x'], y: w0[o + 'y'] }, ...p, {
+            step: e.shiftKey ? 0 : ui.step,
+            guides: G.outline(P.room),
+            F: solid().filter((f) => f.wall !== id && !with0.some((n) => n.w.id === f.wall)),
+            tol,
+          });
       if (Math.hypot(q.x - w0[o + 'x'], q.y - w0[o + 'y']) < 3) return;
-      w[end + 'x'] = q.x;
-      w[end + 'y'] = q.y;
-    } else
-      for (const k of ['ax', 'bx', 'ay', 'by']) w[k] = w0[k] + Math.round(k[1] === 'x' ? dx : dy);
+      for (const n of [{ w, e: end }, ...with0]) {
+        const v = P.walls.find((x) => x.id === n.w.id);
+        v[n.e + 'x'] = q.x;
+        v[n.e + 'y'] = q.y;
+      }
+    } else {
+      const joined =
+        G.teesOn(d.walls, id).length ||
+        ['a', 'b'].some((k) => G.endsAt(d.walls, { x: w0[k + 'x'], y: w0[k + 'y'] }, id).length);
+      if (joined) {
+        /* sideways only: the walls it is connected to get longer or shorter */
+        const l = Math.hypot(w0.bx - w0.ax, w0.by - w0.ay),
+          all = structuredClone(d.walls);
+        G.pushWall(all, id, Math.round((dx * -(w0.by - w0.ay) + dy * (w0.bx - w0.ax)) / l));
+        if (all.some((v) => Math.hypot(v.bx - v.ax, v.by - v.ay) < 3)) return;
+        P.walls = all;
+      } else
+        for (const k of ['ax', 'bx', 'ay', 'by']) w[k] = w0[k] + Math.round(k[1] === 'x' ? dx : dy);
+    }
   } else {
     let q;
     if (d.vx != null) {
@@ -3846,8 +4552,8 @@ document.addEventListener('pointermove', (e) => {
     if (overPlan(e)) {
       ghostAt(e);
       drawPlan();
-    } else if (ui.ghost) {
-      ui.ghost = null;
+    } else if (ui.ghost || ui.over) {
+      ui.ghost = ui.over = null;
       drawPlan();
     }
   }
@@ -3861,7 +4567,11 @@ document.addEventListener('pointermove', (e) => {
     if (!drag.mv && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;
     drag.mv = 1;
     const p = pt(e);
-    Object.assign(drag.i, clampSnap(drag.i, p[0] - drag.dx, p[1] - drag.dy));
+    /* a molding jumps from one row of cabinets to the next under the pointer */
+    Object.assign(
+      drag.i,
+      M.isMold(drag.i) ? moldAt(drag.i, ...p) : clampSnap(drag.i, p[0] - drag.dx, p[1] - drag.dy),
+    );
     drawPlan();
   } else if (drag.pan) {
     const m = $('#svg').getScreenCTM();
@@ -3879,7 +4589,15 @@ document.addEventListener('pointerup', (e) => {
   if (!d) return;
   if (d.card && ui.placing && overPlan(e)) place(e);
   else if (d.mv) {
-    if (d.list) tidyRoom();
+    if (d.list) {
+      const id = (d.vx ?? d.w).split(':')[0];
+      if (P.walls.some((w) => w.id === id)) {
+        const list = G.attach(P, isOpening);
+        G.joinWalls(P.walls, [id]);
+        G.reattach(P, list);
+      }
+      tidyRoom();
+    }
     commit();
   }
 });
@@ -3901,8 +4619,8 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if ($('#modal').classList.contains('on')) closeModal();
     else {
-      ui.placing = ui.ghost = ui.tool = null;
-      ui.sel = ui.wsel = ui.nsel = null;
+      ui.placing = ui.ghost = ui.tool = ui.over = null;
+      ui.sel = ui.wsel = ui.nsel = ui.tsel = null;
       render();
     }
     return;
@@ -3958,6 +4676,7 @@ document.addEventListener('keydown', (e) => {
       commit();
       return;
     }
+    delete i.on;
     if (k === 'arrowleft') i.x -= s;
     if (k === 'arrowright') i.x += s;
     if (k === 'arrowup') i.y -= s;
