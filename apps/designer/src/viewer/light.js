@@ -333,6 +333,13 @@ export class Light {
     r.setRenderTarget(old);
     r.autoClear = auto;
   }
+  /* What no light reaches gets this much, white on the screen: only the edges of it are ever seen, as
+     thin lines between cabinets, and black ones look dotted from far away */
+  hidden(much, ev) {
+    const { value } = this.common.dim;
+    value.set(1 / ev.x, 1 / ev.y, 1 / ev.z);
+    value.multiplyScalar(much / (0.2126 * value.x + 0.7152 * value.y + 0.0722 * value.z));
+  }
   dispose() {
     for (const t of [this.direct, this.bounce, this.shown]) t.dispose();
     for (const p of Object.values(this.programs)) p.dispose();

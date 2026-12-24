@@ -48,7 +48,7 @@ uniform vec3 cameraPosition;
 ${FILM}
 uniform int mode;            // 0 the picture, 1 only the light, 2 what the reflections see
 uniform sampler2D light;
-uniform vec3 color, glow; uniform float rough, metal, bump, usual;
+uniform vec3 color, glow; uniform float rough, metal, bump;
 uniform vec3 low, high, middle;   // the room, and where its reflections were seen from
 uniform bool mirrors;
 varying vec3 vP, vN, vE; varying vec2 vUv, vSpot; varying float vPoint;
@@ -64,6 +64,11 @@ uniform sampler2D roughs;
 #ifdef ENVMAP_TYPE_CUBE_UV
 uniform sampler2D room;
 #endif
+/* where a ray from here leaves the room, as seen from the place of the reflections */
+vec3 inside(vec3 d) {
+  vec3 far = max((high - vP) / d, (low - vP) / d);
+  return vP + d * max(min(far.x, min(far.y, far.z)), 0.) - middle;
+}
 void main() {
   vec3 e = vPoint > .5 ? vE : texture2D(light, vSpot).rgb;
 #ifdef GLASS
@@ -105,12 +110,18 @@ void main() {
   vec3 f = mix(vec3(.04), c, m), shine = e;
 #ifdef ENVMAP_TYPE_CUBE_UV
   if (mirrors) {
-    vec3 d = reflect(-v, n), far = max((high - vP) / d, (low - vP) / d);
-    d = vP + d * max(min(far.x, min(far.y, far.z)), 0.) - middle;
-    /* the reflections were seen from the middle of the room: not in dark corners */
-    shine = textureCubeUV(room, d, clamp(r, 0., 1.)).rgb;
+    shine = textureCubeUV(room, inside(reflect(-v, n)), clamp(r, 0., 1.)).rgb;
 #ifndef GLASS
-    shine *= clamp(lum(e) / usual * 2.2 + .05, 0., 1.);
+    /* the reflections were seen from one place. What is really in front of this surface, such as an
+       island, is in its light: as bright as that, and of a colour between the two */
+    vec3 usual = textureCubeUV(room, inside(n), 1.).rgb;
+    shine *= clamp(1.25 * lum(e) / max(lum(usual), 1e-4), .2, 1.5);
+    /* steel is all reflection: a wrong colour would show, so it is nearly grey. Brass has its own. */
+    float top = max(c.x, max(c.y, c.z)), steel = m * (1. - smoothstep(.1, .35, (top - min(c.x, min(c.y, c.z))) / max(top, 1e-4)));
+    shine = mix(shine, vec3(lum(shine * ev)) / ev, .75 * steel);
+    /* less glare from what may not be in sight */
+    float l = max(lum(shine), 1e-4), most = mix(1.2, .75, steel) * lum(e);
+    if (l > most) shine *= (most + (l - most) * .15) / l;
 #endif
   }
 #endif
@@ -142,6 +153,25 @@ void main() {
   else result = vec4(film(c * 1.38 / ev.g), 1.);
 }`,
 };
+
+/* Lays the picture so far over a new one */
+const AVERAGE = {
+  vertexShader: /* glsl */ `${HEAD}
+in vec3 position; void main() { gl_Position = vec4(position, 1.); }`,
+  fragmentShader: /* glsl */ `${HEAD}
+out vec4 result; uniform sampler2D before; uniform float share;
+void main() { result = vec4(texelFetch(before, ivec2(gl_FragCoord.xy), 0).rgb, share); }`,
+};
+/* Where in a dot the pictures of a camera that stands still are taken */
+const SHIFTS = [
+  [0.25, -0.17],
+  [-0.38, 0.06],
+  [0.06, 0.39],
+  [-0.13, -0.41],
+  [0.44, 0.2],
+  [-0.27, 0.31],
+  [0.15, -0.36],
+];
 
 /* How many dots wide each side of the reflections is, and how three.js then stores them */
 const SEEN = 256,
@@ -190,7 +220,6 @@ export class Lit {
       ev: { value: new T.Vector3(1, 1, 1) },
       screen: { value: new T.Vector2(1, 1) },
       mode: { value: 0 },
-      usual: { value: 1 },
       low: { value: new T.Vector3() },
       high: { value: new T.Vector3() },
       middle: { value: new T.Vector3() },
@@ -482,6 +511,44 @@ export class Lit {
     this.places(own.within(cam.position));
     this.scene.background = own.scene.background;
     r.render(this.scene, cam);
+    this.shifts = 0;
+    this.drawn = performance.now();
+  }
+  /* While the camera stands still: one more picture, a part of a dot aside, averaged with those before.
+     Thin lines, which are dotted in a single picture, become smooth. Gives true when all are taken. */
+  smooth(cam) {
+    if (this.shifts >= SHIFTS.length) return true;
+    if (performance.now() - this.drawn < 100) return false;
+    const r = this.own.renderer,
+      { x: w, y: h } = r.getDrawingBufferSize(new T.Vector2()),
+      c = cam.clone(),
+      auto = r.autoClear;
+    if (this.before?.image.width !== w || this.before.image.height !== h) {
+      this.before?.dispose();
+      this.before = new T.FramebufferTexture(w, h);
+    }
+    this.average ??= new T.Mesh(
+      new T.PlaneGeometry(2, 2),
+      new T.RawShaderMaterial({
+        ...AVERAGE,
+        glslVersion: T.GLSL3,
+        uniforms: { before: { value: null }, share: { value: 1 } },
+        depthTest: false,
+        depthWrite: false,
+        transparent: true,
+      }),
+    );
+    r.copyFramebufferToTexture(this.before);
+    c.setViewOffset(w, h, ...SHIFTS[this.shifts++], w, h);
+    r.render(this.scene, c);
+    const { before, share } = this.average.material.uniforms;
+    before.value = this.before;
+    share.value = this.shifts / (this.shifts + 1);
+    this.average.frustumCulled = false;
+    r.autoClear = false;
+    r.render(this.average, c);
+    r.autoClear = auto;
+    return false;
   }
   /* Everything with all walls, for measuring and for the reflections */
   whole(mode, draw) {
@@ -515,8 +582,8 @@ export class Lit {
       if (l > 0) bright.push(l);
     }
     bright.sort((a, b) => a - b);
-    this.shared.usual.value = bright[bright.length >> 1] || 1;
     this.shared.ev.value.set(...meter(light, grey, KEY.day, 4));
+    this.light.hidden((bright[bright.length >> 1] || 1) * 0.6, this.shared.ev.value);
   }
   /* What stone, steel and glass mirror: the lit room, seen from its middle */
   reflect() {

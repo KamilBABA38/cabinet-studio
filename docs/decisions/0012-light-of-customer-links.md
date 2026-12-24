@@ -19,6 +19,10 @@ already must keep working, nothing may cost money, and phones without WebGPU mus
 - **When the customer stands still inside the room, the photo engine of the app makes a photo** of the
   same view, in the same light and exposure, and it fades in (`still.js`). The first touch removes it.
   Only with WebGPU, and not when the browser is asked to save data.
+- **Reflections are seen from one place only**, so while moving each surface gets them as bright as its own
+  light, and steel nearly grey: otherwise a range behind an island shines like the sunny floor.
+- **When the camera stands still, eight pictures are averaged**, each a part of a dot aside, so that thin
+  lines are not dotted. A moving picture costs nothing more.
 - **Small copies of textures, models, sky and noise filter are part of the page** (`src/viewer/media`,
   made by `links/media.mjs`; Poly Haven CC0, the filter's numbers Apache 2.0). What is missing there comes
   from Poly Haven in half the size. The page no longer needs another address for a usual kitchen.

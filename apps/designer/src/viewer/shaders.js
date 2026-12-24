@@ -238,6 +238,6 @@ void main() {
       q = near(k, r * wide.x, x);
       if (texelFetch(bounce, q, 0).a >= HIDDEN) a += texelFetch(direct, q, 0) * g;
     }
-  vec3 c = b.a > .00001 ? a.rgb / max(a.a, .00001) + b.rgb / b.a : dim;
+  vec3 c = b.a > .0006 ? a.rgb / max(a.a, .00001) + b.rgb / b.a : dim;
   result = vec4(c, share);
 }`;

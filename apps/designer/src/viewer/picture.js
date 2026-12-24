@@ -32,7 +32,7 @@ function card(r) {
 const PATIENCE = 12000;
 
 /* V: the 3D view, host: the element it is drawn in, P: the kitchen. document.body.dataset.light: 'on'
-   while the light gets finer, then 'done'; 'off' in the plain 3D view. */
+   while the picture gets finer, then 'done'; 'off' in the plain 3D view. */
 export async function openPicture(V, host, P) {
   const own = V.own,
     say = (state) => (document.body.dataset.light = state);
@@ -75,7 +75,7 @@ export async function openPicture(V, host, P) {
       own.draw();
       return;
     }
-    if (lit.done) say('done');
+    if (lit.done && lit.smooth(own.camera)) say('done');
     still.tick(lit);
   };
   const start = async () => {
@@ -99,6 +99,7 @@ export async function openPicture(V, host, P) {
   globalThis.kitchen = Object.assign(V, { lit: () => lit });
   return {
     change(pairs) {
+      if (lit?.ready) say('on');
       lit?.change(pairs);
       still.changed();
       own.draw();
