@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
+import { ANSWER, NO_KEY, SERVICE, choosePlan, scannedPdf, sendAnswer } from './plan';
 import { expect, servePhotos, test } from './fixtures';
 
 /** The rules the Windows app sends with its page, so a blocked feature fails here first. */
@@ -61,4 +62,30 @@ test('private files are taken over, also after the first start', async ({ page }
   await page.getByRole('button', { name: 'Projects' }).click();
   await expect(page.locator('#modal')).toContainText('Invented kitchen');
   await expect(page.locator('#modal')).toContainText('Sample kitchen');
+});
+
+test('a scanned plan is opened, read and built under the rules of the app', async ({ page }) => {
+  await page.route(SERVICE, (route) => sendAnswer(route, ANSWER));
+  await openApp(page);
+  await page.getByRole('button', { name: 'New from a plan' }).click();
+  await choosePlan(page, {
+    name: 'scan.pdf',
+    mimeType: 'application/pdf',
+    buffer: scannedPdf(),
+  });
+  const scan = page.getByAltText('Page 1');
+  await expect(scan).toBeVisible();
+  const shade = await scan.evaluate(async (img: HTMLImageElement) => {
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext('2d');
+    context?.drawImage(img, 0, 0, 1, 1);
+    return context?.getImageData(0, 0, 1, 1).data[0];
+  });
+  expect(shade).toBeLessThan(10);
+
+  await page.getByLabel('Key').fill(NO_KEY);
+  await page.getByRole('button', { name: 'Send and read the plan' }).click();
+  await expect(page.getByRole('heading', { name: 'Check what was read' })).toBeVisible();
 });

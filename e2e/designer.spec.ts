@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { expect, PIXEL, servePhotos, test } from './fixtures';
+import { ANSWER, NO_KEY, SERVICE, choosePlan, planPdf, sendAnswer } from './plan';
 
 test.beforeEach(async ({ page }) => {
   await servePhotos(page);
@@ -765,4 +766,213 @@ test('a tray in a cabinet and one added to the price list are ordered on one row
     '',
     '2',
   ]);
+});
+
+test.describe('New from a plan', () => {
+  const readPlan = async (page: Page) => {
+    await page.getByRole('button', { name: 'New from a plan' }).click();
+    await choosePlan(page);
+    await expect(page.getByAltText('Page 2')).toBeVisible();
+    await page.getByLabel('Key').fill(NO_KEY);
+    await page.getByRole('button', { name: 'Send and read the plan' }).click();
+  };
+  const row = (page: Page, ref: string) => page.locator(`[data-ref="${ref}"]`);
+
+  test('a plan is read, corrected and made into a new project', async ({ page }) => {
+    let sent = '';
+    let key: string | undefined;
+    await page.route(SERVICE, async (route) => {
+      sent = route.request().postData() ?? '';
+      key = route.request().headers().authorization;
+      await sendAnswer(route, ANSWER);
+    });
+    await readPlan(page);
+    await expect(page.getByRole('heading', { name: 'Check what was read' })).toBeVisible();
+
+    const body = JSON.parse(sent) as {
+      messages: { content: { type: string; text?: string }[] }[];
+    };
+    const content = body.messages[0]?.content ?? [];
+    expect(content.map((c) => c.type)).toEqual(['text', 'image', 'text', 'image', 'text']);
+    expect(content[2]?.text).toBe('Page 2');
+    expect(sent).not.toContain('plan.pdf');
+    expect(key).toBe(`Bearer ${NO_KEY}`);
+
+    // Nothing is made while an answer is missing, and every guess is in sight.
+    const create = page.getByRole('button', { name: 'Create the layout' });
+    await expect(create).toBeDisabled();
+    await expect(page.getByText('1 thing to answer, 5 to check')).toBeVisible();
+    await expect(row(page, 'wall:3')).toContainText('The other walls make it 132".');
+    await expect(row(page, 'item:5')).toContainText(
+      'B31 is not in the catalog. The nearest is B30',
+    );
+    await page.getByRole('button', { name: 'Use 32"' }).click();
+    await expect(create).toBeEnabled();
+
+    await row(page, 'item:5').getByLabel('Code').fill('b33');
+    await page.keyboard.press('Enter');
+    await expect(row(page, 'item:5')).not.toContainText('not in the catalog');
+    await row(page, 'wall:0').getByLabel('Length').fill(`13' 6"`);
+    await page.keyboard.press('Enter');
+    await expect(row(page, 'wall:0').getByLabel('Length')).toHaveValue('162"');
+    await expect(page.getByText('wall A = 162", but wall C across = 156"')).toBeVisible();
+    await expect(create).toBeDisabled();
+    await row(page, 'wall:2').getByLabel('Length').fill('162');
+    await page.keyboard.press('Enter');
+    await row(page, 'wall:3').getByRole('button', { name: 'OK' }).click();
+    await page.getByRole('tab', { name: 'New layout' }).click();
+    await expect(page.getByRole('img', { name: 'The new layout' })).toContainText('B33');
+
+    await create.click();
+    await expect(page.getByText(/not checked yet/)).toBeVisible();
+    await page.getByRole('button', { name: 'Create anyway' }).click();
+
+    await expect(page.getByLabel('Project name')).toHaveValue('Oak Street kitchen');
+    await expect(planItems(page)).toHaveCount(10);
+    await expect(page.locator('#svg .bad')).toHaveCount(0);
+    await expect(page.locator('#svg')).toContainText('Gas line stays where it is');
+    await expect(page.locator('#svg')).toContainText('Not checked: Page 2 shows a second sink');
+    const saved = await page.evaluate(() => localStorage.getItem('kd.projects'));
+    const projects = Object.values(
+      JSON.parse(saved ?? '{}') as Record<string, { name: string; room: { w: number } }>,
+    );
+    expect(projects.find((p) => p.name === 'Oak Street kitchen')?.room.w).toBe(162);
+    expect(projects.some((p) => p.name === 'Sample kitchen')).toBe(true);
+    expect(saved).not.toContain(NO_KEY);
+  });
+
+  test('closing the window by mistake does not lose a reading', async ({ page }) => {
+    await page.route(SERVICE, (route) => sendAnswer(route, ANSWER));
+    await readPlan(page);
+    await page.getByRole('button', { name: 'Use 32"' }).click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByLabel('Project name')).toHaveValue('Sample kitchen');
+    await page.getByRole('button', { name: 'Projects' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'New from a plan' }).click();
+    await expect(page.getByRole('button', { name: 'Create the layout' })).toBeEnabled();
+  });
+
+  test('asks for one known size when the plan has none', async ({ page }) => {
+    const none = { value: null, written: '', sure: false };
+    await page.route(SERVICE, (route) =>
+      sendAnswer(route, {
+        ...ANSWER,
+        walls: ANSWER.walls.map((w) => ({ ...w, length: none })),
+        openings: [],
+      }),
+    );
+    await readPlan(page);
+    await expect(page.getByText(/Type one length that you know/)).toBeVisible();
+    await row(page, 'wall:0').getByLabel('Length').fill(`13'`);
+    await page.keyboard.press('Enter');
+    await row(page, 'wall:1').getByRole('button', { name: 'Use 132"' }).click();
+    await expect(page.getByRole('button', { name: 'Create the layout' })).toBeEnabled();
+  });
+
+  test.describe('errors', () => {
+    test.use({
+      expectedErrors: [
+        'Failed to load resource: the server responded with a status of 401 (Unauthorized)',
+        'Failed to load resource: net::ERR_INTERNET_DISCONNECTED',
+      ],
+    });
+    test('says in plain words what went wrong', async ({ page }) => {
+      let reply: 'key' | 'offline' | 'empty' | 'nonsense' | 'refusal' = 'key';
+      await page.route(SERVICE, async (route) => {
+        if (reply === 'offline') return route.abort('internetdisconnected');
+        if (reply === 'empty') return sendAnswer(route, { ...ANSWER, walls: [] });
+        if (reply === 'nonsense') return sendAnswer(route, { rooms: 3 });
+        if (reply === 'refusal') return sendAnswer(route, ANSWER, 'refusal');
+        return route.fulfill({
+          status: 401,
+          headers: { 'access-control-allow-origin': '*' },
+          json: { type: 'error', error: { type: 'authentication_error', message: 'invalid key' } },
+        });
+      });
+      const send = page.getByRole('button', { name: 'Send and read the plan' });
+      const problem = page.getByRole('alert');
+
+      await page.getByRole('button', { name: 'New from a plan' }).click();
+      await expect(send).toBeDisabled();
+      await choosePlan(page, {
+        name: 'plan.pdf',
+        mimeType: 'application/pdf',
+        buffer: Buffer.from('no'),
+      });
+      await expect(problem).toHaveText('plan.pdf could not be opened. The file may be damaged.');
+      await choosePlan(page, {
+        name: 'IMG_1.HEIC',
+        mimeType: 'image/heic',
+        buffer: Buffer.from('no'),
+      });
+      await expect(problem).toContainText('iPhone photo in a format this app cannot open');
+      for (let k = 0; k < 10; k++) {
+        await choosePlan(page);
+        await expect(page.getByAltText(`Page ${String(2 * k + 2)}`, { exact: true })).toBeVisible();
+      }
+      await choosePlan(page);
+      await expect(problem).toContainText('more than 20 pages');
+      await page.getByRole('button', { name: 'Remove page 20' }).click();
+      await expect(problem).toHaveCount(0);
+
+      await send.click();
+      await expect(problem).toHaveText('Paste your key first.');
+      await page.getByLabel('Key').fill('my key');
+      await send.click();
+      await expect(problem).toContainText('does not look like a key');
+      await page.getByLabel('Key').fill(NO_KEY);
+      await send.click();
+      await expect(problem).toContainText('The key was not accepted');
+
+      // A key that was refused is forgotten. After that the key stays until it is taken away.
+      await page.getByLabel('Key').fill(NO_KEY);
+      for (const [name, text] of [
+        ['offline', 'No connection to the AI service'],
+        ['empty', 'No room was found on these pages'],
+        ['nonsense', 'The answer of the AI was not usable'],
+        ['refusal', 'The AI declined to read these pages'],
+      ] as const) {
+        reply = name;
+        await send.click();
+        await expect(problem).toContainText(text);
+      }
+      await page.getByRole('button', { name: 'Forget key' }).click();
+      await expect(page.getByLabel('Key')).toBeVisible();
+      expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(NO_KEY);
+    });
+  });
+
+  test('takes photos that are dropped or pasted, and turns them', async ({ page }) => {
+    await page.getByRole('button', { name: 'New from a plan' }).click();
+    for (const type of ['drop', 'paste']) {
+      await page.evaluate(
+        async ([name, pdf]) => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 300;
+          canvas.height = 200;
+          const blob = await new Promise<Blob | null>((ok) => {
+            canvas.toBlob(ok);
+          });
+          const files = new DataTransfer();
+          files.items.add(new File([blob ?? ''], 'photo.png', { type: 'image/png' }));
+          files.items.add(new File([pdf ?? ''], 'plan.pdf', { type: 'application/pdf' }));
+          document.body.dispatchEvent(
+            name === 'drop'
+              ? new DragEvent('drop', { dataTransfer: files, bubbles: true, cancelable: true })
+              : new ClipboardEvent('paste', { clipboardData: files, bubbles: true }),
+          );
+        },
+        [type, planPdf().toString('latin1')],
+      );
+      await expect(page.getByAltText(type === 'drop' ? 'Page 3' : 'Page 6')).toBeVisible();
+    }
+    await expect(page.getByRole('heading', { name: 'New from a plan' })).toBeVisible();
+    const shape = () =>
+      page
+        .getByAltText('Page 1')
+        .evaluate((img: HTMLImageElement) => img.decode().then(() => img.naturalWidth));
+    expect(await shape()).toBe(300);
+    await page.getByRole('button', { name: 'Turn page 1' }).click();
+    await expect.poll(shape).toBe(200);
+  });
 });

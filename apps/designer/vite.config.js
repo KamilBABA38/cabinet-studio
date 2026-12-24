@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
@@ -11,9 +12,31 @@ const noPrivateFiles = {
   },
 };
 
+/**
+ * pdf.js loads these by name when a scanned PDF needs them. They are the versions without
+ * WebAssembly, which the security policy of the desktop app does not allow.
+ */
+const pdfDecoders = {
+  name: 'pdf-decoders',
+  files: ['jbig2_nowasm_fallback.js', 'openjpeg_nowasm_fallback.js'],
+  read: (name) => readFileSync(new URL(`node_modules/pdfjs-dist/wasm/${name}`, import.meta.url)),
+  configureServer(server) {
+    server.middlewares.use('/pdf', (req, res, next) => {
+      const name = pdfDecoders.files.find((f) => req.url.split('?')[0] === `/${f}`);
+      if (!name) return next();
+      res.setHeader('content-type', 'text/javascript');
+      res.end(pdfDecoders.read(name));
+    });
+  },
+  generateBundle() {
+    for (const name of pdfDecoders.files)
+      this.emitFile({ type: 'asset', fileName: `pdf/${name}`, source: pdfDecoders.read(name) });
+  },
+};
+
 export default defineConfig(({ mode }) => ({
+  plugins: [pdfDecoders, ...(mode === 'desktop' ? [noPrivateFiles] : [])],
   ...(mode === 'desktop' && {
-    plugins: [noPrivateFiles],
     resolve: {
       alias: [
         { find: /^\.\/private-data\.js$/, replacement: source('private-data.desktop.js') },
@@ -33,6 +56,8 @@ export default defineConfig(({ mode }) => ({
       'three/examples/jsm/loaders/RGBELoader.js',
       'three-gpu-pathtracer/build/index.module.js',
       'oidn-web/dist/oidn.js',
+      '@anthropic-ai/sdk',
+      'pdfjs-dist/legacy/build/pdf.min.mjs',
     ],
   },
 }));

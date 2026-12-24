@@ -26,6 +26,9 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
   `doorOf(item)` in `core.js`, never `P.style.color`, for the style of a cabinet or molding.
 - `src/geometry.js`: walls at any angle and snapping, pure and unit-tested. `src/materials.js`: the
   user's countertops, tiles and floors made from photos (IndexedDB, shared by all projects).
+- `src/plan*.js`: a new project from a PDF or photo ([decision 7](docs/decisions/0007-plans-read-by-ai.md)).
+  `planread.js` (shape and check of the AI answer) and `planbuild.js` (makes the kitchen) are pure and
+  unit-tested; `planai.js` is the only file that talks to the AI service. Never hide a guess.
 - Colours in `styles.css` and in drawings are CSS variables with a light and a dark value; print is
   always light.
 - Saved projects use `v: 5`. A format change needs a step in `migrate()` and a test with an old project.
