@@ -5,7 +5,10 @@ import * as GEO from './geometry.js';
 import { loadImage, pattern, repeat } from './materials.js';
 import * as OUT from './outside.js';
 import * as MOL from './moldings.js';
-import { knobY } from './knobs.js';
+import { finishOf, handlesOn, shapeOf } from './handles.js';
+import { handleShape } from './handles3d.js';
+import { paintOf } from './paints.js';
+import { BOARDS, HERRING_OAK, STONES, herringWood, table } from './surfaces.js';
 import { chance, tileOf } from './tiles.js';
 import { returnBoards } from './returnpanel.js';
 import { edgeProfile, edgeSides, edgeStrips } from './edges.js';
@@ -159,7 +162,7 @@ function THREEv() {
           g.fillRect(rand() * w, rand() * h, 1.5, 1.5);
         }
       }),
-    butcher: () =>
+    butcher: (b = '#b98550') =>
       cv(1024, 1024, (g, w, h) => {
         const n = 14,
           p = h / n;
@@ -167,7 +170,7 @@ function THREEv() {
         g.translate(w, 0);
         g.rotate(Math.PI / 2);
         for (let i = 0; i < n; i++)
-          grain(g, i * p, 0, p, w, hex('#b98550', (rand() - 0.5) * 0.14), 34, 0.16);
+          grain(g, i * p, 0, p, w, hex(b, (rand() - 0.5) * 0.14), 34, 0.16);
         g.restore();
       }),
     tile: () =>
@@ -371,9 +374,11 @@ function THREEv() {
       /* chance values of the tile that was looked at last */
       t = [0, 0, 0],
       gr = p.joint,
+      wander = p.hand && fbm(9, 2, 23),
       at = (u, v) => {
         const [x, y] = o;
         p.at(u * w, v * h, o);
+        if (p.hand) o[2] += p.hand * wander(u, v);
         if (x !== o[0] || y !== o[1])
           for (let k = 0; k < 3; k++) t[k] = chance(p, o[0], o[1], k) - 0.5;
       },
@@ -413,14 +418,31 @@ function THREEv() {
       const W = fbm(6, 2, 7),
         own = rgb(p.tile),
         other = p.two ? rgb(p.other) : own,
-        joint = rgb(p.grout);
+        joint = rgb(p.grout),
+        /* clouds and soft lines of cut stone; every tile is from another place */
+        cloud = p.stone && table(fbm(3, 5, 31)),
+        lines = p.stone && table(noise(4, 37)),
+        stone = (u, v) => {
+          const a = u + t[0],
+            b = v + t[1],
+            c = cloud(a, b);
+          return (
+            0.1 * c - 0.06 * Math.max(0, 1 - Math.abs(lines(a + 0.2 * c, 2 * b + 0.2 * c)) * 7) ** 2
+          );
+        };
       tinted[slot]?.map.dispose();
       tinted[slot] = {
         k,
         map: px(n, (u, v, c) => {
           at(u, v);
           const s = ss(gr * 0.4, gr * 0.62, o[2]),
-            l = 1 + t[2] * p.vary + (s && W(u, v) * p.vary * 0.5),
+            l =
+              1 +
+              t[2] * p.vary +
+              (s && W(u, v) * p.vary * 0.5) +
+              (p.stone ? stone(u, v) : 0) -
+              /* the glaze is thinner at the edges of a handmade tile */
+              (p.hand ? 0.05 * ss(0.45, 0.1, o[2]) : 0),
             b = p.two && Math.round((o[0] + o[1]) / p.two) % 2 ? other : own;
           for (let i = 0; i < 3; i++) c[i] = joint[i] + (b[i] * l - joint[i]) * s;
         }),
@@ -563,7 +585,18 @@ function THREEv() {
     quartz: () => M({ map: memo('quartz', quartzTex), roughness: 0.14 }, [40, 40]),
     marble: () => M({ map: memo('marble', marbleTex), roughness: 0.1 }, [110, 110]),
     granite: () => M({ map: memo('granite', TX.granite), roughness: 0.1 }, [16, 16]),
-    butcher: () => M({ map: memo('butcher', TX.butcher), roughness: 0.4 }, [24, 24]),
+    butcher: () => M({ map: memo('butcher', () => TX.butcher()), roughness: 0.4 }, [24, 24]),
+    walnut: () => M({ map: memo('walnut', () => TX.butcher('#6d4a31')), roughness: 0.4 }, [24, 24]),
+    ...Object.fromEntries(
+      Object.entries(STONES).map(([k, p]) => [
+        k,
+        () =>
+          M({ map: memo('stone' + k, () => px(p.px, p.make(table))), roughness: p.rough }, [
+            p.size,
+            p.size,
+          ]),
+      ]),
+    ),
   };
   function glowing(c, k) {
     const m = new T.MeshStandardMaterial({ color: '#000', emissive: c, emissiveIntensity: k });
@@ -598,6 +631,35 @@ function THREEv() {
     const FL = {
       oak: () => plank('#ab9071', 0.4, 0.8),
       dark: () => plank('#5d4230', 0.36, 0.95),
+      whiteoak: () => plank('#cdbb9f', 0.44, 0.7),
+      natural: () => plank('#c29a5e', 0.4, 0.8),
+      honey: () => plank('#a97744', 0.36, 0.85),
+      brownoak: () => plank('#8b6c50', 0.38, 0.9),
+      grayoak: () => plank('#a19c94', 0.44, 0.8),
+      walnut: () => plank('#714c35', 0.34, 1.2),
+      herringoak: () => {
+        const tone = HERRING_OAK;
+        return M(
+          {
+            map: memo('herringoak', () => px(1280, herringWood(tone))),
+            normalMap: memo('herringoak-n', () => {
+              const o = [0, 0, 0, 0, 0, 0],
+                [w, h] = BOARDS.size;
+              return raw(
+                px(1024, (u, v, c) => {
+                  BOARDS.at(u * w, v * h, o);
+                  const e = 60 * ss(0.09, 0.02, o[2]);
+                  c[0] = 127.5 + e * o[3];
+                  c[1] = 127.5 - e * o[4];
+                  c[2] = 240;
+                }),
+              );
+            }),
+            roughness: 0.38,
+          },
+          BOARDS.size,
+        );
+      },
       concrete: () =>
         M(
           {
@@ -624,7 +686,7 @@ function THREEv() {
       spl: own(st.splash, 0.16),
       wall: M(
         {
-          color: K.STYLE.paint.find((x) => x[0] === st.paint)[2],
+          color: paintOf(st.paint)[2],
           roughness: 0.88,
           normalMap: roller(),
           normalScale: ns(0.5),
@@ -637,9 +699,9 @@ function THREEv() {
         tileOf(st, 'splash') || tileOf({ ...st, splash: 'subway' }, 'splash'),
       ),
       hnd: M({
-        color: { black: '#141517', brass: '#b98f45', nickel: '#c3c5c7', none: '#888' }[st.handle],
-        metalness: st.handle === 'black' ? 0.4 : 1,
-        roughness: st.handle === 'black' ? 0.38 : 0.26,
+        color: finishOf(st).color,
+        metalness: finishOf(st).metal,
+        roughness: finishOf(st).rough,
       }),
       steel: M(
         { color: '#c4c6c8', metalness: 1, roughness: 0.27, normalMap: brushed() },
@@ -731,9 +793,17 @@ function THREEv() {
     g.add(e);
     return e;
   }
-  function handle(g, x, y, z, l, h) {
-    if (K.P.style.handle === 'none') return;
+  /* One handle of handles.js; a slim bar is two posts and a rod */
+  function handle(g, { kind, x, y, z, l, lies: h, out }) {
     const m = mats.hnd;
+    if (kind !== 'bar') {
+      const e = new T.Mesh(handleShape(kind, l, fine), m);
+      e.position.set(x, y, z);
+      if (kind !== 'cup' && kind !== 'knob') e.rotation.z = h ? Math.PI / 2 : out < 0 ? Math.PI : 0;
+      e.castShadow = e.receiveShadow = true;
+      g.add(e);
+      return;
+    }
     cyl(g, m, 0.21, l, x, y, z + 1.15, h ? 'x' : 0);
     for (const s of [-1, 1])
       cyl(g, m, 0.15, 1.1, x + (h ? s * l * 0.36 : 0), y + (h ? 0 : s * l * 0.36), z + 0.6, 'z');
@@ -782,19 +852,8 @@ function THREEv() {
         : bx(g, m, w - 2 * r, h - 2 * r, 0.36, x, y, 0.18);
     }
     if (f.k === 'blank' || f.k === 'blankx' || f.k === 'false') return;
-    if (f.k === 'drawer' || f.k === 'pull') {
-      handle(g, x, f.k === 'pull' ? y + h / 2 - 2.6 : y, t, Math.min(w * 0.45, w > 24 ? 9 : 6), 1);
-      return;
-    }
-    const l = 5.5,
-      ins = K.P.style.door === 'slab' ? 1.6 : 1.2;
-    handle(
-      g,
-      f.hinge === 'L' ? x + w / 2 - ins : x - w / 2 + ins,
-      knobY(f.hp, y - h / 2, h, l, 2),
-      t,
-      l,
-    );
+    if (K.P.style.handle === 'none') return;
+    for (const p of handlesOn(shapeOf(K.P.style), f, K.P.style.door === 'slab')) handle(g, p);
   }
   /* Boards whose outline is given along the drawer and upwards, t thick from x on; the front is at z */
   function boards(g, m, outlines, x, y, z, t) {
