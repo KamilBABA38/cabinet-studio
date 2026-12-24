@@ -3,6 +3,7 @@ import { K } from './core.js';
 import * as GEO from './geometry.js';
 import { loadImage, pattern, repeat } from './materials.js';
 import * as MOL from './moldings.js';
+import { cameraOf, pictureFov } from './views.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 const V = THREEv();
@@ -1818,8 +1819,8 @@ function THREEv() {
     const n = Math.hypot(x, y);
     return n < 1 ? [0.6, 0.8] : [x / n, y / n];
   }
-  function sync() {
-    const p = cam.position,
+  function sync(c0 = cam) {
+    const p = c0.position,
       R = K.P.room;
     const within = R.pts && GEO.inRoom(R, p.x, p.z);
     for (const w of walls) {
@@ -1862,6 +1863,47 @@ function THREEv() {
     cam.updateProjectionMatrix();
     ctl.update();
     draw();
+  }
+  /* ----- Saved views: the camera as numbers, and pictures of saved cameras ----- */
+  const nap = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  const getView = () =>
+    cameraOf({
+      pos: cam.position.toArray(),
+      target: ctl.target.toArray(),
+      fov: cam.fov,
+      asp: cam.aspect,
+    });
+  function setView(v) {
+    cam.fov = v.fov;
+    cam.position.set(...v.pos);
+    ctl.target.set(...v.target);
+    cam.updateProjectionMatrix();
+    ctl.update();
+    draw();
+  }
+  /* Draws on the canvas of the 3D view and puts it back before the browser shows it */
+  function shoot(views, W, H, bg) {
+    const size = rnd.getSize(new T.Vector2()),
+      ratio = rnd.getPixelRatio(),
+      old = scene.background;
+    scene.background = new T.Color(bg);
+    rnd.setPixelRatio(1);
+    rnd.setSize(W, H, false);
+    try {
+      return views.map((v) => {
+        const c = new T.PerspectiveCamera(pictureFov(v, W / H), W / H, cam.near, cam.far);
+        c.position.set(...v.pos);
+        c.lookAt(...v.target);
+        sync(c);
+        rnd.render(scene, c);
+        return { id: v.id, name: v.name, src: rnd.domElement.toDataURL('image/jpeg', 0.88) };
+      });
+    } finally {
+      scene.background = old;
+      rnd.setPixelRatio(ratio);
+      rnd.setSize(size.x, size.y, false);
+      draw();
+    }
   }
   /* ----- Props: scanned objects from Poly Haven (CC0), only in the render, never in the price list ----- */
   const BIN = { bar_chair_round_01: 4, lemon: 4 },
@@ -2903,6 +2945,28 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
       this.fresh = true;
     },
     camera: setCam,
+    getView,
+    setView,
+    /* photos of wood, stone and tile are still on their way */
+    get loading() {
+      return pend.size > 0;
+    },
+    /* Pictures of the kitchen as it is now, seen from the cameras that `views()` gives. Waits at most
+       `wait` ms for photo textures. Also works when the 3D view was never opened. */
+    async pictures(views, W, H, { bg = '#dbe4e9', wait = 0 } = {}) {
+      for (let end = Date.now() + wait; ;) {
+        /* a photo render changes the lights of the scene */
+        while (job) await nap(300);
+        if (!rnd) {
+          init();
+          this.fresh = true;
+        }
+        build();
+        const left = end - Date.now();
+        if (!pend.size || left <= 0) return shoot(views(), W, H, bg);
+        await Promise.race([Promise.allSettled([...pend]), nap(left)]);
+      }
+    },
     snapshot() {
       draw();
       return rnd.domElement.toDataURL('image/jpeg', 0.92);
