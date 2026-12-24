@@ -11,10 +11,24 @@ installer that needs no admin rights.
 
 ## Why
 
-- The installer is a few megabytes. Electron would add its own copy of Chromium, more than 100 MB, and
+- The installer is about one megabyte. Electron would add its own copy of Chromium, more than 100 MB, and
   each of its security fixes would need a new release from us. Windows updates WebView2 itself.
 - It is the engine the app was made and tested in, so WebGL, WebGPU, printing and downloads behave as
   in the browser.
+
+## Measured
+
+On 2026-12-23, version 0.1.0, Windows 11 Pro, Intel Core i7-9700K, 16 GB RAM, NVIDIA RTX 2070 SUPER, SSD,
+WebView2 159. This PC is stronger than a usual office PC; weaker ones were not measured.
+
+| What                                                    | Result                |
+| ------------------------------------------------------- | --------------------- |
+| Installer                                               | 0.98 MB               |
+| Installed                                               | 2.7 MB                |
+| Start until the plan is visible, 5 starts, no restart   | 0.54 to 0.58 s        |
+| Memory with the plan open, all 7 processes (private)    | 96 MB                 |
+| Memory with the 3D view open, all 7 processes (private) | 242 MB                |
+| Processor use when idle, share of the whole PC          | 0.4% plan, 0% 3D view |
 
 ## How it stays safe
 
