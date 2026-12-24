@@ -55,15 +55,15 @@ were already kept by the browser, except in the run marked *.
 
 | Quality, sample kitchen | Before (0.2.0)        | Now                | Faster |
 | ----------------------- | --------------------- | ------------------ | ------ |
-| Fast, 1600 x 900        | 67.9* / 52.2 / 52.8   | 6.7 / 6.6 / 6.6    | 8 x    |
-| Good, 1920 x 1080       | 103.7 / 103.6 / 105.1 | 10.5 / 10.5 / 10.4 | 10 x   |
-| Best, 2560 x 1440       | 479.0 / 484.0 / 487.2 | 32.6 / 31.1 / 30.7 | 16 x   |
+| Fast, 1600 x 900        | 67.9* / 52.2 / 52.8   | 6.7 / 6.4 / 6.5    | 8 x    |
+| Good, 1920 x 1080       | 103.7 / 103.6 / 105.1 | 10.9 / 10.9 / 10.9 | 10 x   |
+| Best, 2560 x 1440       | 479.0 / 484.0 / 487.2 | 32.9 / 33.3 / 33.1 | 15 x   |
 
 | Quality, only now | Two-tone kitchen with island | Bathroom           |
 | ----------------- | ---------------------------- | ------------------ |
-| Fast              | 7.6 / 7.4 / 7.3              | 4.7 / 4.8 / 4.8    |
-| Good              | 12.6 / 12.3 / 12.5           | 7.3 / 7.7 / 7.2    |
-| Best              | 40.3 / 39.4 / 38.9           | 20.8 / 22.8 / 20.7 |
+| Fast              | 7.3 / 7.3 / 7.2              | 4.8 / 4.8 / 4.9    |
+| Good              | 12.6 / 12.6 / 12.7           | 7.9 / 7.9 / 8.0    |
+| Best              | 39.9 / 40.0 / 39.8           | 23.6 / 23.4 / 23.5 |
 
 - The first clean preview is there after 3 to 6 seconds; before, after 22 to 47.
 - A second photo of the same kitchen, for example with evening light, starts in 0.3 seconds, because the
