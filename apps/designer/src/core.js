@@ -10,6 +10,7 @@ import { LC_DATE, LC_REV, lineCraftItems } from './linecraft.js';
 import * as GAP from './gaps.js';
 import * as M from './moldings.js';
 import * as AM from './automolds.js';
+import * as MP from './moldparts.js';
 import { EDGES, edgeProfile } from './edges.js';
 import * as W from './wallmove.js';
 import * as WF from './waterfall.js';
@@ -887,6 +888,12 @@ const ui = {
   over: null,
   /* the selected molding while its ends can be dragged */
   grip: null,
+  /* the part of the selected molding that was right-clicked, { id, leg, s } (moldparts.js) */
+  part: null,
+  /* 'point' or 'line': the next click on the selected molding puts it there */
+  aim: null,
+  /* a line that goes on from a molding and follows the pointer */
+  line: null,
   crown: 'CM',
   /* how far the button opens doors */
   angle: 90,
@@ -911,15 +918,17 @@ function save() {
   return ok;
 }
 function followMolds() {
-  if (P.items.some((i) => M.isMold(i) && i.on))
-    P.items = M.follow(
-      P.items,
-      (slot) => moldRows(slot),
-      (code, r) => alongRun(code, r),
-      (m) => ({ ...m, id: uid() }),
-      uprightOf,
-    );
+  const lines = MP.carry(P.items);
+  if (P.items.some((i) => M.isMold(i) && i.on)) {
+    const rows = (slot) => moldRows(slot),
+      done = new Set();
+    P.items = MP.followPieces(P.items, rows, alongRun, newPiece, done);
+    P.items = M.follow(P.items, rows, alongRun, newPiece, uprightOf, done);
+  }
+  lines(P.items);
+  P.items = MP.meet(P.items);
 }
+const newPiece = (m) => ({ ...m, id: uid() });
 /* The outside walls were deleted: the room is the floor between the walls that were drawn */
 const freeRoom = () => !!P.room.free && !!P.room.pts?.every((q) => q.open);
 /* free: true until the drawn walls have a floor with everything on it, then 'walls': from there on the
@@ -949,6 +958,7 @@ function stayPut(list) {
 }
 function commit() {
   keepAutos();
+  ui.part = ui.aim = null;
   followWalls();
   followMolds();
   tidyJoins();
@@ -973,6 +983,7 @@ function travel(a, b) {
   autos = null;
   if (JSON.stringify(P.room) !== room) ui.vb = null;
   ui.wsel = ui.nsel = ui.tool = null;
+  if (ui.line) stopLine();
   snap0 = JSON.stringify(P);
   pickLeft();
   save();
@@ -1167,6 +1178,7 @@ function hoodQuads(i, z, h) {
 }
 /* The switch is on again: every front that has no molding of this kind gets one */
 function allAutos(slot) {
+  P.items = MP.whole(P.items, slot, moldRuns(slot), AM.AUTO[slot]);
   const has = P.items.filter((m) => M.isMold(m) && M.MOLDS[m.code]?.slot === slot);
   for (const i of P.items.filter((q) => q.bare))
     edgesOf(i).forEach((e, n) => {
@@ -1233,9 +1245,23 @@ function moldAt(m, x, y) {
     if (u) return M.tallTo(u, samePlace(m, u) ? m.cut : undefined);
   } else {
     const r = M.nearestRun(moldRows(k.slot, m), x, y);
-    if (r) return M.cutTo(alongRun(m.code, r), m.on?.join() === r.keys.join() ? m.cut : undefined);
+    if (r) {
+      const all = alongRun(m.code, r);
+      /* one of several pieces stays where it is on its own row */
+      if (MP.isPiece(m) && r.keys.some((k) => m.on.includes(k))) {
+        const at = MP.pieceAt(r, all, m);
+        return at ? M.cutTo(at, m.cut) : {};
+      }
+      return {
+        ...M.cutTo(all, m.on?.join() === r.keys.join() ? m.cut : undefined),
+        ...(MP.isPiece(m) || m.line ? { from: undefined, to: undefined, side: undefined } : {}),
+        ...(m.line ? { line: undefined } : {}),
+      };
+    }
   }
   return {
+    from: undefined,
+    to: undefined,
     x: Math.round(x * 4) / 4,
     y: Math.round(y * 4) / 4,
     on: undefined,
@@ -1255,11 +1281,19 @@ function setLoose(i) {
   delete i.part;
   delete i.side;
   delete i.cut;
+  delete i.from;
+  delete i.to;
 }
 /* The molding along its whole row, without what the user cut off; null when it follows no cabinets */
 function wholeMold(i) {
   if (i.on && M.MOLDS[i.code]?.up) return uprightOf(i);
-  const r = i.on && moldRows(M.MOLDS[i.code]?.slot, i).find((q) => q.keys.join() === i.on.join());
+  if (!i.on) return null;
+  const R = moldRows(M.MOLDS[i.code]?.slot, i);
+  if (MP.isPiece(i)) {
+    const r = MP.rowOf(i, R);
+    return r && MP.pieceAt(r, alongRun(i.code, r), i);
+  }
+  const r = R.find((q) => q.keys.join() === i.on.join());
   return r ? alongRun(i.code, r) : null;
 }
 /* The ends of cabinets along molding i, and the walls it runs into (lo, hi), measured along it from its
@@ -1284,6 +1318,15 @@ function moldStops(i) {
     if (n < 0 && s > i.w / 2 - 0.5) hi = Math.min(hi, s);
     if (n > 0 && s < 0.5 - i.w / 2) lo = Math.max(lo, s);
   }
+  /* the pieces of one molding do not go over each other */
+  for (const q of P.items) {
+    if (q === i || !M.isMold(q) || !(MP.isPiece(i) || MP.isPiece(q))) continue;
+    if (M.MOLDS[q.code]?.slot !== M.MOLDS[i.code]?.slot || !sameRot(q.rot, i.rot)) continue;
+    if (Math.abs(q.z - i.z) > 0.1 || beside([q.x, q.y]) > 1) continue;
+    const s = along([q.x, q.y]);
+    if (s > 0) hi = Math.min(hi, s - q.w / 2);
+    else lo = Math.max(lo, s + q.w / 2);
+  }
   return { at, lo, hi, back: GAP.wallGaps(i, faces()).b ?? 120 };
 }
 const newMold = (c) => {
@@ -1299,7 +1342,17 @@ const newMold = (c) => {
 };
 /* A new molding takes the place of the same kind that was there */
 function addMold(m) {
-  P.items = P.items.filter((q) => !(M.isMold(q) && q.id !== m.id && M.sameSpot(q, m)));
+  const slot = M.MOLDS[m.code]?.slot,
+    /* a whole one takes the place of all pieces on its row */
+    piece = (q) =>
+      m.on &&
+      !MP.isPiece(m) &&
+      MP.isPiece(q) &&
+      M.MOLDS[q.code]?.slot === slot &&
+      q.on?.some((k) => m.on.includes(k));
+  P.items = P.items.filter(
+    (q) => !(M.isMold(q) && q.id !== m.id && (M.sameSpot(q, m) || piece(q))),
+  );
   P.items.push(m);
 }
 /* The cabinet at (x, y) that can hold this accessory; else any cabinet there */
@@ -3515,6 +3568,22 @@ function planSVG(print) {
 }
 /* An automatic piece looks like a molding, but it is not an item of the design */
 const moldClass = (i) => (AM.isAuto(i.id) ? 'auto' : 'it mold');
+/* The part of the selected molding that was right-clicked */
+function marked() {
+  const i = sel(),
+    p = ui.part;
+  return i && p?.id === i.id && !ui.more.length && MP.legsOf(i).includes(p.leg) ? p : null;
+}
+/* That part, and the place where a point would go, in the measures of the molding */
+function markSVG(i) {
+  const p = marked();
+  if (!p) return '';
+  const w = i.w / 2,
+    at = M.MOLDS[i.code]?.at ?? 0,
+    y = -i.d / 2 - (p.s + at),
+    [x0, y0] = p.leg === 'f' ? [p.s, 0] : [(p.leg === 'l' ? -1 : 1) * (w + i.d / 2), y];
+  return `${MP.legsOf(i).length > 1 ? `<path class="mpart" d="M${poly(MP.legBox(i, p.leg, 0.3))}Z"/>` : ''}${p.s === null ? '' : `<circle class="mpoint" cx="${x0}" cy="${y0}" r="${4 * ui.px}"/>`}`;
+}
 /* A molding from above: its real outline, and a wider invisible one that is easy to click */
 function moldPlan(i, print, off) {
   const on = isSel(i.id) && !print,
@@ -3524,7 +3593,12 @@ function moldPlan(i, print, off) {
     /* a quarter round lies against the toe kick: each is easy to click on its free side */
     [back, front] = slot === 'toe' ? [1.5, 0] : slot === 'round' ? [0, 1.5] : [0.75, 0.75],
     a = i.rot > 90 && i.rot <= 270 ? 180 : 0;
-  return `<g class="${moldClass(i)} ${on ? 'sel' : ''} ${off ? 'off' : ''}" data-id="${i.id}" ${i === ui.ghost ? 'style="opacity:.75;pointer-events:none"' : ''}><title>${esc(i.code)} ${esc(nm(i))}, ${fmt(M.moldLength(i))}</title><g transform="translate(${i.x} ${i.y}) rotate(${i.rot})"><rect class="hit" x="${-w - 1}" y="${-i.d / 2 - back}" width="${i.w + 2}" height="${i.d + back + front}"/><path class="b" d="M${poly(line)}Z"/>${
+  return `<g class="${moldClass(i)} ${on ? 'sel' : ''} ${off ? 'off' : ''}" data-id="${i.id}" ${i === ui.ghost ? 'style="opacity:.75;pointer-events:none"' : ''}><title>${esc(i.code)} ${esc(nm(i))}, ${fmt(M.moldLength(i))}</title><g transform="translate(${i.x} ${i.y}) rotate(${i.rot})"><rect class="hit" x="${-w - 1}" y="${-i.d / 2 - back}" width="${i.w + 2}" height="${i.d + back + front}"/>${MP.legsOf(
+    i,
+  )
+    .slice(1)
+    .map((leg) => `<path class="hits" d="M${poly(MP.legBox(i, leg, 0.75))}Z"/>`)
+    .join('')}<path class="b" d="M${poly(line)}Z"/>${on ? markSVG(i) : ''}${
     on || i === ui.ghost || (print && !up)
       ? `<text text-anchor="middle" transform="translate(0 ${i.d / 2 + (a ? 1 : 3.2)}) rotate(${a})" style="font-size:3px;font-weight:600">${esc(i.code)}${print ? '' : ' ' + fmt(up ? i.h : i.w)}</text>`
       : ''
@@ -3603,9 +3677,15 @@ function elevSVG(f, print) {
     if (M.isMold(i)) {
       /* along cabinets on this wall */
       const q = G.off(f, i.x, i.y);
-      if (!sameRot(i.rot, r) || q < 0 || q > 34 || u(i) < -1 || u(i) > len + 1) continue;
-      const x0 = i.rl ? i.d : 0,
-        w = i.w + x0 + (i.rr ? i.d : 0),
+      /* what goes around the end of a cabinet is seen from its own end */
+      const end = !!i.side && !M.MOLDS[i.code]?.up,
+        rot = end ? i.rot + (i.side === 'bs' ? 90 : -90) : i.rot;
+      if (!sameRot(rot, r) || q < 0 || q > 34 || u(i) < -1 || u(i) > len + 1) continue;
+      const x0 = end ? (i.d - i.w) / 2 : i.rl ? i.d : 0,
+        w = end ? i.d : i.w + x0 + (i.rr ? i.d : 0),
+        mark = isSel(i.id) && !print && !M.MOLDS[i.code]?.up ? marked() : null,
+        part = MP.legsOf(i).length > 1 && mark?.leg,
+        spot = mark?.leg === 'f' ? mark.s : null,
         P0 = M.profile(i.code, i.h, i.d),
         lines = M.MOLDS[i.code]?.up
           ? []
@@ -3618,7 +3698,7 @@ function elevSVG(f, print) {
         .map((y) => `<path class="in" d="M0 ${i.h - y}H${w}"/>`)
         .join(
           '',
-        )}${i.h >= 3 && !M.MOLDS[i.code]?.up ? `<text x="${w / 2}" y="${i.h / 2 + 0.9}" text-anchor="middle" style="font-size:2.6px;font-weight:600">${esc(i.code)}</text>` : ''}</g>`;
+        )}${part ? `<rect class="mpart" x="${{ f: x0, l: 0, r: x0 + i.w }[part]}" width="${part === 'f' ? i.w : i.d}" height="${i.h}"/>` : ''}${spot === null ? '' : `<circle class="mpoint" cx="${x0 + i.w / 2 + spot}" cy="${i.h / 2}" r="0.9"/>`}${i.h >= 3 && !end && !M.MOLDS[i.code]?.up ? `<text x="${w / 2}" y="${i.h / 2 + 0.9}" text-anchor="middle" style="font-size:2.6px;font-weight:600">${esc(i.code)}</text>` : ''}</g>`;
       continue;
     }
     if (OPEN.has(i.type) || !touches(i, f)) continue;
@@ -3683,7 +3763,11 @@ function drawElev() {
       y = f.h - m.z - m.h / 2;
     h += gapSVG(m, (a, b) => [x + a, y + b], 1 / s.getScreenCTM().a, true);
   }
-  if (i && s.querySelector(`[data-id="${CSS.escape(i.id)}"]`)) {
+  if (
+    i &&
+    !(i.side && !M.MOLDS[i.code]?.up) &&
+    s.querySelector(`[data-id="${CSS.escape(i.id)}"]`)
+  ) {
     const x = G.along(f, i.x, i.y),
       y = f.h - i.z - i.h / 2;
     h += gripSVG(i, (a, b) => [x + a, y + b], 1 / s.getScreenCTM().a, {
@@ -3769,6 +3853,8 @@ const pair = (x) => (Array.isArray(x) ? L(...x) : x);
 function render() {
   document.documentElement.lang = S.lang;
   if (ui.sel || ui.wsel || ui.nsel || ui.placing || ui.tool) ui.tsel = null;
+  if (ui.line && (ui.view !== 'plan' || ui.placing || ui.tool || ui.sel !== ui.line.id)) stopLine();
+  if (ui.aim && (!sel() || !['plan', 'elev'].includes(ui.view))) ui.aim = null;
   countStock();
   renderTop();
   renderRibbon();
@@ -4544,53 +4630,57 @@ function drawPlan() {
   s.classList.toggle('tool', !!ui.tool);
   /* inches per screen pixel, so that handles and grid lines keep their size when zooming */
   ui.px = Math.max(v.w / (s.clientWidth || 800), v.h / (s.clientHeight || 600));
-  s.classList.toggle('placing', !!ui.placing || !!ui.tool);
+  s.classList.toggle('placing', !!ui.placing || !!ui.tool || !!ui.line || !!ui.aim);
   s.innerHTML = planSVG();
   $('#key').innerHTML = planKey();
   const T = ui.tool;
-  $('#hint').textContent = T
-    ? {
-        l: 'Click to place it at this size, or press and drag from corner to corner. R: turn. Esc to cancel.',
-        u: 'Click to place it at this size, or press and drag from corner to corner. R: turn. Esc to cancel.',
-        box: 'Click to place it at this size, or press and drag from corner to corner. Esc to cancel.',
-        wall: T.bar
-          ? 'Click where the bar wall starts and ends. Enter finishes. Then you can change its size on the right.'
-          : 'Click where the wall starts and ends. Start or end on another wall to connect them. Enter finishes. Shift: any angle.',
-        note: 'Click where the text goes.',
-        arrow: 'Click what the arrow points at, then where the text goes.',
-        dim: [
-          'Click the first point.',
-          'Click the second point.',
-          'Click where the dimension line goes.',
-        ][Math.min(2, T.pts.length)],
-      }[T.k]
-    : ui.tab === 'room' && !ui.placing
-      ? 'Drag a wall to move it. Drag a corner to change the size, or click a wall and type it. Right drag: move the view.'
-      : ui.placing?.type === 'accessory'
-        ? M.MOLDS[ui.placing.code]
-          ? M.MOLDS[ui.placing.code].up
-            ? `${ui.placing.code}: click the end or the joint of a cabinet. It stays on that cabinet. Esc to cancel.`
-            : `${ui.placing.code}: point at a row of cabinets and click. It takes the length of the whole row. Esc to cancel.`
-          : `${ui.placing.code}: click the cabinet that gets it. Esc to cancel.`
-        : ui.tab === 'surfaces' && !ui.placing
-          ? selTop()
-            ? 'Drag a side of the countertop to make it bigger or smaller, or type the size on the right.'
-            : 'Click a countertop, then drag its sides to resize it.'
-          : ui.placing?.type === 'fall'
-            ? 'Point at the end of a countertop and click. The waterfall takes its width. Esc to cancel.'
-            : ui.placing
-              ? L(
-                  `${ui.placing.code}: koymak istediğin yere tıkla. Vazgeçmek için Esc.`,
-                  `${ui.placing.code}: click where you want it. Esc to cancel.`,
-                )
-              : gripped()
-                ? 'Drag an end of the molding to make it longer or shorter. Esc: done.'
-                : ui.more.length
-                  ? 'Drag one of them to move them all. Shift+click: add or take out one. Delete: remove all. Esc: done.'
-                  : L(
-                      'Soldan dolap seç, plana tıkla. Taşı: sürükle. R: döndür. Delete: sil. Ctrl+D: çoğalt.',
-                      'Drag a cabinet or a wall to move it. Drag over the floor: select several. Right drag: move the view. R: rotate. Delete: remove.',
-                    );
+  $('#hint').textContent = ui.line
+    ? 'Click where the line ends. It goes square to the molding or on in line with it. Esc: done.'
+    : ui.aim
+      ? `Click the place on the molding where the ${ui.aim} ${ui.aim === 'line' ? 'starts' : 'goes'}. Esc to cancel.`
+      : T
+        ? {
+            l: 'Click to place it at this size, or press and drag from corner to corner. R: turn. Esc to cancel.',
+            u: 'Click to place it at this size, or press and drag from corner to corner. R: turn. Esc to cancel.',
+            box: 'Click to place it at this size, or press and drag from corner to corner. Esc to cancel.',
+            wall: T.bar
+              ? 'Click where the bar wall starts and ends. Enter finishes. Then you can change its size on the right.'
+              : 'Click where the wall starts and ends. Start or end on another wall to connect them. Enter finishes. Shift: any angle.',
+            note: 'Click where the text goes.',
+            arrow: 'Click what the arrow points at, then where the text goes.',
+            dim: [
+              'Click the first point.',
+              'Click the second point.',
+              'Click where the dimension line goes.',
+            ][Math.min(2, T.pts.length)],
+          }[T.k]
+        : ui.tab === 'room' && !ui.placing
+          ? 'Drag a wall to move it. Drag a corner to change the size, or click a wall and type it. Right drag: move the view.'
+          : ui.placing?.type === 'accessory'
+            ? M.MOLDS[ui.placing.code]
+              ? M.MOLDS[ui.placing.code].up
+                ? `${ui.placing.code}: click the end or the joint of a cabinet. It stays on that cabinet. Esc to cancel.`
+                : `${ui.placing.code}: point at a row of cabinets and click. It takes the length of the whole row. Esc to cancel.`
+              : `${ui.placing.code}: click the cabinet that gets it. Esc to cancel.`
+            : ui.tab === 'surfaces' && !ui.placing
+              ? selTop()
+                ? 'Drag a side of the countertop to make it bigger or smaller, or type the size on the right.'
+                : 'Click a countertop, then drag its sides to resize it.'
+              : ui.placing?.type === 'fall'
+                ? 'Point at the end of a countertop and click. The waterfall takes its width. Esc to cancel.'
+                : ui.placing
+                  ? L(
+                      `${ui.placing.code}: koymak istediğin yere tıkla. Vazgeçmek için Esc.`,
+                      `${ui.placing.code}: click where you want it. Esc to cancel.`,
+                    )
+                  : gripped()
+                    ? 'Drag an end of the molding to make it longer or shorter. Delete: remove the blue part. Esc: done.'
+                    : ui.more.length
+                      ? 'Drag one of them to move them all. Shift+click: add or take out one. Delete: remove all. Esc: done.'
+                      : L(
+                          'Soldan dolap seç, plana tıkla. Taşı: sürükle. R: döndür. Delete: sil. Ctrl+D: çoğalt.',
+                          'Drag a cabinet or a wall to move it. Drag over the floor: select several. Right drag: move the view. R: rotate. Delete: remove.',
+                        );
 }
 /* Exact length and angle for the wall being drawn */
 function renderDraw() {
@@ -4836,6 +4926,7 @@ function moldOn(i, code, on) {
   if (on) for (const { at, has } of a) has || addMold({ ...newMold(c), ...at });
   else {
     const gone = new Set(a.map((q) => q.has));
+    for (const m of [...gone]) if (m) for (const q of piecesOf(m)) gone.add(q);
     for (const m of gone) m && leaveFronts(m);
     P.items = P.items.filter((m) => !gone.has(m));
   }
@@ -4883,7 +4974,201 @@ function moldProps(i) {
     i.on
       ? 'It follows its cabinets when you move or change them. After you type a size it stays as you set it.'
       : 'Drag it onto a row of cabinets to fit it to them.'
-  } To resize it with the mouse, right-click it${k.up ? ' in Elevations' : ''} and drag its ends.</p><div class="row" style="margin-top:14px"><button data-act="moldsize">Resize by dragging</button>${i.cut ? '<button data-act="moldfit" title="The whole length of its cabinets">Fit to cabinets</button>' : ''}</div><div class="row" style="margin-top:8px"><button data-act="rot">Rotate</button><button data-act="dup">Duplicate</button><button class="dan" data-act="del">Delete</button></div></section>`;
+  } To resize it with the mouse, right-click it${k.up ? ' in Elevations' : ''} and drag its ends.</p><div class="row" style="margin-top:14px"><button data-act="moldsize">Resize by dragging</button>${i.cut ? '<button data-act="moldfit" title="The whole length of its cabinets">Fit to cabinets</button>' : ''}</div><div class="row" style="margin-top:8px"><button data-act="rot">Rotate</button><button data-act="dup">Duplicate</button><button class="dan" data-act="del">Delete</button></div></section>${k.up ? '' : partProps(i)}`;
+}
+const LEGS = { f: 'Front', l: 'Left side', r: 'Right side' };
+/* The parts of a molding on the right: the same as the menu of a right-click */
+function partProps(i) {
+  const p = marked(),
+    legs = MP.legsOf(i),
+    here = p && p.s !== null;
+  return `<section><h3>Parts</h3>${
+    legs.length > 1
+      ? `<div class="row" role="group" aria-label="Part">${legs.map((l) => `<button data-act="partmark" data-v="${l}" aria-pressed="${p?.leg === l}">${LEGS[l]}</button>`).join('')}</div><div class="row" style="margin-top:8px"><button class="dan" data-act="partdel" ${p ? '' : 'disabled title="Click the part first"'}>Delete this part</button></div>`
+      : ''
+  }<div class="row" style="margin-top:8px"><button data-act="pointadd">${here ? 'Add a point here' : 'Add a point'}</button><button data-act="lineadd">${here ? 'Add a line from here' : 'Add a line'}</button></div>${
+    MP.isPiece(i)
+      ? '<div class="row" style="margin-top:8px"><button class="dan" data-act="molddel">Delete the whole molding</button></div>'
+      : ''
+  }<p class="mut" style="font-size:12.5px;margin:8px 0 0">A point divides the molding into two pieces, so that you can delete or change only one of them. Right-click the molding for the same choices.</p></section>`;
+}
+/* ----- Parts, points and lines of a molding (moldparts.js) ----- */
+/* The pieces that were one molding with m, and m itself */
+function piecesOf(m) {
+  if (!MP.isPiece(m) || !m.on) return [m];
+  const { slot } = M.MOLDS[m.code],
+    runs = moldRuns(slot),
+    row = MP.rowOf(m, runs)?.row;
+  return P.items.filter(
+    (q) =>
+      q === m ||
+      (M.isMold(q) &&
+        M.MOLDS[q.code]?.slot === slot &&
+        MP.isPiece(q) &&
+        q.on &&
+        !!q.part === !!m.part &&
+        MP.rowOf(q, runs)?.row === row),
+  );
+}
+const moldRow = (i) => (i.on ? MP.rowOf(i, moldRows(M.MOLDS[i.code].slot, i)) : null);
+/* Puts these pieces in the place of molding i, which can be an automatic one */
+function pieces(i, list) {
+  if (AM.isAuto(i.id)) {
+    const id = uid();
+    twins.set(id, i.id).set(i.id, id);
+    leaveFronts(i);
+    P.items.push(...list.map((m) => (m.id === i.id ? { ...m, id } : m)));
+    if (ui.sel === i.id) ui.sel = id;
+  } else P.items = P.items.flatMap((q) => (q === i ? list : [q]));
+}
+/* The part and the place on molding i at p, a point of the drawing. The point goes to the end of a cabinet
+   when that is near, or else to half an inch. */
+function markAt(i, p) {
+  const f = ui.view === 'elev' && elevFace();
+  let at;
+  if (f) {
+    const x = p[0] - G.along(f, i.x, i.y);
+    if (i.side) return { id: i.id, leg: 'f', s: null };
+    const leg = x < -i.w / 2 && i.rl ? 'l' : x > i.w / 2 && i.rr ? 'r' : 'f';
+    /* how far back it is does not show here */
+    if (leg !== 'f') return { id: i.id, leg, s: null };
+    at = { leg, s: Math.max(-i.w / 2, Math.min(i.w / 2, x)) };
+  } else {
+    const [dx, dy] = [p[0] - i.x, p[1] - i.y],
+      [c, s] = [G.cosd(i.rot), G.sind(i.rot)];
+    at = MP.legAt(i, dx * c + dy * s, dy * c - dx * s);
+  }
+  const { leg, s } = at,
+    half = i.w / 2,
+    tol = Math.min(3, Math.max(1, 8 * (f ? 1 / $('#svg').getScreenCTM().a : ui.px)));
+  return {
+    id: i.id,
+    leg,
+    s:
+      leg === 'f'
+        ? Math.max(
+            -half,
+            Math.min(half, MP.snapTo(s, [-half, half, ...moldStops(i).at], tol, -half)),
+          )
+        : MP.snapTo(s, [], 0),
+  };
+}
+/* The menu of a right-click on a molding */
+function moldMenu(x, y) {
+  const i = sel(),
+    p = marked();
+  closeMenu();
+  if (!i || !p || M.MOLDS[i.code]?.up) return;
+  const one = MP.legsOf(i).length < 2,
+    b = (act, text, cls = '') =>
+      `<button role="menuitem" class="${cls}" data-act="${act}">${text}</button>`,
+    m = document.createElement('div');
+  m.id = 'mmenu';
+  m.setAttribute('role', 'menu');
+  m.innerHTML =
+    (one && !MP.isPiece(i) ? '' : b('partdel', 'Delete this part')) +
+    (p.s === null ? '' : b('pointadd', 'Add a point here') + b('lineadd', 'Add a line from here')) +
+    b('molddel', 'Delete the whole molding', 'dan');
+  document.body.append(m);
+  /* beside the pointer, so that the handles stay free */
+  const { width, height } = m.getBoundingClientRect();
+  m.style.left = Math.max(4, Math.min(x + 14, innerWidth - width - 6)) + 'px';
+  m.style.top = Math.max(4, y + 18 + height > innerHeight ? y - height - 14 : y + 18) + 'px';
+}
+const closeMenu = () => $('#mmenu')?.remove();
+/* A right-click on molding id at p */
+function markMold(id, e, p) {
+  pick([id]);
+  ui.grip = id;
+  ui.part = markAt(sel(), p);
+}
+const stopLine = () => {
+  ui.line = ui.ghost = null;
+};
+/* Lines start from a copy of the molding: the design changes only when the first one is placed */
+function startLine(i, leg, s) {
+  const b = MP.bendAt(i, leg, s, moldRow(i), newPiece);
+  if (!b) {
+    toast('There is no room for a line here. Try a place further from the end.');
+    return;
+  }
+  ui.line = { id: i.id, leg, s, m: b.m, end: b.end };
+  ui.part = ui.aim = ui.grip = null;
+  ui.sel = i.id;
+  ui.view = 'plan';
+  if (dimmed(i)) ui.layer = 'all';
+  render();
+}
+/* How long a line is that goes from a point in direction u: to the end of a cabinet or a molding, or in
+   steps of half an inch, and never through a wall */
+function lineLength(from, u, n) {
+  const t = ([x, y]) => (x - from[0]) * u[0] + (y - from[1]) * u[1],
+    at = P.items
+      .filter((q) => !isOpening(q))
+      .flatMap((q) => (M.isMold(q) ? MP.moldEnds(q) : worldQuads(q).flat()))
+      .map(t)
+      .filter((v) => v > 1);
+  let hi = Infinity;
+  for (const f of solid()) {
+    const k = u[0] * f.n[0] + u[1] * f.n[1];
+    if (k > -0.1) continue;
+    const s = ((f.c[0] - from[0]) * f.n[0] + (f.c[1] - from[1]) * f.n[1]) / k,
+      a = G.along(f, from[0] + u[0] * s, from[1] + u[1] * s);
+    if (s > -0.1 && a > -0.1 && a < f.len + 0.1) hi = Math.min(hi, s);
+  }
+  const tol = Math.min(3, Math.max(0.75, 8 * ui.px));
+  return Math.min(hi, MP.snapTo(n, isFinite(hi) ? [...at, hi] : at, tol));
+}
+function ghostLine(p) {
+  const { m, end } = ui.line,
+    at = MP.lineFrom(m, end, p, lineLength),
+    n = { ...m, ...at, id: 'line', line: true };
+  for (const k of ['on', 'from', 'to', 'side', 'cut', 'part']) delete n[k];
+  ui.ghost = at.w >= 1 ? n : null;
+}
+/* The line stays where it is now, and the next one goes on from its end */
+function placeLine() {
+  const { id, leg, s, end } = ui.line,
+    n = ui.ghost,
+    i = itemOf(id);
+  if (!n || !i) return;
+  const b = MP.bendAt(i, leg, s, moldRow(i), newPiece),
+    style = doorOf(i),
+    line = { ...n, id: uid() };
+  if (!b.m.on) b.m.line = true;
+  /* it keeps the color of its molding, also away from the cabinets */
+  if (style !== P.style.color) line.color = style;
+  pieces(i, b.list);
+  P.items.push(line);
+  /* an automatic piece that it reaches becomes a saved one: their corner is mitered */
+  for (const q of autoMolds())
+    if (
+      M.MOLDS[q.code].slot === M.MOLDS[line.code]?.slot &&
+      MP.moldEnds(q).some((a) =>
+        MP.moldEnds(line).some((c) => Math.hypot(a[0] - c[0], a[1] - c[1]) < 0.05),
+      )
+    )
+      pieces(q, [{ ...q }]);
+  stopLine();
+  ui.sel = line.id;
+  commit();
+  const now = itemOf(line.id);
+  if (now && ui.view === 'plan') startLine(now, 'f', ((end === 'r' ? 1 : -1) * now.w) / 2);
+}
+/* The next click on the selected molding says where */
+function aimFor(what) {
+  ui.aim = what;
+  ui.part = null;
+  if (!['plan', 'elev'].includes(ui.view)) ui.view = 'plan';
+  if (ui.view === 'plan' && dimmed(sel())) ui.layer = 'all';
+  render();
+  if (ui.view === 'elev') toast('Click the place on the molding.');
+}
+/* A click on the selected molding while a point or a line waits for its place */
+function aimAt(p) {
+  const k = ui.aim;
+  ui.part = markAt(sel(), p);
+  ACT[k + 'add']();
 }
 /* The choices for a wood hood */
 const hoodStyles = (i) =>
@@ -6620,6 +6905,66 @@ const ACT = {
     }
     render();
   },
+  partmark(b) {
+    const i = sel(),
+      leg = b.dataset.v;
+    if (!i) return;
+    ui.part = marked()?.leg === leg ? null : { id: i.id, leg, s: null };
+    if (!['plan', 'elev'].includes(ui.view)) ui.view = 'plan';
+    render();
+  },
+  /* The part that was right-clicked goes; the others stay */
+  partdel() {
+    const i = sel(),
+      p = marked();
+    if (!i || !p) return;
+    const list = MP.takeLeg(i, p.leg, newPiece);
+    if (p.leg === 'f' && !AM.isAuto(i.id)) leaveFronts(i);
+    pieces(i, list);
+    if (p.leg === 'f') ui.sel = null;
+    ui.grip = null;
+    commit();
+  },
+  pointadd() {
+    const i = sel(),
+      p = marked();
+    if (!i) return;
+    if (!p || p.s === null) {
+      aimFor('point');
+      return;
+    }
+    const list = MP.addPoint(i, p.leg, p.s, moldRow(i), newPiece);
+    if (!list) {
+      ui.aim = null;
+      toast('There is no room for a point here. Try a place further from the end.');
+      render();
+      return;
+    }
+    pieces(i, list);
+    ui.grip = null;
+    commit();
+    toast(
+      'Two pieces now. Click one of them to delete it, or right-click it to drag its ends.',
+      5000,
+    );
+  },
+  lineadd() {
+    const i = sel(),
+      p = marked();
+    if (!i) return;
+    if (!p || p.s === null) aimFor('line');
+    else startLine(i, p.leg, p.s);
+  },
+  /* All pieces of a molding that was divided */
+  molddel() {
+    const i = sel();
+    if (!i) return;
+    const all = new Set(piecesOf(i));
+    for (const m of all) leaveFronts(m);
+    P.items = P.items.filter((m) => !all.has(m));
+    ui.sel = null;
+    commit();
+  },
   moldfit() {
     const i = sel();
     if (!i?.cut) return;
@@ -7637,6 +7982,7 @@ const ACT = {
 };
 document.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-act]');
+  if (b?.closest('#mmenu')) closeMenu();
   if (b && !b.disabled) ACT[b.dataset.act]?.(b);
 });
 document.addEventListener('input', (e) => {
@@ -8167,6 +8513,7 @@ function place(e) {
   commit();
 }
 document.addEventListener('pointerdown', (e) => {
+  if (!e.target.closest('#mmenu')) closeMenu();
   const c = e.target.closest('.card');
   if (c && e.button === 0) {
     const i = [...activeCat().items, ...EXTRAS].find((x) => x.code === c.dataset.code);
@@ -8193,6 +8540,16 @@ document.addEventListener('pointerdown', (e) => {
   const s = e.target.closest('#svg');
   if (!s) return;
   document.activeElement?.blur?.();
+  if (e.button === 0 && ui.aim && sel()) {
+    aimAt(pt(e));
+    return;
+  }
+  if (e.button === 0 && ui.line) {
+    ghostLine(pt(e));
+    placeLine();
+    return;
+  }
+  if (e.button === 0 && !e.target.closest('[data-mz]')) ui.part = null;
   if (s.dataset.k === 'elev') {
     if (e.button === 0 && (grabMold(e, pt(e)) || grabCut(e, pt(e)))) return;
     ui.wsel = ui.nsel = null;
@@ -8203,9 +8560,11 @@ document.addEventListener('pointerdown', (e) => {
     if (g && e.button === 0 && (e.shiftKey || e.ctrlKey || e.metaKey))
       pick(GR.toggled(was ? [was] : selIds(), g.dataset.id));
     else pick(g && !ui.tsel ? [g.dataset.id] : []);
-    if (e.button === 2 && sel() && M.isMold(sel())) ui.grip = ui.sel;
+    const menu = e.button === 2 && sel() && M.isMold(sel());
+    if (menu) markMold(ui.sel, e, pt(e));
     renderMain();
     renderProps();
+    if (menu) moldMenu(e.clientX, e.clientY);
     return;
   }
   if (e.button === 0 && ui.placing) {
@@ -8577,6 +8936,10 @@ document.addEventListener('pointermove', (e) => {
     liveDraw();
     drawPlan();
   }
+  if (ui.line && ui.view === 'plan' && !drag && overPlan(e)) {
+    ghostLine(pt(e));
+    drawPlan();
+  }
   if (ui.placing && ui.view === 'plan') {
     if (overPlan(e)) {
       ghostAt(e);
@@ -8643,9 +9006,10 @@ document.addEventListener('pointerup', (e) => {
     pick([d.hit]);
     showPick();
   } else if (d.mold && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) {
-    ui.sel = d.mold;
-    ui.grip = d.mold;
+    stopLine();
+    markMold(d.mold, e, pt(e));
     showPick();
+    moldMenu(e.clientX, e.clientY);
   } else if (d.many && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) {
     ui.sel = null;
     showPick();
@@ -8752,7 +9116,13 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape') {
     if ($('#modal').classList.contains('on')) closeModal();
-    else {
+    else if ($('#mmenu')) closeMenu();
+    else if (ui.line || ui.aim) {
+      /* the molding stays selected */
+      stopLine();
+      ui.aim = null;
+      render();
+    } else {
       ui.placing = ui.ghost = ui.tool = ui.over = null;
       ui.sel = ui.wsel = ui.nsel = ui.tsel = null;
       render();
@@ -8805,8 +9175,10 @@ document.addEventListener('keydown', (e) => {
   } else if (c && k === 'c' && sel() && !String(getSelection())) ACT.copy();
   else if (c && k === 'v') ACT.paste();
   else if (c) return;
-  else if (k === 'delete' || k === 'backspace') ACT.del();
-  else if (k === 'r') {
+  else if (k === 'delete' || k === 'backspace') {
+    closeMenu();
+    marked() ? ACT.partdel() : ACT.del();
+  } else if (k === 'r') {
     if (ui.ghost) {
       rotate(ui.ghost);
       ui.placing && drawPlan();

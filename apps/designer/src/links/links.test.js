@@ -175,6 +175,14 @@ describe('the link service', () => {
       );
     expect(new Set(ids).size).toBe(50);
   });
+  it('knows how a molding goes around its ends', () => {
+    const P = project();
+    Object.assign(P.items[1], { rl: 12, rr: 0, tl: 0, tr: -90 });
+    expect(shareable(P, []).items[1]).toMatchObject({ rl: 12, rr: 0, tl: 0, tr: -90 });
+    /* a molding that was not placed on cabinets has a name there */
+    P.items[1].tr = 'SECRET';
+    expect(JSON.stringify(shareable(P, []))).not.toContain('SECRET');
+  });
   it('takes the style and the finishes of a wood hood along, but not its name or price', () => {
     const P = project(),
       hood = { type: 'hood', src: 'app', x: 50, y: 11, z: 66, w: 36, h: 30, d: 22, rot: 0 },

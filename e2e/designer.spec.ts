@@ -2453,6 +2453,200 @@ test('an automatic toe kick can be seen, clicked and changed like any other mold
   expect((await saved(page))?.items).toHaveLength(3);
 });
 
+/** Presses a mouse button at a point of the plan or the elevation, in inches. */
+async function pressAt(page: Page, x: number, y: number, button: 'left' | 'right' = 'left') {
+  const [sx, sy] = await page.locator('#svg').evaluate(
+    (svg: SVGSVGElement, [px, py]) => {
+      const point = new DOMPoint(px, py).matrixTransform(svg.getScreenCTM() ?? undefined);
+      return [point.x, point.y] as const;
+    },
+    [x, y] as const,
+  );
+  await page.mouse.move(sx - 6, sy - 6);
+  await page.mouse.move(sx, sy);
+  await page.mouse.click(sx, sy, { button });
+}
+interface SavedMolding {
+  type: string;
+  code: string;
+  w: number;
+  rl?: number;
+  rr?: number;
+  tl?: number;
+  tr?: number;
+  rot: number;
+  x: number;
+  y: number;
+  side?: string;
+}
+/** The saved moldings, the longest first. */
+const moldings = async (page: Page) =>
+  ((await saved(page))?.items as unknown as SavedMolding[])
+    .filter(({ type }) => type === 'molding')
+    .toSorted((a, b) => b.w - a.w);
+
+test('one part of a molding around an island can be deleted, and a point divides it', async ({
+  page,
+}) => {
+  const [x, y] = await drawnRoom(page),
+    mold = page.locator('#svg .mold'),
+    props = page.locator('#props'),
+    menu = page.getByRole('menu'),
+    front = y + 84;
+  for (const at of [-15, 15]) await placeAt(page, 'B30', x + at, front - 12);
+  await page.keyboard.press('Escape');
+  await clickPlan(page, x - 15, front - 12);
+  await props.getByLabel('Furniture base').check();
+  await page.keyboard.press('Escape');
+  await expect(mold).toHaveCount(1);
+  expect((await moldings(page))[0]).toMatchObject({ code: 'FBM8', w: 60, rl: 24, rr: 24 });
+
+  // The left side goes, and stays away when a cabinet moves and the project is opened again.
+  await pressAt(page, x - 30.4, front - 10, 'right');
+  await expect(props.getByRole('button', { name: 'Left side' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await menu.getByRole('menuitem', { name: 'Delete this part' }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(mold).toHaveCount(1);
+  expect((await moldings(page))[0]).toMatchObject({ w: 60, rl: 0, rr: 24 });
+  await page.keyboard.press('Control+z');
+  expect((await moldings(page))[0]).toMatchObject({ rl: 24 });
+  await page.keyboard.press('Control+y');
+  await page.reload();
+  await expect(mold).toHaveCount(1);
+  expect((await moldings(page))[0]).toMatchObject({ w: 60, rl: 0, rr: 24 });
+
+  // A point near the joint of the cabinets goes exactly there.
+  await pressAt(page, x + 0.8, front + 0.4, 'right');
+  await menu.getByRole('menuitem', { name: 'Add a point here' }).click();
+  await expect(mold).toHaveCount(2);
+  expect((await moldings(page)).map(({ w, rr }) => [w, rr])).toEqual([
+    [30, 0],
+    [30, 24],
+  ]);
+
+  // The Delete key takes only the part that was right-clicked: the front of the right piece.
+  await pressAt(page, x + 20, front + 0.4, 'right');
+  await page.keyboard.press('Delete');
+  await expect(mold).toHaveCount(2);
+  expect((await moldings(page)).map(({ w, side }) => [w, side])).toEqual([
+    [30, undefined],
+    [24, 'bs'],
+  ]);
+  // After a normal click it takes the whole piece.
+  await pressAt(page, x + 30.4, front - 10);
+  await expect(props.getByLabel('Length')).toHaveValue('24"');
+  await page.keyboard.press('Delete');
+  await expect(mold).toHaveCount(1);
+
+  // The rest follows its cabinet; what was deleted does not come back.
+  await dragPlan(page, [x + 15, front - 12], [x + 15, front - 40]);
+  await expect(mold).toHaveCount(1);
+  expect((await moldings(page))[0]?.w).toBe(30);
+  await openView(page, 'Price list');
+  await expect(page.locator('.sheet').first()).toContainText('FBM8');
+});
+
+test('a line goes on from a molding, square to it and with a mitered corner', async ({ page }) => {
+  const [x, y] = await drawnRoom(page),
+    mold = page.locator('#svg .mold'),
+    props = page.locator('#props'),
+    menu = page.getByRole('menu'),
+    front = y + 24;
+  await placeAt(page, 'B36', x, y + 12);
+  await page.keyboard.press('Escape');
+  await clickPlan(page, x, y + 12);
+  await props.getByLabel('Furniture base').check();
+  await page.keyboard.press('Escape');
+  // Without its right side, a line goes from the corner into the room.
+  await pressAt(page, x + 18.4, y + 10, 'right');
+  await menu.getByRole('menuitem', { name: 'Delete this part' }).click();
+  await pressAt(page, x + 17, front + 0.4, 'right');
+  await menu.getByRole('menuitem', { name: 'Add a line from here' }).click();
+  await expect(page.locator('#hint')).toContainText('Click where the line ends');
+  await pressAt(page, x + 21, front + 30.2);
+  await expect(mold).toHaveCount(2);
+  // The next one goes on from there, until Escape.
+  await pressAt(page, x + 48.1, front + 33);
+  await page.keyboard.press('Escape');
+  await expect(mold).toHaveCount(3);
+  await expect(props.getByRole('heading', { name: 'FBM8' })).toBeVisible();
+  expect((await moldings(page)).map(({ w, rot, tl, tr }) => [w, rot, tl, tr])).toEqual([
+    [36, 0, 0, 90],
+    [30, 90, 90, -90],
+    [30, 0, -90, 0],
+  ]);
+
+  // The lines go along when the cabinet moves.
+  const before = await moldings(page);
+  await page.keyboard.press('Escape');
+  await dragPlan(page, [x, y + 12], [x - 30, y + 12]);
+  const steps = (await moldings(page)).map((m, k) => Math.round(m.x - (before[k]?.x ?? 0)));
+  expect(steps[0]).toBeLessThan(-20);
+  expect(new Set(steps).size).toBe(1);
+  await page.keyboard.press('Control+z');
+  expect(await moldings(page)).toEqual(before);
+
+  // From the middle it makes a point there too.
+  await pressAt(page, x - 10, front + 0.4, 'right');
+  await menu.getByRole('menuitem', { name: 'Add a line from here' }).click();
+  await pressAt(page, x - 9, front + 20);
+  await page.keyboard.press('Escape');
+  await expect(mold).toHaveCount(5);
+});
+
+test('a deleted part of an automatic toe kick stays away until the switch is used', async ({
+  page,
+}) => {
+  const [x, y] = await drawnRoom(page),
+    auto = page.locator('#svg .auto'),
+    mold = page.locator('#svg .mold'),
+    props = page.locator('#props'),
+    menu = page.getByRole('menu'),
+    strip = y + 24 - 3.4;
+  for (const at of [-24, 0, 24]) await placeAt(page, 'B24', x + at, y + 12);
+  await page.keyboard.press('Escape');
+  await expect(auto).toHaveCount(1);
+  // The buttons on the right do the same: the next click says where.
+  await clickPlan(page, x - 20, strip);
+  await props.getByRole('button', { name: 'Add a point' }).click();
+  await clickPlan(page, x - 12.4, strip);
+  await expect(auto).toHaveCount(0);
+  await expect(mold).toHaveCount(2);
+  await pressAt(page, x + 11.6, strip, 'right');
+  await menu.getByRole('menuitem', { name: 'Add a point here' }).click();
+  await expect(mold).toHaveCount(3);
+  await clickPlan(page, x - 4, strip);
+  await expect(props.getByLabel('Length')).toHaveValue('24"');
+  await page.keyboard.press('Delete');
+  await expect(mold).toHaveCount(2);
+  await expect(auto).toHaveCount(0);
+
+  // In Elevations too, where a right-click has the same menu.
+  await openView(page, 'Elevations');
+  for (const wall of await page.locator('[data-act=wall]').all()) {
+    await wall.click();
+    if (await mold.count()) break;
+  }
+  await expect(mold).toHaveCount(2);
+  await mold.first().locator('.b').click({ button: 'right' });
+  await menu.getByRole('menuitem', { name: 'Add a point here' }).click();
+  await expect(mold).toHaveCount(3);
+  await mold.first().locator('.b').click({ button: 'right' });
+  await menu.getByRole('menuitem', { name: 'Delete the whole molding' }).click();
+  await expect(mold).toHaveCount(0);
+
+  // The switch brings everything back, as one molding.
+  await openView(page, 'Plan');
+  await expect(auto).toHaveCount(0);
+  await props.getByLabel('Toe kick').uncheck();
+  await props.getByLabel('Toe kick').check();
+  await expect(auto).toHaveCount(1);
+  expect((await saved(page))?.items).toHaveLength(3);
+});
+
 test('an automatic crown can be changed in Elevations and found in 3D', async ({ page }) => {
   const [x, y] = await drawnRoom(page);
   await placeAt(page, 'W3030', x, y + 6);

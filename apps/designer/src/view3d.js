@@ -1839,7 +1839,12 @@ function THREEv() {
             z = far[j + 1][1] - far[j][1],
             l = Math.hypot(x, z) || 1;
           return [x / l, z / l];
-        });
+        }),
+        /* where the grain begins depends on the place in the room, so it goes on from one piece to the
+           next one in line with it */
+        cos = Math.cos((i.rot * Math.PI) / 180),
+        sin = Math.sin((i.rot * Math.PI) / 180),
+        from = side.map(([x, z]) => i.x * (x * cos - z * sin) + i.y * (x * sin + z * cos));
       way.forEach(([n0, n1], k) => {
         const n = (k + 1) % p.length,
           step = Math.hypot(p[n][0] - p[k][0], p[n][1] - p[k][1]);
@@ -1850,7 +1855,7 @@ function THREEv() {
               return [
                 [x, p[r][1], z],
                 [-uz * to[0], to[1], ux * to[0]],
-                [u / S[0], (x * ux + z * uz) / S[1]],
+                [u / S[0], (from[j] + x * ux + z * uz) / S[1]],
               ];
             },
             a = at(k, j, n0, run),

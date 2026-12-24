@@ -36,6 +36,11 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
   change makes one a normal molding (`keepAutos()` in `commit()`). `bare` on a cabinet lists its fronts that
   get none any more; turning the switch on clears it. `part` on a molding: it keeps to a part of its row.
   What is drawn is what `calc()` counts (`autoLeft`): change both together. Quotes do not draw them.
+- `src/moldparts.js`: one part of a molding taken off, a point that divides it, and a line that goes on from
+  there; pure and unit-tested. A piece has `from`/`to` (its points, on a cabinet) or `side` (`as`/`bs`: only what
+  goes around an end), and `on` lists only the fronts it touches: ask `isPiece()`. `line` is on what the user drew:
+  it goes along with the molding it touches, and `meet()` miters their corner. Neither is ever filled in again by
+  itself; only turning the automatic button off and on does that (`whole()`).
 - `src/edges.js`: the shapes of a countertop's edge; pure and unit-tested. `P.opts.edge` is the edge of
   the kitchen, `edge` on an item its own. `open` on a cabinet is the angle of its doors and `pull` how
   far its trays are out: only 3D and photos show them.

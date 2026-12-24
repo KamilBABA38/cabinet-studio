@@ -402,12 +402,13 @@ export function covers(m, edges, slot) {
 /* Keeps moldings on their cabinets after a change. find(slot) gives the runs for that kind.
    Moldings whose cabinets are gone disappear, and two that end up on one run become one. When some of
    the cabinets get another door style, the molding becomes one piece per style; copy(m) makes them.
-   upright(m) is the place of an upright piece now, or null when it is gone. */
-export function follow(items, find, place, copy, upright = () => null) {
+   upright(m) is the place of an upright piece now, or null when it is gone. done: moldings that are in
+   their place already (followPieces in moldparts.js). */
+export function follow(items, find, place, copy, upright = () => null, done = new Set()) {
   const seen = new Set(),
     more = [],
     kept = items.filter((m) => {
-      if (!isMold(m) || !m.on) return true;
+      if (!isMold(m) || !m.on || done.has(m)) return true;
       if (MOLDS[m.code]?.up) {
         const at = upright(m),
           id = [m.code, m.on, m.side].join('|');

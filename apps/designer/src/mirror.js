@@ -28,13 +28,17 @@ function item(i, flip, isCorner, twoFronts) {
   if (i.ct && !corner) n.ct = swap(i.ct, 'l', 'r');
   if (i.cut) n.cut = sides(swap(i.cut, 'l', 'r'));
   /* an L-shaped corner cabinet has two fronts, which change places */
-  if (i.on)
-    n.on = i.on
-      .map((k) => {
-        const [id, at] = k.split(':');
-        return twoFronts(id) ? id + ':' + (1 - at) : k;
-      })
-      .reverse();
+  const front = (k) => {
+    const [id, at] = k.split(':');
+    return twoFronts(id) ? id + ':' + (1 - at) : k;
+  };
+  if (i.on) n.on = i.on.map(front).reverse();
+  /* the points where a molding was divided (moldparts.js) */
+  if (i.from || i.to) {
+    const point = (p) => (p?.k === undefined ? p : { k: front(p.k), f: 1 - p.f });
+    n.from = point(i.to);
+    n.to = point(i.from);
+  }
   if (i.bare && twoFronts(i.id))
     n.bare = i.bare.map((k) => {
       const [slot, at] = k.split(':');
