@@ -335,6 +335,120 @@ test('a project saved by an older version still opens', async ({ page }) => {
   await expect(page.locator('#main')).toContainText('sq ft');
 });
 
+/** Loads invented prices for one door style through the Catalog tab. */
+async function loadPrices(page: Page, style: string, prices: Record<string, number>) {
+  await openView(page, 'Catalog');
+  await page.getByRole('button', { name: 'Load prices' }).click();
+  const lines = Object.entries(prices).map(([code, price]) => `${code}\t${price.toFixed(2)}`);
+  await page.locator('#imptext').fill(['Code\tPrice', ...lines].join('\n'));
+  await page.locator('[data-imp=style]').selectOption(style);
+  await page.getByRole('button', { name: 'Update prices' }).click();
+}
+
+test('an old project costs the same as before cabinets had their own style', async ({ page }) => {
+  // Prices that give every cabinet of the sample kitchen its own share of the total.
+  const codes = [
+    ...['LSB36', 'B18', 'DB18-3', 'SB36', 'B15', 'DB30-3', 'DCW2430', 'W3030', 'W3630'],
+    ...['W361224', 'W1530', 'TK8', 'CM'],
+  ];
+  const prices = (base: number) =>
+    Object.fromEntries(codes.map((code, k) => [code, base + 7 * k * k + 0.35 * k]));
+  await loadPrices(page, 'SE', prices(200));
+  await loadPrices(page, 'SW', prices(100));
+  await page.evaluate(() => {
+    const all = JSON.parse(localStorage.getItem('kd.projects') ?? '{}') as Record<
+      string,
+      { v: number; opts: { crown: boolean }; price: { markup: number; tax: number } }
+    >;
+    for (const project of Object.values(all)) {
+      project.v = 4;
+      project.opts.crown = true;
+      project.price.markup = 12.5;
+      project.price.tax = 8;
+    }
+    localStorage.setItem('kd.projects', JSON.stringify(all));
+  });
+  await page.reload();
+  await openView(page, 'Price list');
+  await expect(page.locator('.tot tr.g .num')).toHaveText('$14,247.21');
+});
+
+test('an island gets its own door style, price, molding and colour', async ({ page }) => {
+  const codes = ['DB30-3', 'B18', 'FBM8'];
+  await loadPrices(page, 'SE', Object.fromEntries(codes.map((code) => [code, 300])));
+  await loadPrices(page, 'SW', Object.fromEntries(codes.map((code) => [code, 200])));
+  await openView(page, 'Plan');
+  await expect(page.locator('#svg .tone')).toHaveCount(0);
+
+  // First one cabinet, then the whole island with one click.
+  const props = page.locator('#props');
+  await clickPlan(page, 75, 80);
+  await expect(props.getByLabel('Door style').locator('option:checked')).toHaveText(
+    'Same as kitchen',
+  );
+  await props.getByLabel('Door style').selectOption('SW');
+  await expect(page.locator('#svg .tone').first()).toBeVisible();
+  const sheet = page.locator('.sheet').first();
+  const row = (code: string) => sheet.getByRole('row').filter({ hasText: code });
+  await openView(page, 'Price list');
+  await expect(row('DB30-3')).toHaveCount(2);
+  await openView(page, 'Plan');
+  await props.getByRole('button', { name: 'Use this door style for all 2' }).click();
+  await expect(props.getByRole('button', { name: 'Use this door style' })).toHaveCount(0);
+
+  // A molding on the island takes over its style.
+  await page.getByRole('tab', { name: 'Items' }).click();
+  await placeAt(page, 'FBM8', 90, 72);
+  await expect(props.getByLabel('Length', { exact: true })).toHaveValue('60"');
+  await expect(props.getByLabel('Door style').locator('option:checked')).toHaveText(
+    'Same as its cabinets',
+  );
+
+  await openView(page, 'Price list');
+  await expect(row('DB30-3')).toHaveCount(1);
+  for (const [code, style, price] of [
+    ['DB30-3', 'Shaker White (SW)', '$200.00'],
+    ['FBM8', 'Shaker White (SW)', '$200.00'],
+    ['B18', 'Shaker Evergreen (SE)', '$300.00'],
+  ] as const) {
+    await expect(row(code).locator('td').nth(3)).toHaveText(style);
+    await expect(row(code).locator('td').nth(7)).toHaveText(price);
+  }
+  await expect(page.locator('#main')).toContainText(
+    'Door style: Shaker Evergreen (SE), Shaker White (SW)',
+  );
+  // Toe kick is ordered in both colours.
+  await expect(row('TK8')).toHaveCount(2);
+
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download for Excel' }).click();
+  const csv = await readFile(await (await download).path(), 'utf8');
+  expect(csv).toContain('Code,Description,Door style,Width');
+  expect(csv).toMatch(/DB30-3,"[^"]*",Shaker White \(SW\),30/);
+
+  // The printed quote shows the same.
+  await page.evaluate(() => {
+    window.print = () => undefined;
+  });
+  page.on('dialog', (dialog) => void dialog.accept());
+  await page.getByRole('button', { name: 'Print quote / PDF' }).click();
+  await expect(page.locator('#print')).toContainText('Shaker White (SW)');
+  await expect(page.locator('#print .tone').first()).toBeAttached();
+
+  await openView(page, '3D');
+  await expect(page.locator('#gl canvas')).toBeVisible();
+  await page.reload();
+  await openView(page, 'Price list');
+  await expect(row('DB30-3').locator('td').nth(3)).toHaveText('Shaker White (SW)');
+
+  // Changing the kitchen leaves the island as it is.
+  await openView(page, 'Plan');
+  await page.getByRole('button', { name: 'Shaker Dove (SD)' }).click();
+  await openView(page, 'Price list');
+  await expect(row('B18').locator('td').nth(3)).toHaveText('Shaker Dove (SD)');
+  await expect(row('DB30-3').locator('td').nth(3)).toHaveText('Shaker White (SW)');
+});
+
 test('dark mode is remembered', async ({ page }) => {
   await page.getByRole('button', { name: 'Dark mode' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');

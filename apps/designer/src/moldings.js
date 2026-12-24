@@ -55,18 +55,21 @@ const far = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
 /* From -180 to 180; above 0 the next front turns towards this one, as in an inside corner */
 const turn = (a, b) => ((b - a + 540) % 360) - 180;
 
-/* Joins fronts that continue each other. edges: { key, a, b, rot, len, depth, z, soft }; soft ones
-   (fillers, panels) only fill in between cabinets. */
+/* Joins fronts that continue each other. edges: { key, a, b, rot, len, depth, z, soft, style }; soft
+   ones (fillers, panels) only fill in between cabinets. A run has one door style: where it changes, the
+   next run starts, and both have the same `row`. Fillers go with the cabinets next to them. */
 export function moldingRuns(edges) {
   const left = [...edges],
     runs = [];
   while (left.length) {
-    const r = [left.shift()];
+    const r = [left.shift()],
+      style = () => r.find((q) => !q.soft)?.style;
     for (let hit = true; hit;) {
       hit = false;
       for (let n = 0; n < left.length; n++) {
         const q = left[n];
         if (Math.abs(q.z - r[0].z) > 0.1 || !sameRot(q.rot, r[0].rot)) continue;
+        if (!q.soft && r.some((e) => !e.soft) && q.style !== style()) continue;
         if (far(q.a, r.at(-1).b) < 0.35) r.push(q);
         else if (far(q.b, r[0].a) < 0.35) r.unshift(q);
         else continue;
@@ -88,6 +91,7 @@ export function moldingRuns(edges) {
       edges: r,
       tl: 0,
       tr: 0,
+      row: runs.length,
     });
   }
   for (const r of runs)
@@ -95,6 +99,10 @@ export function moldingRuns(edges) {
       if (q !== r && Math.abs(q.z - r.z) < 0.1 && far(r.b, q.a) < 0.35) {
         r.tr = q.tl = turn(r.rot, q.rot);
         r.jr = q.jl = true;
+        if (sameRot(r.rot, q.rot)) {
+          const old = q.row;
+          for (const o of runs) if (o.row === old) o.row = r.row;
+        }
       }
   return runs;
 }
@@ -211,28 +219,39 @@ export function covers(m, edges, slot) {
   });
 }
 /* Keeps moldings on their cabinets after a change. find(slot) gives the runs for that kind.
-   Moldings whose cabinets are gone disappear, and two that end up on one run become one. */
-export function follow(items, find, place) {
-  const seen = new Set();
-  return items.filter((m) => {
-    if (!isMold(m) || !m.on) return true;
-    const slot = MOLDS[m.code]?.slot;
-    let best = null,
-      n = 0;
-    for (const r of find(slot)) {
-      const k = r.keys.filter((q) => m.on.includes(q)).length;
-      if (k > n) {
-        n = k;
-        best = r;
+   Moldings whose cabinets are gone disappear, and two that end up on one run become one. When some of
+   the cabinets get another door style, the molding becomes one piece per style; copy(m) makes them. */
+export function follow(items, find, place, copy) {
+  const seen = new Set(),
+    more = [],
+    kept = items.filter((m) => {
+      if (!isMold(m) || !m.on) return true;
+      const slot = MOLDS[m.code]?.slot,
+        name = (r) => slot + '|' + r.keys.join(),
+        hits = [];
+      let best = null,
+        n = 0;
+      for (const r of find(slot)) {
+        const k = r.keys.filter((q) => m.on.includes(q)).length;
+        if (k) hits.push(r);
+        if (k > n) {
+          n = k;
+          best = r;
+        }
       }
+      if (!best || seen.has(name(best))) return false;
+      seen.add(name(best));
+      for (const r of hits)
+        if (r !== best && r.row === best.row) more.push([name(r), copy(m), place(m.code, r)]);
+      Object.assign(m, place(m.code, best));
+      return true;
+    });
+  for (const [id, m, at] of more)
+    if (!seen.has(id)) {
+      seen.add(id);
+      kept.push(Object.assign(m, at));
     }
-    if (!best) return false;
-    const id = slot + '|' + best.keys.join();
-    if (seen.has(id)) return false;
-    seen.add(id);
-    Object.assign(m, place(m.code, best));
-    return true;
-  });
+  return kept;
 }
 
 /* ----- Profiles, seen from the left end: [distance from the back, height] ----- */
