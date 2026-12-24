@@ -1,6 +1,26 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
-export default defineConfig({
+const source = (name) => fileURLToPath(new URL(`src/${name}`, import.meta.url));
+
+/** `vite build --mode desktop` makes the page for apps/desktop: it must not contain private files. */
+const noPrivateFiles = {
+  name: 'no-private-files',
+  load(id) {
+    if (/[\\/]private[\\/]/.test(id)) this.error(`The desktop app must not contain ${id}`);
+  },
+};
+
+export default defineConfig(({ mode }) => ({
+  ...(mode === 'desktop' && {
+    plugins: [noPrivateFiles],
+    resolve: {
+      alias: [
+        { find: /^\.\/private-data\.js$/, replacement: source('private-data.desktop.js') },
+        { find: /^\.\/seed\.js$/, replacement: source('seed.desktop.js') },
+      ],
+    },
+  }),
   // The 3D and rendering libraries are larger than Vite's default 500 kB warning limit.
   build: { chunkSizeWarningLimit: 3000, target: 'es2022' },
   optimizeDeps: {
@@ -15,4 +35,4 @@ export default defineConfig({
       'oidn-web/dist/oidn.js',
     ],
   },
-});
+}));

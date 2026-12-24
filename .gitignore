@@ -1,5 +1,6 @@
 node_modules/
 dist/
+target/
 coverage/
 playwright-report/
 test-results/
@@ -9,6 +10,9 @@ test-results/
 .env.*
 !.env.example
 .claude/settings.local.json
+
+# Made by Tauri at each build
+apps/desktop/src-tauri/gen/
 
 # Partner prices and customer projects
 apps/designer/private/*

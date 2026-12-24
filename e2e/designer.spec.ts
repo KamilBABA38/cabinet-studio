@@ -1,21 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
-import { expect, test } from './fixtures';
-
-/** A 1x1 image that stands in for the photo textures, so tests need no internet. */
-const PIXEL = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
-  'base64',
-);
+import { expect, servePhotos, test } from './fixtures';
 
 test.beforeEach(async ({ page }) => {
-  await page.route('https://dl.polyhaven.org/**', (route) =>
-    route.fulfill({
-      contentType: 'image/png',
-      headers: { 'access-control-allow-origin': '*' },
-      body: PIXEL,
-    }),
-  );
+  await servePhotos(page);
   // An existing but empty project list keeps the developer's private projects out of the tests.
   await page.addInitScript(() => {
     if (localStorage.getItem('kd.projects') === null) localStorage.setItem('kd.projects', '{}');

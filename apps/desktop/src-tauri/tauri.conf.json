@@ -1,0 +1,57 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Cabinet Studio",
+  "mainBinaryName": "Cabinet Studio",
+  "version": "../package.json",
+  "identifier": "com.cabinetstudio.desktop",
+  "build": {
+    "frontendDist": "../dist/web",
+    "removeUnusedCommands": true
+  },
+  "app": {
+    "windows": [
+      {
+        "create": false,
+        "title": "Cabinet Studio",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 900,
+        "minHeight": 560,
+        "center": true,
+        "maximized": true,
+        "preventOverflow": true,
+        "backgroundColor": "#e6eaec",
+        "useHttpsScheme": true,
+        "dragDropEnabled": false,
+        "zoomHotkeysEnabled": true
+      }
+    ],
+    "security": {
+      "capabilities": [],
+      "csp": {
+        "default-src": "'none'",
+        "script-src": "'self'",
+        "worker-src": "blob:",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' data: blob: https://dl.polyhaven.org",
+        "connect-src": "'self' data: blob: https://dl.polyhaven.org https://cdn.jsdelivr.net/gh/pissang/oidn-web@0.7.1/",
+        "base-uri": "'none'",
+        "form-action": "'none'",
+        "frame-ancestors": "'none'"
+      },
+      "dangerousDisableAssetCspModification": ["style-src"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Cabinet Studio",
+    "shortDescription": "Cabinet Studio",
+    "icon": ["icons/icon.ico"],
+    "windows": {
+      "minimumWebview2Version": "111.0.1661.41",
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": { "installMode": "currentUser", "installerIcon": "icons/icon.ico" }
+    }
+  }
+}
