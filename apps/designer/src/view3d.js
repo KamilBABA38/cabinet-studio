@@ -1,0 +1,2614 @@
+import * as T from 'three';
+import { K } from './core.js';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+const V = THREEv();
+K.view = V;
+if (K.ui.view === '3d') window.dispatchEvent(new Event('kd3d'));
+function THREEv() {
+  let rnd,
+    cam,
+    ctl,
+    scene,
+    root,
+    host,
+    walls = [],
+    ceil,
+    mats = {},
+    ro,
+    built = '',
+    seed = 1;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  /* ----- Dokular ----- */
+  function cv(w, h, f) {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    f(c.getContext('2d'), w, h);
+    const t = new T.CanvasTexture(c);
+    t.wrapS = t.wrapT = T.RepeatWrapping;
+    t.colorSpace = T.SRGBColorSpace;
+    t.anisotropy = 8;
+    return t;
+  }
+  const hex = (c, k) => {
+    const q = new T.Color(c);
+    q.offsetHSL(0, 0, k);
+    return '#' + q.getHexString();
+  };
+  function grain(g, x, y, w, h, base, n, amp) {
+    g.save();
+    g.beginPath();
+    g.rect(x, y, w, h);
+    g.clip();
+    g.fillStyle = base;
+    g.fillRect(x, y, w, h);
+    for (let i = 0; i < n; i++) {
+      let px = x + rand() * w;
+      g.strokeStyle = hex(base, (rand() - 0.62) * amp);
+      g.globalAlpha = 0.1 + rand() * 0.35;
+      g.lineWidth = 0.5 + rand() * 2.2;
+      g.beginPath();
+      g.moveTo(px, y - 4);
+      const a = rand() * 7,
+        ph = rand() * 6;
+      for (let yy = y; yy <= y + h + 24; yy += 24) g.lineTo(px + Math.sin(yy / 140 + ph) * a, yy);
+      g.stroke();
+    }
+    g.restore();
+  }
+  const TX = {
+    wood: (b) => cv(512, 1024, (g, w, h) => grain(g, 0, 0, w, h, b, 420, 0.2)),
+    floor: (b) =>
+      cv(1024, 1024, (g, w, h) => {
+        const n = 8,
+          pw = w / n;
+        for (let i = 0; i < n; i++) {
+          const o = (i * 379) % h;
+          for (let j = -1; j < 2; j++)
+            grain(g, i * pw, o + j * h, pw, h, hex(b, (rand() - 0.5) * 0.09), 60, 0.16);
+          g.fillStyle = '#0005';
+          g.fillRect(i * pw, 0, 1.6, h);
+          g.fillRect(i * pw, o, pw, 1.8);
+        }
+      }),
+    marble: () =>
+      cv(1024, 1024, (g, w, h) => {
+        g.fillStyle = '#f1f0ed';
+        g.fillRect(0, 0, w, h);
+        for (let k = 0; k < 26; k++) {
+          const big = k < 6;
+          g.strokeStyle = big ? '#85888d' : '#a9acb0';
+          g.lineWidth = big ? 3 + rand() * 6 : 1;
+          g.globalAlpha = big ? 0.42 : 0.5;
+          g.filter = big ? 'blur(5px)' : 'blur(.8px)';
+          let x = rand() * w,
+            y = -20,
+            a = 1.05 + rand() * 0.3;
+          g.beginPath();
+          g.moveTo(x, y);
+          while (y < h + 20) {
+            a += (rand() - 0.5) * 0.5;
+            a = Math.max(0.5, Math.min(1.7, a));
+            x += Math.cos(a) * 22;
+            y += Math.sin(a) * 22;
+            g.lineTo(x, y);
+          }
+          g.stroke();
+        }
+      }),
+    granite: () =>
+      cv(512, 512, (g, w, h) => {
+        g.fillStyle = '#242528';
+        g.fillRect(0, 0, w, h);
+        for (let i = 0; i < 9000; i++) {
+          g.fillStyle = ['#3a3c40', '#54575c', '#151617', '#77797d'][(rand() * 4) | 0];
+          g.globalAlpha = 0.55;
+          g.fillRect(rand() * w, rand() * h, 1 + rand() * 2, 1 + rand() * 2);
+        }
+      }),
+    quartz: () =>
+      cv(512, 512, (g, w, h) => {
+        g.fillStyle = '#eeede9';
+        g.fillRect(0, 0, w, h);
+        for (let i = 0; i < 3500; i++) {
+          g.fillStyle = rand() > 0.5 ? '#dcdbd6' : '#fbfaf8';
+          g.globalAlpha = 0.6;
+          g.fillRect(rand() * w, rand() * h, 1.5, 1.5);
+        }
+      }),
+    butcher: () =>
+      cv(1024, 1024, (g, w, h) => {
+        const n = 14,
+          p = h / n;
+        g.save();
+        g.translate(w, 0);
+        g.rotate(Math.PI / 2);
+        for (let i = 0; i < n; i++)
+          grain(g, i * p, 0, p, w, hex('#b98550', (rand() - 0.5) * 0.14), 34, 0.16);
+        g.restore();
+      }),
+    tile: () =>
+      cv(1024, 1024, (g, w, h) => {
+        g.fillStyle = '#b5b4af';
+        g.fillRect(0, 0, w, h);
+        for (let i = 0; i < 2; i++)
+          for (let j = 0; j < 2; j++) {
+            g.fillStyle = hex('#d5d4cf', (rand() - 0.5) * 0.02);
+            g.fillRect((i * w) / 2 + 3, (j * h) / 2 + 3, w / 2 - 6, h / 2 - 6);
+          }
+      }),
+    concrete: () =>
+      cv(1024, 1024, (g, w, h) => {
+        g.fillStyle = '#a5a6a4';
+        g.fillRect(0, 0, w, h);
+        g.filter = 'blur(22px)';
+        for (let i = 0; i < 150; i++) {
+          g.fillStyle = rand() > 0.5 ? '#b0b1af' : '#9a9b99';
+          g.globalAlpha = 0.3;
+          g.beginPath();
+          g.arc(rand() * w, rand() * h, 20 + rand() * 80, 0, 7);
+          g.fill();
+        }
+      }),
+    subway: () =>
+      cv(1024, 1024, (g, w, h) => {
+        g.fillStyle = '#c4c4c0';
+        g.fillRect(0, 0, w, h);
+        const rw = w / 2,
+          rh = h / 4;
+        for (let r = 0; r < 4; r++)
+          for (let c = -1; c < 3; c++) {
+            g.fillStyle = hex('#f3f2ee', -rand() * 0.018);
+            g.fillRect(c * rw + (r % 2 ? rw / 2 : 0) + 5, r * rh + 5, rw - 10, rh - 10);
+          }
+      }),
+  };
+  /* Real scanned materials from Poly Haven (CC0). A drawn texture is shown until the photo arrives, and stays if there is no internet. */
+  const PH = 'https://dl.polyhaven.org/file/ph-assets/',
+    TC = new Map(),
+    pend = new Set();
+  const memo = (k, f) => {
+    if (!TC.has(k)) TC.set(k, f());
+    return TC.get(k);
+  };
+  const raw = (t) => {
+    t.colorSpace = T.NoColorSpace;
+    return t;
+  };
+  const rgb = (c) => {
+    const v = parseInt(new T.Color(c).getHexString(), 16);
+    return [v >> 16, (v >> 8) & 255, v & 255];
+  };
+  /* map: diff | nor_gl | arm. tint: shift the photo's average colour to this one. amp: contrast. rough: average roughness */
+  function photo(slug, map, { tint, amp = 1, rough, draw: fb } = {}) {
+    return memo([slug, map, tint, amp, rough].join(), () => {
+      const t = cv(8, 8, (g, w, h) => {
+        g.fillStyle =
+          map === 'nor_gl' ? '#8080ff' : map === 'arm' ? `rgb(255,${(rough * 255) | 0},0)` : tint;
+        g.fillRect(0, 0, w, h);
+      });
+      if (map !== 'diff') raw(t);
+      const swap = (c) => {
+        t.dispose();
+        t.image = c;
+        t.needsUpdate = true;
+        if (root) draw();
+      };
+      const p = new Promise((ok, no) => {
+        const i = new Image();
+        i.crossOrigin = 'anonymous';
+        i.onload = () => ok(i);
+        i.onerror = no;
+        i.src = `${PH}Textures/jpg/2k/${slug}/${slug}_${map}_2k.jpg`;
+      })
+        .then((i) => {
+          const c = document.createElement('canvas');
+          c.width = c.height = 2048;
+          const g = c.getContext('2d', { willReadFrequently: true });
+          g.drawImage(i, 0, 0, 2048, 2048);
+          if (map !== 'nor_gl') {
+            const q = document.createElement('canvas');
+            q.width = q.height = 1;
+            const qg = q.getContext('2d');
+            qg.imageSmoothingQuality = 'high';
+            let a = c;
+            for (let n = 1024; n >= 1; n /= 4) {
+              const z = document.createElement('canvas');
+              z.width = z.height = Math.max(1, n | 0);
+              z.getContext('2d').drawImage(a, 0, 0, z.width, z.height);
+              a = z;
+            }
+            qg.drawImage(a, 0, 0, 1, 1);
+            const m = qg.getImageData(0, 0, 1, 1).data,
+              T3 = map === 'diff' ? rgb(tint) : [255, rough * 255, 0],
+              lut = [0, 1, 2].map((k) =>
+                Uint8ClampedArray.from({ length: 256 }, (_, v) =>
+                  map === 'arm' && k !== 1
+                    ? T3[k]
+                    : T3[k] * (1 + amp * (v / Math.max(1, m[k]) - 1)),
+                ),
+              );
+            const d = g.getImageData(0, 0, 2048, 2048),
+              b = d.data;
+            for (let k = 0; k < b.length; k += 4) {
+              b[k] = lut[0][b[k]];
+              b[k + 1] = lut[1][b[k + 1]];
+              b[k + 2] = lut[2][b[k + 2]];
+            }
+            g.putImageData(d, 0, 0);
+          }
+          swap(c);
+        })
+        .catch(() => {
+          TC.delete([slug, map, tint, amp, rough].join());
+          if (fb) swap(fb().image);
+        })
+        .finally(() => pend.delete(p));
+      pend.add(p);
+      return t;
+    });
+  }
+  /* tileable noise, about -1..1 */
+  function noise(per, sd) {
+    let q = sd * 7919 + 13;
+    const r = () => (q = (q * 16807) % 2147483647) / 2147483647,
+      G = Array.from({ length: per * per }, () => {
+        const a = r() * 6.2832;
+        return [Math.cos(a), Math.sin(a)];
+      }),
+      f = (t) => t * t * t * (t * (t * 6 - 15) + 10);
+    return (x, y) => {
+      x *= per;
+      y *= per;
+      const i = Math.floor(x),
+        j = Math.floor(y),
+        u = x - i,
+        v = y - j,
+        g = (a, b) => {
+          const e = G[((((j + b) % per) + per) % per) * per + ((((i + a) % per) + per) % per)];
+          return e[0] * (u - a) + e[1] * (v - b);
+        },
+        s = f(u),
+        t = f(v),
+        a = g(0, 0),
+        b = g(1, 0),
+        c = g(0, 1),
+        d = g(1, 1);
+      return 1.5 * (a + (b - a) * s + (c - a) * t + (a - b - c + d) * s * t);
+    };
+  }
+  const fbm = (p, o, sd) => {
+    const N = Array.from({ length: o }, (_, i) => noise(p << i, sd + i * 31));
+    return (x, y) => {
+      let v = 0,
+        a = 0.55;
+      for (const n of N) {
+        v += a * n(x, y);
+        a *= 0.5;
+      }
+      return v;
+    };
+  };
+  const px = (n, f) =>
+    cv(n, n, (g, w) => {
+      const d = g.createImageData(w, w),
+        b = d.data,
+        o = [0, 0, 0];
+      for (let y = 0, k = 0; y < w; y++)
+        for (let x = 0; x < w; x++, k += 4) {
+          f(x / w, y / w, o, x, y);
+          b[k] = o[0];
+          b[k + 1] = o[1];
+          b[k + 2] = o[2];
+          b[k + 3] = 255;
+        }
+      g.putImageData(d, 0, 0);
+    });
+  const ss = (a, b, x) => {
+    x = Math.max(0, Math.min(1, (x - a) / (b - a)));
+    return x * x * (3 - 2 * x);
+  };
+  /* Calacatta-style marble, 110" repeat */
+  const marbleTex = () =>
+    px(
+      1400,
+      (() => {
+        const wx = fbm(2, 4, 3),
+          wy = fbm(2, 4, 9),
+          A = noise(2, 21),
+          B = noise(5, 33),
+          C = fbm(3, 3, 41),
+          Q = noise(3, 55);
+        return (u, v, o) => {
+          const a = wx(u, v),
+            b = wy(u, v),
+            s = u + v,
+            n = A(s * 0.5 + u * 0.5 + 0.42 * a, v + 0.42 * b),
+            m = B(u + 0.2 * b, v + 0.2 * a),
+            big = Math.pow(1 - Math.min(1, Math.abs(n) * 4.5), 5) * ss(-0.35, 0.35, Q(u, v)),
+            fine = Math.pow(1 - Math.min(1, Math.abs(m) * 9), 4) * 0.42 * ss(-0.1, 0.5, -Q(v, u)),
+            cl = ss(-0.15, 0.7, C(u, v)) * 0.16,
+            k = Math.min(1, big * 0.8 + fine + cl),
+            w = big * 0.25;
+          o[0] = 244 - 104 * k + 10 * w;
+          o[1] = 243 - 105 * k + 4 * w;
+          o[2] = 240 - 100 * k - 8 * w;
+        };
+      })(),
+    );
+  const quartzTex = () =>
+    px(
+      1024,
+      (() => {
+        const C = fbm(4, 3, 5),
+          D = noise(4, 8),
+          W = fbm(3, 3, 2);
+        let q = 99;
+        const r = () => (q = (q * 16807) % 2147483647) / 2147483647;
+        return (u, v, o) => {
+          const n = (r() - 0.5) * 7,
+            c = C(u, v) * 5,
+            h =
+              Math.pow(1 - Math.min(1, Math.abs(D(u + 0.3 * W(u, v), v + 0.3 * W(v, u))) * 7), 3) *
+              9;
+          o[0] = 238 + n + c - h;
+          o[1] = 237 + n + c - h;
+          o[2] = 233 + n + c - h;
+        };
+      })(),
+    );
+  /* tiles: colour, relief and gloss from one layout. nx,ny tiles per repeat, off = brick offset, gr = grout, all in repeat units */
+  function tiles(key, n, { nx, ny, off, gr, base, grout, rough, tilt, vary, wob }) {
+    return memo('tiles' + key, () => {
+      let q = 4242;
+      const r = () => (q = (q * 16807) % 2147483647) / 2147483647,
+        T2 = Array.from({ length: nx * ny }, () => [
+          (r() - 0.5) * tilt,
+          (r() - 0.5) * tilt,
+          (r() - 0.5) * vary,
+        ]),
+        b = rgb(base),
+        c = rgb(grout),
+        W = fbm(6, 2, 7),
+        W2 = fbm(6, 2, 17),
+        be = gr * 1.3;
+      const at = (u, v) => {
+        const Y = v * ny,
+          j = Math.floor(Y),
+          X = u * nx + (j % 2 ? off : 0),
+          i = Math.floor(X),
+          fx = (X - i) / nx,
+          fy = (Y - j) / ny,
+          w = 1 / nx,
+          h = 1 / ny;
+        return [
+          T2[j * nx + (((i % nx) + nx) % nx)],
+          Math.min(fx, w - fx),
+          Math.min(fy, h - fy),
+          fx < w / 2 ? -1 : 1,
+          fy < h / 2 ? -1 : 1,
+        ];
+      };
+      return {
+        map: px(n, (u, v, o) => {
+          const [t, x, y] = at(u, v),
+            k = ss(gr * 0.4, gr * 0.62, Math.min(x, y)),
+            l = 1 + t[2] + W(u, v) * vary * 0.5;
+          for (let i = 0; i < 3; i++) o[i] = c[i] + (b[i] * l - c[i]) * k;
+        }),
+        normalMap: raw(
+          px(n, (u, v, o) => {
+            const [t, x, y, sx, sy] = at(u, v),
+              m = Math.min(x, y);
+            let a = 0,
+              e = 0;
+            if (m > gr * 0.5) {
+              const ed = 1 - ss(gr * 0.5, gr * 0.5 + be, m);
+              a = t[0] + W(u, v) * wob + (x < y ? sx * ed * 0.75 : 0);
+              e = t[1] + W2(u, v) * wob + (x < y ? 0 : -sy * ed * 0.75);
+            }
+            const l = 1 / Math.hypot(a, e, 1);
+            o[0] = 127.5 + 127.5 * a * l;
+            o[1] = 127.5 + 127.5 * e * l;
+            o[2] = 127.5 + 127.5 * l;
+          }),
+        ),
+        roughnessMap: raw(
+          px(n >> 1, (u, v, o) => {
+            const [, x, y] = at(u, v);
+            o[0] = 255;
+            o[1] = 255 * (Math.min(x, y) > gr * 0.5 ? rough : 0.92);
+            o[2] = 0;
+          }),
+        ),
+      };
+    });
+  }
+  /* fine streaks of brushed metal, and the light texture a paint roller leaves */
+  const brushed = () =>
+    memo('brushed', () => {
+      let q = 5;
+      const r = () => (q = (q * 16807) % 2147483647) / 2147483647,
+        R = Array.from({ length: 512 }, () => r() - 0.5);
+      return raw(
+        px(512, (u, v, o, x, y) => {
+          const a = (R[y] * 0.7 + (r() - 0.5) * 0.5) * 0.09;
+          o[0] = 127.5;
+          o[1] = 127.5 + 127.5 * a;
+          o[2] = 254;
+        }),
+      );
+    });
+  const roller = () =>
+    memo('roller', () => {
+      const a = fbm(48, 2, 3),
+        b = fbm(48, 2, 12);
+      return raw(
+        px(1024, (u, v, o) => {
+          o[0] = 127.5 + 13 * a(u, v);
+          o[1] = 127.5 + 13 * b(u, v);
+          o[2] = 254;
+        }),
+      );
+    });
+  const M = (o, s, r) => {
+    const m = new T.MeshPhysicalMaterial(o);
+    m.userData.s = s || [48, 48];
+    if (r != null) m.userData.r = r;
+    return m;
+  };
+  function buildMats() {
+    const st = K.P.style,
+      k = JSON.stringify(st);
+    if (mats.k === k) return;
+    for (const m of Object.values(mats)) if (m.isMaterial) m.dispose();
+    seed = 77;
+    const col = K.STYLE.color.find((x) => x[0] === st.color)[2],
+      wood = st.color === 'SG',
+      ns = (v) => new T.Vector2(v, v);
+    const veneer = (c) => ({
+      map: photo('oak_veneer_01', 'diff', { tint: c, amp: 0.72, draw: () => TX.wood(c) }),
+      normalMap: photo('oak_veneer_01', 'nor_gl'),
+      normalScale: ns(0.45),
+      roughnessMap: photo('oak_veneer_01', 'arm', { rough: 0.44, amp: 0.6 }),
+      roughness: 1,
+    });
+    const cab = wood
+      ? M(veneer(col), [52, 52], 0.07)
+      : M(
+          { color: col, roughness: 0.36, normalMap: roller(), normalScale: ns(0.18) },
+          [9, 9],
+          0.07,
+        );
+    const cnt = {
+      quartz: () => M({ map: memo('quartz', quartzTex), roughness: 0.14 }, [40, 40]),
+      marble: () => M({ map: memo('marble', marbleTex), roughness: 0.1 }, [110, 110]),
+      granite: () => M({ map: memo('granite', TX.granite), roughness: 0.1 }, [16, 16]),
+      butcher: () => M({ map: memo('butcher', TX.butcher), roughness: 0.4 }, [24, 24]),
+    }[st.counter]();
+    const plank = (c, r, amp) =>
+      M(
+        {
+          map: photo('wood_floor', 'diff', { tint: c, amp, draw: () => TX.floor(c) }),
+          normalMap: photo('wood_floor', 'nor_gl'),
+          normalScale: ns(0.8),
+          roughnessMap: photo('wood_floor', 'arm', { rough: r, amp: 0.8 }),
+          roughness: 1,
+        },
+        [67, 67],
+      );
+    const fl = {
+      oak: () => plank('#ab9071', 0.4, 0.8),
+      dark: () => plank('#5d4230', 0.36, 0.95),
+      tile: () =>
+        M(
+          {
+            ...tiles('floor', 1536, {
+              nx: 2,
+              ny: 2,
+              off: 0,
+              gr: 0.0042,
+              base: '#d3d1cb',
+              grout: '#a9a7a1',
+              rough: 0.24,
+              tilt: 0.004,
+              vary: 0.03,
+              wob: 0.002,
+            }),
+            roughness: 1,
+          },
+          [48, 48],
+        ),
+      concrete: () =>
+        M(
+          {
+            map: photo('concrete_floor_02', 'diff', {
+              tint: '#a3a29e',
+              amp: 0.3,
+              draw: TX.concrete,
+            }),
+            normalMap: photo('concrete_floor_02', 'nor_gl'),
+            normalScale: ns(0.18),
+            roughness: 0.42,
+          },
+          [79, 79],
+        ),
+    }[st.floor]();
+    mats = {
+      k,
+      cab,
+      cnt,
+      fl,
+      wall: M(
+        {
+          color: K.STYLE.paint.find((x) => x[0] === st.paint)[2],
+          roughness: 0.88,
+          normalMap: roller(),
+          normalScale: ns(0.5),
+        },
+        [14, 14],
+      ),
+      sub: M(
+        {
+          ...tiles('subway', 1536, {
+            nx: 4,
+            ny: 8,
+            off: 0.5,
+            gr: 0.0062,
+            base: '#f1f0eb',
+            grout: '#cfcdc7',
+            rough: 0.07,
+            tilt: 0.022,
+            vary: 0.035,
+            wob: 0.012,
+          }),
+          roughness: 1,
+        },
+        [24, 24],
+      ),
+      hnd: M({
+        color: { black: '#141517', brass: '#b98f45', nickel: '#c3c5c7', none: '#888' }[st.handle],
+        metalness: st.handle === 'black' ? 0.4 : 1,
+        roughness: st.handle === 'black' ? 0.38 : 0.26,
+      }),
+      steel: M(
+        { color: '#c4c6c8', metalness: 1, roughness: 0.27, normalMap: brushed() },
+        [18, 18],
+        0.16,
+      ),
+      dark: M({ color: '#0b0c0e', roughness: 0.06 }, 0, 0.1),
+      toe: M({ color: wood ? hex(col, -0.12) : hex(col, -0.04), roughness: 0.7 }),
+      trim: M({ color: '#f3f2ee', roughness: 0.38 }, 0, 0.12),
+      por: M({ color: '#f5f5f3', roughness: 0.05 }, 0, 0.3),
+      inn: M({ color: wood ? hex(col, 0.05) : '#e9e2d6', roughness: 0.55 }, 0, 0.03),
+      gls: M({ color: '#dfe9ec', roughness: 0.03, transparent: true, opacity: 0.12 }, 0, 0),
+      ceil: new T.MeshStandardMaterial({
+        color: '#ffffff',
+        emissive: '#fffaf2',
+        emissiveIntensity: 0.95,
+        roughness: 1,
+        side: T.DoubleSide,
+      }),
+    };
+  }
+  /* ----- Parça yardımcıları ----- */
+  function bx(g, m, w, h, d, x, y, z, hz) {
+    if (w <= 0 || h <= 0 || d <= 0) return;
+    const rr = Math.min(m.userData.r ?? 0.05, Math.min(w, h, d) * 0.3),
+      q =
+        rr > 0.015
+          ? new RoundedBoxGeometry(w, h, d, 1, rr)
+          : new T.BoxGeometry(w, h, d).toNonIndexed(),
+      s = m.userData.s || [48, 48],
+      a = rand(),
+      b = rand();
+    if (m.map || m.normalMap) {
+      const P = q.attributes.position,
+        u = q.attributes.uv,
+        n = P.count / 6;
+      for (let i = 0; i < P.count; i++) {
+        const X = P.getX(i) + w / 2,
+          Y = P.getY(i) + h / 2,
+          Z = P.getZ(i) + d / 2,
+          [U, W] = [
+            [-Z, Y],
+            [Z, Y],
+            [X, -Z],
+            [X, Z],
+            [X, Y],
+            [-X, Y],
+          ][(i / n) | 0];
+        hz ? u.setXY(i, W / s[0] + a, -U / s[1] + b) : u.setXY(i, U / s[0] + a, W / s[1] + b);
+      }
+    }
+    const e = new T.Mesh(q, m);
+    e.position.set(x, y, z);
+    e.castShadow = e.receiveShadow = true;
+    g.add(e);
+    return e;
+  }
+  function cyl(g, m, r, l, x, y, z, ax) {
+    const e = new T.Mesh(new T.CylinderGeometry(r, r, l, 24), m);
+    e.position.set(x, y, z);
+    if (ax === 'x') e.rotation.z = Math.PI / 2;
+    if (ax === 'z') e.rotation.x = Math.PI / 2;
+    e.castShadow = true;
+    g.add(e);
+    return e;
+  }
+  function handle(g, x, y, z, l, h) {
+    if (K.P.style.handle === 'none') return;
+    const m = mats.hnd;
+    cyl(g, m, 0.21, l, x, y, z + 1.15, h ? 'x' : 0);
+    for (const s of [-1, 1])
+      cyl(g, m, 0.15, 1.1, x + (h ? s * l * 0.36 : 0), y + (h ? 0 : s * l * 0.36), z + 0.6, 'z');
+  }
+  /* Ön kapak: g'nin yerel düzleminde, z=0 gövde yüzeyi, +z dışarı */
+  function front(g, f) {
+    const e = 0.125,
+      w = f.w - 2 * e,
+      h = f.h - 2 * e,
+      x = f.x + f.w / 2,
+      y = f.y + f.h / 2,
+      m = mats.cab,
+      t = 0.75;
+    if (f.k === 'oven') {
+      bx(g, mats.steel, w, h, 1.4, x, y, 0.7);
+      bx(g, mats.dark, w - 5, h - 11, 0.2, x, y - 2, 1.45);
+      bx(g, mats.dark, w - 3, 3.4, 0.2, x, y + h / 2 - 2.6, 1.45);
+      cyl(g, mats.steel, 0.4, w - 6, x, y + h / 2 - 6, 2.8, 'x');
+      return;
+    }
+    if (f.k === 'micro') {
+      bx(g, mats.steel, w - 1.5, h - 1.5, 0.9, x, y, 0.45);
+      bx(g, mats.dark, (w - 4) * 0.74, h - 5, 0.2, x - (w - 4) * 0.12, y, 0.95);
+      bx(g, mats.dark, (w - 4) * 0.2, h - 5, 0.2, x + (w - 4) * 0.39, y, 0.95);
+      return;
+    }
+    if (f.k === 'blank' || (K.P.style.door === 'slab' && f.k !== 'glass'))
+      bx(g, m, w, h, t, x, y, t / 2);
+    else {
+      const r = h < 8 ? 1.6 : 2.5;
+      bx(g, m, r, h, t, x - w / 2 + r / 2, y, t / 2);
+      bx(g, m, r, h, t, x + w / 2 - r / 2, y, t / 2);
+      bx(g, m, w - 2 * r, r, t, x, y + h / 2 - r / 2, t / 2, 1);
+      bx(g, m, w - 2 * r, r, t, x, y - h / 2 + r / 2, t / 2, 1);
+      f.k === 'glass'
+        ? bx(g, mats.gls, w - 2 * r, h - 2 * r, 0.12, x, y, 0.35)
+        : bx(g, m, w - 2 * r, h - 2 * r, 0.36, x, y, 0.18);
+    }
+    if (f.k === 'blank' || f.k === 'blankx' || f.k === 'false') return;
+    if (f.k === 'drawer' || f.k === 'pull') {
+      handle(g, x, f.k === 'pull' ? y + h / 2 - 2.6 : y, t, Math.min(w * 0.45, w > 24 ? 9 : 6), 1);
+      return;
+    }
+    const l = 5.5,
+      ins = K.P.style.door === 'slab' ? 1.6 : 1.2;
+    handle(
+      g,
+      f.hinge === 'L' ? x + w / 2 - ins : x - w / 2 + ins,
+      f.hp === 'top' ? y + h / 2 - l / 2 - 2 : y - h / 2 + l / 2 + 2,
+      t,
+      l,
+    );
+  }
+  function hollow(g, w, h, d, y0, top = true, shelves = 0) {
+    const t = 0.7,
+      m = mats.inn,
+      y = y0 + h / 2;
+    bx(g, mats.cab, t, h, d, -w / 2 + t / 2, y, 0);
+    bx(g, mats.cab, t, h, d, w / 2 - t / 2, y, 0);
+    bx(g, m, w - 2 * t, h, 0.4, 0, y, -d / 2 + 0.2);
+    bx(g, m, w - 2 * t, t, d, 0, y0 + t / 2, 0);
+    if (top) bx(g, m, w - 2 * t, t, d, 0, y0 + h - t / 2, 0);
+    for (let i = 1; i <= shelves; i++)
+      bx(g, m, w - 2 * t, t, d - 1, 0, y0 + (h * i) / (shelves + 1), -0.4);
+  }
+  const inPoly = (p, x, y) => {
+    let r = false;
+    for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+      const [a, b] = p[i],
+        [c, d] = p[j];
+      if (b > y !== d > y && x < ((c - a) * (y - b)) / (d - b) + a) r = !r;
+    }
+    return r;
+  };
+  function slab(g, m, p, hole, yTop, th, wu, open) {
+    const ar = p.reduce((a, q, i) => {
+      const n = p[(i + 1) % p.length];
+      return a + q[0] * n[1] - n[0] * q[1];
+    }, 0);
+    if (ar < 0) p = [...p].reverse();
+    const e = 0.13,
+      N = p.length,
+      E = p.map((a, i) => {
+        const b = p[(i + 1) % N],
+          l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1,
+          n = [(b[1] - a[1]) / l, (a[0] - b[0]) / l],
+          c = [(a[0] + b[0]) / 2 + n[0] * 0.5, (a[1] + b[1]) / 2 + n[1] * 0.5];
+        return { a, b, n, o: open(wu(...c)) ? e : 0 };
+      });
+    const inn = E.map((f, i) => {
+      const q = E[(i + N - 1) % N],
+        D = q.n[0] * f.n[1] - q.n[1] * f.n[0],
+        c1 = q.n[0] * f.a[0] + q.n[1] * f.a[1] - q.o,
+        c2 = f.n[0] * f.a[0] + f.n[1] * f.a[1] - f.o;
+      return Math.abs(D) < 1e-4
+        ? [f.a[0] - f.n[0] * f.o, f.a[1] - f.n[1] * f.o]
+        : [(c1 * f.n[1] - c2 * q.n[1]) / D, (q.n[0] * c2 - f.n[0] * c1) / D];
+    });
+    const V = [],
+      NN = [],
+      UV = [],
+      S = m.userData.s || [48, 48],
+      pt = (x, y, z, n) => {
+        V.push(x, y, z);
+        NN.push(...n);
+        const [X, Z] = wu(x, z);
+        n[1] > 0.5 || n[1] < -0.5 ? UV.push(X / S[0], Z / S[1]) : UV.push((X + Z) / S[0], y / S[1]);
+      };
+    const cap = (P, y, up) => {
+      const v = P.map((q) => new T.Vector2(...q)),
+        h = hole ? [hole.map((q) => new T.Vector2(...q))] : [],
+        all = [...v, ...(h[0] || [])];
+      if (h[0] && !T.ShapeUtils.isClockWise(h[0]))
+        (h[0].reverse(), all.splice(v.length, h[0].length, ...h[0]));
+      for (const t of T.ShapeUtils.triangulateShape(v, h))
+        for (const k of up ? [t[0], t[2], t[1]] : t) pt(all[k].x, y, all[k].y, [0, up ? 1 : -1, 0]);
+    };
+    const quad = (a, b, c, d, n1, n2) => {
+      pt(...a, n1);
+      pt(...c, n2);
+      pt(...b, n1);
+      pt(...b, n1);
+      pt(...c, n2);
+      pt(...d, n2);
+    };
+    cap(inn, yTop, true);
+    cap(p, yTop - th, false);
+    E.forEach((f, i) => {
+      const A = inn[i],
+        B = inn[(i + 1) % N],
+        n = [f.n[0], 0, f.n[1]],
+        y1 = yTop - f.o;
+      if (f.o) {
+        const k = [f.n[0] * 0.707, 0.707, f.n[1] * 0.707],
+          a = [A[0], yTop, A[1]],
+          b = [B[0], yTop, B[1]],
+          c = [f.a[0], y1, f.a[1]],
+          d = [f.b[0], y1, f.b[1]],
+          mid = (p, q) => [
+            p[0] * 0.29 + q[0] * 0.71 + 0,
+            p[1] * 0.71 + q[1] * 0.29,
+            p[2] * 0.29 + q[2] * 0.71,
+          ],
+          mA = mid(a, c),
+          mB = mid(b, d);
+        quad(a, b, mA, mB, [0, 1, 0], k);
+        quad(mA, mB, c, d, k, n);
+      }
+      quad(
+        [f.a[0], y1, f.a[1]],
+        [f.b[0], y1, f.b[1]],
+        [f.a[0], yTop - th, f.a[1]],
+        [f.b[0], yTop - th, f.b[1]],
+        n,
+        n,
+      );
+    });
+    if (hole)
+      for (let i = 0; i < hole.length; i++) {
+        const a = hole[i],
+          b = hole[(i + 1) % hole.length],
+          l = Math.hypot(b[0] - a[0], b[1] - a[1]),
+          cx = hole.reduce((s, q) => s + q[0], 0) / hole.length,
+          cz = hole.reduce((s, q) => s + q[1], 0) / hole.length;
+        let n = [(b[1] - a[1]) / l, 0, (a[0] - b[0]) / l],
+          fl = (cx - a[0]) * n[0] + (cz - a[1]) * n[2] < 0;
+        if (fl) n = n.map((v) => -v);
+        const [p0, p1] = fl ? [a, b] : [b, a];
+        quad(
+          [p1[0], yTop, p1[1]],
+          [p0[0], yTop, p0[1]],
+          [p1[0], yTop - th, p1[1]],
+          [p0[0], yTop - th, p0[1]],
+          n,
+          n,
+        );
+      }
+    const q = new T.BufferGeometry();
+    q.setAttribute('position', new T.Float32BufferAttribute(V, 3));
+    q.setAttribute('normal', new T.Float32BufferAttribute(NN, 3));
+    q.setAttribute('uv', new T.Float32BufferAttribute(UV, 2));
+    /* make every triangle face the way its normals point */
+    {
+      const P = q.attributes.position.array,
+        n = q.attributes.normal.array,
+        u = q.attributes.uv.array;
+      for (let i = 0; i < P.length; i += 9) {
+        const ax = P[i + 3] - P[i],
+          ay = P[i + 4] - P[i + 1],
+          az = P[i + 5] - P[i + 2],
+          bx = P[i + 6] - P[i],
+          by = P[i + 7] - P[i + 1],
+          bz = P[i + 8] - P[i + 2],
+          d =
+            (ay * bz - az * by) * (n[i] + n[i + 3] + n[i + 6]) +
+            (az * bx - ax * bz) * (n[i + 1] + n[i + 4] + n[i + 7]) +
+            (ax * by - ay * bx) * (n[i + 2] + n[i + 5] + n[i + 8]);
+        if (d < 0) {
+          for (let k = 0; k < 3; k++) {
+            let t = P[i + 3 + k];
+            P[i + 3 + k] = P[i + 6 + k];
+            P[i + 6 + k] = t;
+            t = n[i + 3 + k];
+            n[i + 3 + k] = n[i + 6 + k];
+            n[i + 6 + k] = t;
+          }
+          const j = (i / 9) * 6;
+          for (let k = 0; k < 2; k++) {
+            const t = u[j + 2 + k];
+            u[j + 2 + k] = u[j + 4 + k];
+            u[j + 4 + k] = t;
+          }
+        }
+      }
+    }
+    const o = new T.Mesh(q, m);
+    o.castShadow = o.receiveShadow = true;
+    g.add(o);
+    return o;
+  }
+  function poly(g, m, p, hole, yTop, th, wu) {
+    const s = new T.Shape(p.map((q) => new T.Vector2(...q)));
+    if (hole) s.holes.push(new T.Path(hole.map((q) => new T.Vector2(...q))));
+    const q = new T.ExtrudeGeometry(s, { depth: th, bevelEnabled: false });
+    q.rotateX(Math.PI / 2);
+    q.translate(0, yTop, 0);
+    if (m.map || m.normalMap) {
+      const P = q.attributes.position,
+        N = q.attributes.normal,
+        u = q.attributes.uv,
+        S = m.userData.s;
+      for (let i = 0; i < P.count; i++) {
+        const [X, Z] = wu ? wu(P.getX(i), P.getZ(i)) : [P.getX(i), P.getZ(i)];
+        Math.abs(N.getY(i)) > 0.5
+          ? u.setXY(i, X / S[0], Z / S[1])
+          : u.setXY(i, (X + Z) / S[0], P.getY(i) / S[1]);
+      }
+    }
+    const e = new T.Mesh(q, m);
+    e.castShadow = e.receiveShadow = true;
+    g.add(e);
+    return e;
+  }
+  /* ----- Dolap ve cihazlar (yerel: arka -d/2, ön +d/2) ----- */
+  function item(i) {
+    const g = new T.Group(),
+      { w, h, d, type: t } = i,
+      F = 0.75,
+      toe = 4.5,
+      m = mats.cab;
+    g.position.set(i.x, i.z, i.y);
+    g.rotation.y = (-i.rot * Math.PI) / 180;
+    g.userData.id = i.id;
+    const face = (x, y, z, ry = 0) => {
+      const f = new T.Group();
+      f.position.set(x, y, z);
+      f.rotation.y = ry;
+      g.add(f);
+      return f;
+    };
+    if (t === 'range') {
+      bx(g, mats.steel, w - 0.2, h - 4, d - 1.5, 0, (h - 4) / 2 + 3, -0.75);
+      bx(g, mats.dark, w - 1, 3, d - 5, 0, 1.5, -2);
+      bx(g, mats.dark, w - 0.2, 0.5, d - 0.5, 0, h + 0.05, -0.2);
+      for (const [a, b, r] of [
+        [-0.24, -0.2, 4],
+        [0.24, -0.2, 3],
+        [-0.24, 0.2, 3],
+        [0.24, 0.2, 4],
+      ]) {
+        const c = cyl(g, mats.steel, r, 0.08, a * w, h + 0.33, b * d);
+        c.material = mats.toe;
+        cyl(g, mats.dark, r - 0.25, 0.1, a * w, h + 0.34, b * d);
+      }
+      bx(g, mats.steel, w - 0.6, 20, 1.4, 0, 18, d / 2 - 0.9);
+      bx(g, mats.dark, w - 7, 11, 0.2, 0, 17, d / 2 - 0.15);
+      cyl(g, mats.steel, 0.45, w - 5, 0, 26, d / 2 + 1.4, 'x');
+      bx(g, mats.steel, w - 0.6, 5, 1.4, 0, 32.6, d / 2 - 0.9);
+      bx(g, mats.steel, w - 0.6, 4, 1.2, 0, 5.5, d / 2 - 1);
+      for (let k = 0; k < 5; k++)
+        cyl(g, mats.dark, 0.85, 1.3, (k - 2) * w * 0.17, 32.6, d / 2 + 0.3, 'z');
+      return g;
+    }
+    if (t === 'dish') {
+      bx(g, mats.dark, w - 0.5, h - 4, d - 2, 0, h / 2 + 2, -1);
+      bx(g, mats.steel, w - 0.4, h - 4.7, 1.2, 0, h / 2 + 2.1, d / 2 - 0.6);
+      cyl(g, mats.steel, 0.42, w - 5, 0, h - 4, d / 2 + 1.5, 'x');
+      for (const s of [-1, 1])
+        cyl(g, mats.steel, 0.3, 1.6, s * (w / 2 - 4), h - 4, d / 2 + 0.8, 'z');
+      bx(g, mats.dark, w - 0.5, 4, 1, 0, 2, d / 2 - 3);
+      return g;
+    }
+    if (t === 'fridge') {
+      const s = mats.steel;
+      bx(g, mats.toe, w - 0.4, h, d - 3, 0, h / 2, -1.5).material = M({
+        color: '#5e6164',
+        roughness: 0.5,
+      });
+      const z = d / 2 - 1.4,
+        dw = w / 2 - 0.2;
+      for (const k of [-1, 1]) {
+        bx(g, s, dw - 0.1, h - 27, 2.6, k * (dw / 2 + 0.08), 26.5 + (h - 27) / 2, z);
+        cyl(g, s, 0.5, 28, k * 1.9, 46, d / 2 + 1.9);
+        for (const q of [-1, 1]) cyl(g, s, 0.35, 2, k * 1.9, 46 + q * 12, d / 2 + 0.9, 'z');
+      }
+      bx(g, s, w - 0.4, 23.5, 2.6, 0, 14.2, z);
+      cyl(g, s, 0.5, w - 8, 0, 22.5, d / 2 + 1.9, 'x');
+      for (const q of [-1, 1]) cyl(g, s, 0.35, 2, q * (w / 2 - 6), 22.5, d / 2 + 0.9, 'z');
+      return g;
+    }
+    if (t === 'hood') {
+      const s = mats.steel;
+      bx(g, s, w, 2.4, d, 0, 1.2, 0);
+      const c = new T.Mesh(new T.CylinderGeometry(7.6, w * 0.5, Math.min(8, h * 0.3), 4, 1), s);
+      c.rotation.y = Math.PI / 4;
+      c.scale.set(1, 1, 1);
+      const cg = new T.Group();
+      cg.add(c);
+      cg.scale.set(1.4, 1, (d / w) * 1.4);
+      cg.position.set(0, 2.4 + Math.min(8, h * 0.3) / 2, 0);
+      c.castShadow = true;
+      g.add(cg);
+      bx(
+        g,
+        s,
+        12,
+        h - Math.min(8, h * 0.3) - 2.2,
+        10,
+        0,
+        (h + Math.min(8, h * 0.3) + 2.2) / 2,
+        -d / 2 + 5.2,
+      );
+      return g;
+    }
+    if (t === 'micro') {
+      bx(g, mats.steel, w - 0.2, h, d - 1, 0, h / 2, -0.5);
+      bx(g, mats.dark, w * 0.7, h - 3, 0.6, -w * 0.12, h / 2, d / 2 - 0.2);
+      cyl(g, mats.steel, 0.4, h - 5, w * 0.28, h / 2, d / 2 + 1.2);
+      bx(g, mats.dark, w * 0.16, h - 3, 0.4, w * 0.4, h / 2, d / 2 - 0.2);
+      return g;
+    }
+    const up = K.UPPER.has(t) || K.NOTOE.has(t),
+      y0 = up ? 0 : toe,
+      H = h - y0;
+    if (K.LTYPE[t]) {
+      const l = K.LTYPE[t],
+        a = l - F,
+        n = w - l,
+        hp = up ? 'bot' : 'top';
+      bx(g, m, w, H, a, 0, y0 + H / 2, -d / 2 + a / 2);
+      bx(g, m, a, H, d - a, -w / 2 + a / 2, y0 + H / 2, -d / 2 + a + (d - a) / 2);
+      if (!up) {
+        bx(g, mats.toe, w, toe, a - 3, 0, toe / 2, -d / 2 + (a - 3) / 2);
+        bx(g, mats.toe, a - 3, toe, d - a, -w / 2 + (a - 3) / 2, toe / 2, a / 2);
+      }
+      const f1 = face(-w / 2 + l, 0, -d / 2 + a),
+        f2 = face(-w / 2 + a, 0, d / 2, Math.PI / 2);
+      front(f1, { k: 'door', x: F, y: y0, w: n - F, h: H, hinge: 'R', hp });
+      front(f2, { k: 'blankx', x: 0, y: y0, w: n - F, h: H, hinge: 'L', hp });
+      return crown(g, i);
+    }
+    if (K.DTYPE[t]) {
+      const l = K.DTYPE[t],
+        k = l - F * 0.7,
+        shape = (q) => [
+          [-w / 2, -d / 2],
+          [w / 2, -d / 2],
+          [w / 2, -d / 2 + q],
+          [-w / 2 + q, d / 2],
+          [-w / 2, d / 2],
+        ],
+        snk = t === 'cornersink',
+        bt = snk ? h - 10 : h;
+      poly(g, t === 'wallcornerglass' ? mats.inn : m, shape(k), null, bt, bt - y0);
+      if (!up) poly(g, mats.toe, shape(k - 3), null, toe, toe);
+      if (snk) {
+        bx(g, m, F, 10, k, w / 2 - F / 2, h - 5, -d / 2 + k / 2);
+        bx(g, m, k, 10, F, -w / 2 + k / 2, h - 5, d / 2 - F / 2);
+      }
+      const lx = w - k,
+        len = Math.hypot(lx, d - k),
+        f = face(-w / 2 + k, 0, d / 2, Math.atan2(d - k, lx)),
+        x = 0.6,
+        fw = len - 1.2,
+        hinge = i.hinge || 'L';
+      if (snk) {
+        front(f, { k: 'false', x, y: h - 6.75, w: fw, h: 6.75 });
+        front(f, { k: 'door', x, y: y0, w: fw, h: H - 6.75, hinge, hp: 'top' });
+      } else
+        front(f, {
+          k: t === 'wallcornerglass' ? 'glass' : 'door',
+          x,
+          y: 0,
+          w: fw,
+          h,
+          hinge,
+          hp: 'bot',
+        });
+      return crown(g, i);
+    }
+    if (t === 'panel' || (t === 'filler' && w <= 6.1)) {
+      bx(g, m, w, h, t === 'panel' ? d : 0.75, 0, h / 2, t === 'panel' ? 0 : d / 2 - F - 0.375);
+      return g;
+    }
+    if (t === 'backpanel' || t === 'shelf') {
+      bx(g, m, w, h, d, 0, h / 2, 0, 1);
+      return g;
+    }
+    if (t === 'decor') {
+      front(face(-w / 2, 0, -d / 2), { k: 'blankx', x: 0, y: 0, w, h });
+      return g;
+    }
+    if (t === 'post') {
+      for (const y of [3, h - 3]) bx(g, m, w, 6, d, 0, y, 0);
+      for (const y of [6.6, h - 6.6]) bx(g, m, w - 0.4, 0.6, d - 0.4, 0, y, 0);
+      bx(g, m, w - 1, h - 13, d - 1, 0, h / 2, 0);
+      if (/M$/.test(i.code))
+        for (const q of [-1, 0, 1])
+          for (const z of [-1, 1]) {
+            bx(g, m, 0.45, h - 17, 0.25, q * 0.95, h / 2, z * (d / 2 - 0.45));
+            bx(g, m, 0.25, h - 17, 0.45, z * (w / 2 - 0.45), h / 2, q * 0.95);
+          }
+      return g;
+    }
+    if (t === 'winerack') {
+      hollow(g, w, h, d, 0, true);
+      for (const q of K.lattice(w - 1.4, h - 1.4)) {
+        const e = bx(
+          g,
+          m,
+          Math.hypot(q[2] - q[0], q[3] - q[1]),
+          0.4,
+          d - 1.5,
+          (q[0] + q[2]) / 2 - (w - 1.4) / 2,
+          h - 0.7 - (q[1] + q[3]) / 2,
+          0.3,
+          1,
+        );
+        if (e) e.rotation.z = -Math.atan2(q[3] - q[1], q[2] - q[0]);
+      }
+      return crown(g, i);
+    }
+    const D = d - F,
+      z = -F / 2;
+    if (t === 'wallopen') hollow(g, w, h, d, 0, true, i.cfg?.n ?? 2);
+    else if (t === 'wallglass') {
+      const q = new T.Group();
+      q.position.z = z;
+      g.add(q);
+      hollow(q, w, h, D, 0, true, 2);
+    } else if (['sink', 'farmsink', 'vanitycombo'].includes(t)) {
+      const q = new T.Group(),
+        fh = t === 'farmsink' ? H - 9.4 : H;
+      q.position.z = z;
+      g.add(q);
+      hollow(q, w, H, D, y0, false);
+      bx(q, m, w - 1.4, fh, 0.4, 0, y0 + fh / 2, D / 2 - 0.2);
+      if (t === 'farmsink')
+        for (const s of [-1, 1]) bx(q, m, 1.5, H, 1.2, s * (w / 2 - 0.75), y0 + H / 2, D / 2);
+    } else bx(g, m, w, H, D, 0, y0 + H / 2, z);
+    if (!up) bx(g, mats.toe, w, toe, d - 3.5, 0, toe / 2, -1.75);
+    const f = face(-w / 2, 0, d / 2 - F);
+    for (const q of K.fronts(i)) front(f, q);
+    return crown(g, i);
+  }
+  function crown(g, i) {
+    if (!K.P.opts.crown || !K.crowned(i) || i.z + i.h + 3 > K.P.room.h + 0.01) return g;
+    const { w, h, d } = i,
+      l = K.legOf(i);
+    if (l) {
+      for (const [q, y, th] of [
+        [l + 0.6, h + 1.4, 1.4],
+        [l + 1.6, h + 3, 1.6],
+      ]) {
+        const A = [
+          [-w / 2, -d / 2],
+          [w / 2, -d / 2],
+          [w / 2, -d / 2 + q],
+        ];
+        poly(
+          g,
+          mats.cab,
+          K.LTYPE[i.type]
+            ? [...A, [-w / 2 + q, -d / 2 + q], [-w / 2 + q, d / 2], [-w / 2, d / 2]]
+            : [...A, [-w / 2 + q, d / 2], [-w / 2, d / 2]],
+          null,
+          y,
+          th,
+        );
+      }
+      return g;
+    }
+    bx(g, mats.cab, w, 1.4, d + 0.8, 0, h + 0.7, 0.4, 1);
+    bx(g, mats.cab, w, 1.6, d + 2, 0, h + 2.2, 1, 1);
+    return g;
+  }
+  /* Sink bowl and faucet, in a group whose +z points to the front */
+  function bowl(g, a, z0, z1, y, D, mt, tap) {
+    const zc = (z0 + z1) / 2;
+    bx(g, mt, 2 * a, 0.2, z1 - z0, 0, y - D, zc);
+    for (const q of [-1, 1]) bx(g, mt, 0.2, D, z1 - z0, q * (a + 0.1), y - D / 2, zc);
+    bx(g, mt, 2 * a, D, 0.2, 0, y - D / 2, z0 - 0.1);
+    bx(g, mt, 2 * a, D, 0.2, 0, y - D / 2, z1 + 0.1);
+    cyl(g, mats.dark, 1.3, 0.1, 0, y - D + 0.2, zc);
+    const m = K.P.style.handle === 'none' ? mats.steel : mats.hnd,
+      t = y + 1.5,
+      k = tap || 1,
+      c = new T.CatmullRomCurve3(
+        [
+          [0, 0, 0],
+          [0, 9 * k, 0],
+          [0, 13 * k, 0.6],
+          [0, 15.4 * k, 3.4 * k],
+          [0, 14.6 * k, 6.6 * k],
+          [0, 11.6 * k, 7.6 * k],
+        ].map((q) => new T.Vector3(...q)),
+      ),
+      e = new T.Mesh(new T.TubeGeometry(c, 40, 0.5, 12), m);
+    e.position.set(0, t, z0 - 2);
+    e.castShadow = true;
+    g.add(e);
+    cyl(g, m, 1, 0.5, 0, t + 0.25, z0 - 2);
+    cyl(g, m, 0.25, 3, 1.7, t + 2.6 * k, z0 - 2, 'x');
+  }
+  function counter(i) {
+    let p = K.counterPoly(i);
+    if (!p) return;
+    const g = new T.Group(),
+      y = K.topOf(i),
+      w = i.w / 2,
+      d = i.d / 2,
+      t = i.type;
+    g.position.set(i.x, 0, i.y);
+    g.rotation.y = (-i.rot * Math.PI) / 180;
+    g.userData.id = i.id;
+    const wu = (x, z) => K.toWorld(i, x, z);
+    let hole = null;
+    if (t === 'sink' || t === 'vanitycombo') {
+      const van = i.d <= 21,
+        a = van ? 8.5 : Math.min(i.w - 6, 30) / 2,
+        z0 = -d + (van ? 5 : 4.5),
+        z1 = d - (van ? 4 : 3);
+      hole = [
+        [-a, z0],
+        [a, z0],
+        [a, z1],
+        [-a, z1],
+      ];
+      bowl(g, a, z0, z1, y, van ? 5.5 : 9, van ? mats.por : mats.steel, van ? 0.55 : 1);
+    }
+    if (t === 'farmsink') {
+      const a = w - 1.5,
+        z0 = -d + 4.5,
+        zf = d + 1;
+      p = [
+        [-w, -d],
+        [w, -d],
+        [w, d + 1.5],
+        [a, d + 1.5],
+        [a, z0],
+        [-a, z0],
+        [-a, d + 1.5],
+        [-w, d + 1.5],
+      ];
+      const b = a - 1;
+      bowl(g, b, z0 + 1, zf - 1.2, y + 1, 9, mats.por, 1);
+      bx(g, mats.por, 2 * a, 10.5, 1, 0, y - 4.25, zf - 0.5);
+      for (const q of [-1, 1])
+        bx(g, mats.por, 0.9, 10.5, zf - z0 - 1, q * (a - 0.45), y - 4.25, (zf + z0 - 1) / 2);
+      bx(g, mats.por, 2 * a, 10.5, 0.9, 0, y - 4.25, z0 + 0.45);
+    }
+    if (t === 'cornersink') {
+      const s = Math.SQRT1_2,
+        q = new T.Group();
+      q.rotation.y = Math.PI / 4;
+      g.add(q);
+      const a = 11,
+        z0 = -2,
+        z1 = 13;
+      bowl(q, a, z0, z1, y, 8, mats.steel, 1);
+      hole = [
+        [-a, z0],
+        [a, z0],
+        [a, z1],
+        [-a, z1],
+      ].map(([u, v]) => [(u + v) * s, (v - u) * s]);
+    }
+    slab(g, mats.cnt, p, hole, y + 1.5, 1.5, wu, ([X, Y]) => {
+      const R = K.P.room;
+      return (
+        X > 0.3 &&
+        Y > 0.3 &&
+        X < R.w - 0.3 &&
+        Y < R.d - 0.3 &&
+        !K.P.items.some((q) => {
+          if (q.id === i.id || Math.abs(K.topOf(q) - y) > 0.2) return false;
+          const c = K.counterPoly(q);
+          return (
+            c &&
+            inPoly(
+              c.map((v) => K.toWorld(q, ...v)),
+              X,
+              Y,
+            )
+          );
+        })
+      );
+    });
+    root.add(g);
+  }
+  /* ----- Duvarlar ----- */
+  function wall(r) {
+    const R = K.P.room,
+      TH = 4.5,
+      len = r % 180 ? R.d : R.w,
+      g = new T.Group(),
+      c = { 0: [R.w / 2, 0], 90: [R.w, R.d / 2], 180: [R.w / 2, R.d], 270: [0, R.d / 2] }[r],
+      a = (r * Math.PI) / 180;
+    g.position.set(c[0], 0, c[1]);
+    g.rotation.y = -a;
+    const lu = (x, y) =>
+        (x - c[0]) * Math.round(Math.cos(a)) + (y - c[1]) * Math.round(Math.sin(a)),
+      ops = K.P.items
+        .filter((i) => K.OPEN.has(i.type) && i.rot === r)
+        .map((i) => ({
+          i,
+          u: lu(i.x, i.y),
+          a: lu(i.x, i.y) - i.w / 2,
+          b: lu(i.x, i.y) + i.w / 2,
+          y0: Math.max(i.z, i.type === 'door' ? 0.01 : 0),
+          y1: Math.min(i.z + i.h, R.h - 0.5),
+        }));
+    const L2 = len / 2,
+      s = new T.Shape(
+        [
+          [-L2, 0],
+          [L2, 0],
+          [L2, R.h],
+          [-L2, R.h],
+        ].map((q) => new T.Vector2(...q)),
+      );
+    for (const o of ops)
+      s.holes.push(
+        new T.Path(
+          [
+            [o.a, o.y0],
+            [o.b, o.y0],
+            [o.b, o.y1],
+            [o.a, o.y1],
+          ].map((q) => new T.Vector2(...q)),
+        ),
+      );
+    const geo = new T.ExtrudeGeometry(s, { depth: TH, bevelEnabled: false });
+    geo.translate(0, 0, -TH);
+    {
+      const u = geo.attributes.uv,
+        S = mats.wall.userData.s;
+      for (let n = 0; n < u.count; n++) u.setXY(n, u.getX(n) / S[0], u.getY(n) / S[1]);
+    }
+    const e = new T.Mesh(geo, mats.wall);
+    e.receiveShadow = true;
+    g.add(e);
+    const m = mats.trim;
+    for (const o of ops) {
+      const w = o.b - o.a,
+        h = o.y1 - o.y0,
+        yc = (o.y0 + o.y1) / 2,
+        k = 3;
+      bx(g, m, k, h + k, 0.8, o.a - k / 2, yc + k / 2, 0.4);
+      bx(g, m, k, h + k, 0.8, o.b + k / 2, yc + k / 2, 0.4);
+      bx(g, m, w, k, 0.8, o.u, o.y1 + k / 2, 0.4);
+      if (o.i.type === 'window') {
+        bx(g, m, w + 2 * k + 1, 1.2, 1.8, o.u, o.y0 - 0.6, 0.9);
+        const f = 1.6;
+        bx(g, m, f, h, 2, o.a + f / 2, yc, -2.4);
+        bx(g, m, f, h, 2, o.b - f / 2, yc, -2.4);
+        bx(g, m, w, f, 2, o.u, o.y0 + f / 2, -2.4);
+        bx(g, m, w, f, 2, o.u, o.y1 - f / 2, -2.4);
+        bx(g, m, 1.8, h, 1.8, o.u, yc, -2.4);
+        bx(g, mats.gls, w - 3, h - 3, 0.15, o.u, yc, -2.6);
+      } else {
+        bx(g, m, w, h, 1.5, o.u, yc, -2);
+        for (const [y, q] of [
+          [h * 0.26, h * 0.36],
+          [h * 0.7, h * 0.42],
+        ])
+          bx(g, m, w - 10, q, 0.4, o.u, y, -1.1);
+        const n = new T.Mesh(
+          new T.SphereGeometry(1.1, 18, 12),
+          mats.hnd.color ? mats.hnd : mats.steel,
+        );
+        n.position.set(o.b - 3, 36, 0.4);
+        g.add(n);
+      }
+    }
+    let p = -L2;
+    const ds = ops.filter((o) => o.y0 < 4).sort((x, y) => x.a - y.a);
+    for (const o of [...ds, { a: L2 + 3, b: L2 }]) {
+      const q = o.a - 3;
+      if (q > p) bx(g, m, q - p, 5, 0.6, (p + q) / 2, 2.5, 0.3);
+      p = o.b + 3;
+    }
+    /* Tezgâh arası */
+    if (K.P.style.splash !== 'none') {
+      const mt = K.P.style.splash === 'subway' ? mats.sub : mats.cnt,
+        S = mt.userData.s;
+      for (const i of K.P.items) {
+        if (
+          !((K.counterPoly(i) && K.P.opts.counter) || i.type === 'range') ||
+          !K.touches(i, r) ||
+          i.type === 'panel'
+        )
+          continue;
+        if (i.rot !== r && !(K.isCorner(i) && (i.rot + 270) % 360 === r)) continue;
+        const u = lu(i.x, i.y),
+          w = i.w,
+          x0 = u - w / 2,
+          x1 = u + w / 2,
+          top0 = 36,
+          cut = new Set([x0, x1]);
+        const ups = K.P.items
+          .filter((q) => K.layerOf(q) === 'upper' && K.touches(q, r))
+          .map((q) => {
+            const b = K.box(q),
+              m1 = lu(b.x0, b.y0),
+              m2 = lu(b.x1, b.y1);
+            return [Math.min(m1, m2), Math.max(m1, m2), q.z];
+          });
+        for (const q of ups) for (const v of [q[0], q[1]]) if (v > x0 && v < x1) cut.add(v);
+        for (const o of ops) for (const v of [o.a - 3, o.b + 3]) if (v > x0 && v < x1) cut.add(v);
+        const cs = [...cut].sort((a, b) => a - b);
+        for (let k = 0; k < cs.length - 1; k++) {
+          const a = cs[k],
+            b = cs[k + 1],
+            mid = (a + b) / 2;
+          if (b - a < 0.05) continue;
+          let y1 = 54;
+          const q = ups.filter((q) => mid > q[0] && mid < q[1]);
+          if (q.length) y1 = Math.min(...q.map((z) => z[2]));
+          for (const o of ops) if (mid > o.a - 3 && mid < o.b + 3) y1 = Math.min(y1, o.y0 - 1.2);
+          const y0 = top0,
+            h = y1 - y0;
+          if (h <= 0.3) continue;
+          const pg = new T.PlaneGeometry(b - a, h),
+            uv = pg.attributes.uv,
+            ps = pg.attributes.position;
+          for (let n = 0; n < 4; n++)
+            uv.setXY(n, (ps.getX(n) + mid + 500) / S[0], (ps.getY(n) + h / 2) / S[1]);
+          const e = new T.Mesh(pg, mt);
+          e.position.set(mid, y0 + h / 2, 0.35);
+          e.receiveShadow = true;
+          g.add(e);
+        }
+      }
+    }
+    g.userData.n = [-Math.round(Math.sin(a)), Math.round(Math.cos(a))];
+    g.userData.c = c;
+    walls.push(g);
+    root.add(g);
+  }
+  /* Yumuşak stüdyo ışığı */
+  function envTex() {
+    const w = 256,
+      h = 128,
+      d = new Float32Array(w * h * 4);
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const v = y / (h - 1),
+          u = x / w;
+        let k = 0.32 + 0.75 * Math.pow(v, 1.2);
+        const b = (cu, cv, su, sv, p) => {
+          let q = Math.abs(u - cu);
+          q = Math.min(q, 1 - q);
+          return q < su && Math.abs(v - cv) < sv ? p : 0;
+        };
+        k +=
+          b(0.12, 0.74, 0.06, 0.1, 3.4) +
+          b(0.62, 0.78, 0.09, 0.08, 2.4) +
+          b(0.36, 0.7, 0.04, 0.12, 1.8);
+        const i = (y * w + x) * 4;
+        d[i] = k * 1.02;
+        d[i + 1] = k;
+        d[i + 2] = k * 0.97;
+        d[i + 3] = 1;
+      }
+    const t = new T.DataTexture(d, w, h, T.RGBAFormat, T.FloatType);
+    t.mapping = T.EquirectangularReflectionMapping;
+    t.minFilter = t.magFilter = T.LinearFilter;
+    t.wrapS = T.RepeatWrapping;
+    t.needsUpdate = true;
+    return t;
+  }
+  let sun;
+  function init() {
+    rnd = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    rnd.shadowMap.enabled = true;
+    rnd.shadowMap.type = T.PCFSoftShadowMap;
+    rnd.toneMapping = T.NeutralToneMapping;
+    rnd.toneMappingExposure = 1.22;
+    rnd.setPixelRatio(Math.min(2, devicePixelRatio));
+    scene = new T.Scene();
+    scene.background = new T.Color('#dbe4e9');
+    scene.environment = envTex();
+    scene.environmentIntensity = 0.72;
+    cam = new T.PerspectiveCamera(42, 1, 2, 3000);
+    ctl = new OrbitControls(cam, rnd.domElement);
+    ctl.maxPolarAngle = Math.PI * 0.56;
+    ctl.addEventListener('change', draw);
+    sun = new T.DirectionalLight('#fff6ea', 1.6);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(4096, 4096);
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.25;
+    sun.shadow.radius = 5;
+    scene.add(sun, sun.target);
+    let dn;
+    rnd.domElement.addEventListener('pointerdown', (e) => (dn = [e.clientX, e.clientY]));
+    rnd.domElement.addEventListener('pointerup', (e) => {
+      if (!dn || Math.hypot(e.clientX - dn[0], e.clientY - dn[1]) > 4) return;
+      const b = rnd.domElement.getBoundingClientRect(),
+        rc = new T.Raycaster();
+      rc.setFromCamera(
+        new T.Vector2(
+          ((e.clientX - b.left) / b.width) * 2 - 1,
+          1 - ((e.clientY - b.top) / b.height) * 2,
+        ),
+        cam,
+      );
+      const h = rc.intersectObject(root, true).find((h) => {
+        for (let o = h.object; o; o = o.parent) if (!o.visible) return false;
+        return true;
+      });
+      let o = h?.object;
+      while (o && !o.userData.id) o = o.parent;
+      K.ui.sel = o ? o.userData.id : null;
+      window.dispatchEvent(new Event('kdsel'));
+    });
+  }
+  function build() {
+    const k = JSON.stringify([K.P.items, K.P.room, K.P.style, K.P.opts]);
+    if (k === built) return;
+    built = k;
+    buildMats();
+    if (root) {
+      scene.remove(root);
+      root.traverse((o) => o.geometry?.dispose());
+    }
+    root = new T.Group();
+    scene.add(root);
+    walls = [];
+    seed = 9;
+    const R = K.P.room;
+    const pg = new T.PlaneGeometry(R.w, R.d);
+    pg.rotateX(-Math.PI / 2);
+    const uv = pg.attributes.uv,
+      s = mats.fl.userData.s;
+    for (let i = 0; i < 4; i++) uv.setXY(i, (uv.getX(i) * R.w) / s[0], (uv.getY(i) * R.d) / s[1]);
+    const f = new T.Mesh(pg, mats.fl);
+    f.position.set(R.w / 2, 0, R.d / 2);
+    f.receiveShadow = true;
+    root.add(f);
+    const cg = new T.PlaneGeometry(R.w, R.d);
+    cg.rotateX(Math.PI / 2);
+    ceil = new T.Mesh(cg, mats.ceil);
+    ceil.position.set(R.w / 2, R.h, R.d / 2);
+    root.add(ceil);
+    for (const r of [0, 90, 180, 270]) wall(r);
+    for (const i of K.P.items) {
+      if (K.OPEN.has(i.type)) continue;
+      root.add(item(i));
+      if (K.P.opts.counter) counter(i);
+    }
+    const S = Math.max(R.w, R.d),
+      q = facing();
+    sun.target.position.set(R.w / 2, 20, R.d / 2);
+    sun.position.set(
+      R.w / 2 + (q[0] * 0.55 + q[1] * 0.35) * S * 1.2,
+      R.h + S * 1.05,
+      R.d / 2 + (q[1] * 0.55 - q[0] * 0.35) * S * 1.2,
+    );
+    const c = sun.shadow.camera;
+    c.left = c.bottom = -S;
+    c.right = c.top = S;
+    c.near = 1;
+    c.far = S * 5;
+    c.updateProjectionMatrix();
+  }
+  function facing() {
+    let x = 0,
+      y = 0;
+    for (const i of K.P.items) {
+      if (K.OPEN.has(i.type) || !K.touches(i, i.rot)) continue;
+      const a = (i.rot * Math.PI) / 180;
+      x -= Math.sin(a) * i.w;
+      y += Math.cos(a) * i.w;
+    }
+    const n = Math.hypot(x, y);
+    return n < 1 ? [0.6, 0.8] : [x / n, y / n];
+  }
+  function sync() {
+    const p = cam.position,
+      R = K.P.room;
+    for (const w of walls) {
+      const { n, c } = w.userData;
+      w.visible = (p.x - c[0]) * n[0] + (p.z - c[1]) * n[1] > -0.5;
+    }
+    ceil.visible = p.y < R.h && walls.every((w) => w.visible);
+  }
+  function draw() {
+    if (!root) return;
+    sync();
+    rnd.render(scene, cam);
+  }
+  function setCam(k) {
+    const R = K.P.room,
+      q = facing(),
+      S = Math.max(R.w, R.d),
+      c = [R.w / 2, R.d / 2];
+    cam.fov = k === 'eye' ? 62 : 38;
+    if (k === 'top') {
+      ctl.target.set(c[0], 0, c[1]);
+      cam.position.set(c[0], S * 1.9, c[1] + 1);
+    } else if (k === 'eye') {
+      const e = [
+        Math.max(9, Math.min(R.w - 9, c[0] + q[0] * R.w)),
+        Math.max(9, Math.min(R.d - 9, c[1] + q[1] * R.d)),
+      ];
+      cam.position.set(e[0], 62, e[1]);
+      ctl.target.set(c[0] - q[0] * R.w * 0.3, 42, c[1] - q[1] * R.d * 0.3);
+    } else {
+      const a = q[0] * 0.98 + q[1] * 0.2,
+        b = q[1] * 0.98 - q[0] * 0.2;
+      ctl.target.set(c[0] - q[0] * S * 0.08, 38, c[1] - q[1] * S * 0.08);
+      cam.position.set(c[0] + a * S * 1.5, R.h * 1.32, c[1] + b * S * 1.5);
+    }
+    cam.updateProjectionMatrix();
+    ctl.update();
+    draw();
+  }
+  /* ----- Props: scanned objects from Poly Haven (CC0), only in the render, never in the price list ----- */
+  const BIN = { bar_chair_round_01: 4, lemon: 4 },
+    GL = new Map();
+  function model(n) {
+    if (!GL.has(n)) {
+      const p = import('three/examples/jsm/loaders/GLTFLoader.js')
+        .then(({ GLTFLoader }) => {
+          const m = new T.LoadingManager();
+          m.setURLModifier((u) => {
+            const f = u.split('/').pop();
+            return /\.bin$/.test(f)
+              ? `${PH}Models/gltf/${BIN[n] || 8}k/${n}/${f}`
+              : /\.jpg$/.test(f)
+                ? `${PH}Models/jpg/1k/${n}/${f}`
+                : u;
+          });
+          return new GLTFLoader(m).loadAsync(`${PH}Models/gltf/1k/${n}/${n}_1k.gltf`);
+        })
+        .then((g) => {
+          const o = g.scene;
+          o.scale.setScalar(39.37);
+          o.updateMatrixWorld(true);
+          const b = new T.Box3().setFromObject(o),
+            c = b.getCenter(new T.Vector3());
+          o.position.set(-c.x, -b.min.y, -c.z);
+          const h = new T.Group();
+          h.add(o);
+          h.userData.size = b.getSize(new T.Vector3());
+          return h;
+        });
+      p.catch(() => GL.delete(n));
+      GL.set(n, p);
+    }
+    return GL.get(n);
+  }
+  const segs = () => K.P.items.filter((i) => K.counterPoly(i)),
+    against = (i) => [0, 90, 180, 270].some((r) => K.touches(i, r));
+  /* Islands: base cabinets that touch no wall, joined when they touch each other */
+  function islands() {
+    const a = segs().filter((i) => !against(i) && i.type !== 'panel' && i.type !== 'filler'),
+      out = [];
+    const seen = new Set();
+    for (const i of a) {
+      if (seen.has(i)) continue;
+      const g = [i];
+      seen.add(i);
+      for (const q of g)
+        for (const r of a)
+          if (!seen.has(r)) {
+            const x = K.box(q),
+              y = K.box(r);
+            if (x.x0 < y.x1 + 2 && y.x0 < x.x1 + 2 && x.y0 < y.y1 + 2 && y.y0 < x.y1 + 2) {
+              seen.add(r);
+              g.push(r);
+            }
+          }
+      const b = g.map(K.box),
+        x0 = Math.min(...b.map((q) => q.x0)),
+        x1 = Math.max(...b.map((q) => q.x1)),
+        y0 = Math.min(...b.map((q) => q.y0)),
+        y1 = Math.max(...b.map((q) => q.y1));
+      out.push({
+        items: g,
+        x0,
+        x1,
+        y0,
+        y1,
+        cx: (x0 + x1) / 2,
+        cy: (y0 + y1) / 2,
+        top: K.topOf(i) + 1.5,
+        long: x1 - x0 >= y1 - y0,
+      });
+    }
+    return out;
+  }
+  const free = (x, y, r, skip = []) => {
+    const R = K.P.room;
+    if (x < r || y < r || x > R.w - r || y > R.d - r) return false;
+    return !K.P.items.some((i) => {
+      if (skip.includes(i) || i.type === 'window' || K.layerOf(i) === 'upper') return false;
+      const b = K.box(i),
+        e = i.type === 'door' ? 26 : 0;
+      return x > b.x0 - r - e && x < b.x1 + r + e && y > b.y0 - r - e && y < b.y1 + r + e;
+    });
+  };
+  async function props() {
+    const g = new T.Group(),
+      R = K.P.room,
+      get = async (n) => {
+        try {
+          return await model(n);
+        } catch {
+          return null;
+        }
+      };
+    const put = async (n, x, y, z, { s = 1, ry = 0, rx = 0 } = {}) => {
+        const m = await get(n);
+        if (!m) return null;
+        const o = new T.Group(),
+          c = m.clone(true);
+        o.add(c);
+        c.rotation.x = rx;
+        c.scale.setScalar(s);
+        o.position.set(x, y, z);
+        o.rotation.y = ry;
+        g.add(o);
+        return o;
+      },
+      jobs = [],
+      lamps = [];
+    for (const I of islands()) {
+      const L = I.long ? I.x1 - I.x0 : I.y1 - I.y0,
+        at = (t, q = 0) => (I.long ? [I.cx + t, I.cy + q] : [I.cx + q, I.cy + t]);
+      /* fruit bowl */
+      const [bx0, by0] = at(L > 50 ? -L * 0.14 : 0),
+        bs = 2.3,
+        rim = 2.87 * bs;
+      jobs.push(put('wooden_bowl_02', bx0, I.top, by0, { s: bs }));
+      [
+        [2.6, 0.8, 0.5],
+        [-2.4, 1.2, 0.5],
+        [0.6, -2.6, 0.5],
+        [0, 0.3, 0.62],
+        [-1.6, -1.7, 0.98],
+        [1.7, -1.3, 1.02],
+        [0.2, 2.1, 1.04],
+        [0.1, 0, 1.42],
+      ].forEach(([a, b, h], k) =>
+        jobs.push(
+          put('lemon', bx0 + a, I.top + rim * h * 0.62 + 0.5, by0 + b, {
+            s: 0.95,
+            ry: k * 1.9,
+            rx: k * 0.7,
+          }),
+        ),
+      );
+      if (L > 50) {
+        const [vx, vy] = at(L * 0.2, 1);
+        jobs.push(put('potted_plant_04', vx, I.top, vy, { s: 0.95, ry: 0.6 }));
+      }
+      /* stools on the side without cabinet fronts */
+      const rot = I.items[0].rot,
+        b = I.long ? (rot === 0 ? -1 : rot === 180 ? 1 : 0) : rot === 270 ? -1 : rot === 90 ? 1 : 0;
+      if (b && I.items.every((i) => i.rot === rot)) {
+        const n = Math.min(4, Math.floor((L - 6) / 23)),
+          dep = (I.long ? I.y1 - I.y0 : I.x1 - I.x0) / 2 + 7.5;
+        for (let k = 0; k < n; k++) {
+          const t = (k - (n - 1) / 2) * Math.min(26, L / n),
+            [x, y] = at(t, b * dep);
+          if (free(x, y, 8, I.items))
+            jobs.push(
+              put('bar_chair_round_01', x + Math.sin(k * 5) * 0.6, 0, y + Math.cos(k * 7) * 0.6, {
+                s: 0.88,
+                ry: k * 1.3,
+              }),
+            );
+        }
+      }
+      /* pendants */
+      const n = L >= 84 ? 3 : L >= 44 ? 2 : 1,
+        sc = Math.max(0.55, Math.min(1, (R.h - 67) / 37.5));
+      for (let k = 0; k < n; k++) {
+        const [x, y] = at(((k - (n - 1) / 2) * L) / n);
+        lamps.push([x, y]);
+        jobs.push(
+          put('modern_ceiling_lamp_01', x, R.h - 37.48 * sc, y, { s: sc }).then((o) => {
+            if (o) o.userData.lamp = [x, R.h - 37.48 * sc, y, sc];
+          }),
+        );
+      }
+    }
+    /* wall counters: a few objects near the wall, clear of sinks, ranges and low wall cabinets */
+    const spots = segs().filter(
+        (i) =>
+          against(i) &&
+          ![
+            'sink',
+            'farmsink',
+            'cornersink',
+            'vanitycombo',
+            'filler',
+            'panel',
+            'dish',
+            'knee',
+          ].includes(i.type) &&
+          i.w >= 12 &&
+          (K.isCorner(i) || K.touches(i, i.rot)),
+      ),
+      near = (i, t) =>
+        Math.min(
+          ...K.P.items
+            .filter((q) => t.includes(q.type))
+            .map((q) => Math.hypot(q.x - i.x, q.y - i.y)),
+          1e9,
+        ),
+      used = new Set();
+    const spot = (f, w) => {
+        const a = spots
+          .filter((i) => !used.has(i) && i.w >= w && !K.isCorner(i))
+          .sort((a, b) => f(a) - f(b))[0];
+        if (a) used.add(a);
+        return a;
+      },
+      loc = (i, lx, ly) => K.toWorld(i, lx, ly),
+      yaw = (i) => (-i.rot * Math.PI) / 180;
+    const C = spots.find((i) => K.isCorner(i));
+    if (C) {
+      const y = K.topOf(C) + 1.5,
+        o = (l, m) => loc(C, -C.w / 2 + l, -C.d / 2 + m),
+        [a, b] = o(8.5, 8.5);
+      jobs.push(put('ceramic_vase_02', a, y, b, { s: 1, ry: 0.4 }));
+      const [c, d] = o(16.5, 7);
+      jobs.push(put('ceramic_vase_04', c, y, d, { s: 0.72, ry: yaw(C) + 2.4 }));
+    }
+    const A = spot((i) => near(i, ['range']), 15);
+    if (A) {
+      const y = K.topOf(A) + 1.5,
+        [a, b] = loc(A, 0, -A.d / 2 + 3.1);
+      jobs.push(
+        put('wooden_cutting_board', a, y + 0.1, b, { ry: yaw(A) }).then((o) => {
+          if (!o) return;
+          const c = o.children[0];
+          c.rotation.x = Math.PI / 2 - 0.16;
+          c.position.y = 4.85;
+        }),
+      );
+      if (A.w >= 18) {
+        const [c, d] = loc(A, A.w / 2 - 4.5, -A.d / 2 + 6.5);
+        jobs.push(put('ceramic_vase_01', c, y, d, { s: 0.55 }));
+      }
+    }
+    const B = spot((i) => near(i, ['sink', 'farmsink']), 12);
+    if (B) {
+      const y = K.topOf(B) + 1.5,
+        [a, b] = loc(B, 0, -B.d / 2 + 7);
+      jobs.push(put('potted_plant_04', a, y, b, { s: 1.05, ry: 2 }));
+    }
+    const D = spot((i) => -near(i, ['range']), 15);
+    if (D) {
+      const y = K.topOf(D) + 1.5,
+        [a, b] = loc(D, 0, -D.d / 2 + 9);
+      jobs.push(put('food_pears_asian_01', a, y, b, { s: 1.05, ry: 1 }));
+    }
+    /* a plant on the floor in an empty corner */
+    const co = [
+      [1, 1],
+      [0, 1],
+      [1, 0],
+      [0, 0],
+    ]
+      .map(([a, b]) => [a ? R.w - 19 : 19, b ? R.d - 19 : 19])
+      .filter(([x, y]) => free(x, y, 17) && (!cam2 || Math.hypot(cam2[0] - x, cam2[1] - y) > 70));
+    if (co[0]) jobs.push(put('potted_plant_02', co[0][0], 0, co[0][1], { s: 1.25, ry: 1 }));
+    await Promise.all(jobs);
+    g.userData.lamps = g.children.filter((o) => o.userData.lamp).map((o) => o.userData.lamp);
+    return g;
+  }
+  let cam2 = null;
+  /* ----- Lights: sun and sky through the windows, ceiling cans, strips under the wall cabinets, pendants ----- */
+  function area(g, col, I, w, h, p, t) {
+    const l = new T.RectAreaLight(col, I, w, h);
+    l.position.set(...p);
+    g.add(l);
+    l.lookAt(...t);
+    return l;
+  }
+  /* Try several sun positions and keep the one whose light falls where the camera sees it */
+  function sunny(g, wins, dir, c) {
+    const ms = [];
+    scene.updateMatrixWorld();
+    c.updateMatrixWorld();
+    scene.traverse((o) => {
+      if (o.isMesh && o.material !== mats.gls) ms.push(o);
+    });
+    const rc = new T.Raycaster(),
+      eye = c.position,
+      first = (p, d, far) => {
+        rc.set(p, d);
+        rc.far = far;
+        return rc.intersectObjects(ms, false)[0];
+      };
+    let best = null;
+    for (const w of wins) {
+      const n = dir(w.rot);
+      for (const sl of [0.34, 0.5, 0.7])
+        for (const k of [-1.1, -0.7, -0.35, 0.35, 0.7, 1.1]) {
+          const d = new T.Vector3(n[0] - n[1] * k, -sl, n[1] + n[0] * k).normalize();
+          let v = 0;
+          for (let a = 0; a < 5; a++)
+            for (let b = 0; b < 4; b++) {
+              const u = (a / 4 - 0.5) * (w.w - 8),
+                z = w.z + 5 + (b / 3) * (w.h - 10),
+                R = K.P.room,
+                x = (w.rot % 180 ? (w.rot === 90 ? R.w : 0) : w.x + u) + n[0] * 6,
+                y = (w.rot % 180 ? w.y + u : w.rot === 180 ? R.d : 0) + n[1] * 6,
+                h = first(new T.Vector3(x, z, y), d, 600);
+              if (!h) continue;
+              const q = h.point.clone().project(c);
+              if (Math.abs(q.x) > 0.95 || Math.abs(q.y) > 0.95 || q.z > 1) continue;
+              const e = h.point.clone().sub(eye),
+                L = e.length(),
+                o = first(eye, e.normalize(), L + 1);
+              if (!o || o.distance < L - 1.5) continue;
+              v += h.point.y < 50 ? 1 : 0.45;
+            }
+          if (!best || v > best.v) best = { v, d };
+        }
+    }
+    const s = new T.DirectionalLight('#ffe3c0', 14);
+    s.position.copy(best.d).multiplyScalar(-200);
+    g.add(s, s.target);
+  }
+  function lighting(night, lamps, c) {
+    const g = new T.Group(),
+      R = K.P.room,
+      wins = K.P.items.filter((i) => i.type === 'window'),
+      glow = (c, k) =>
+        new T.MeshStandardMaterial({ color: '#000', emissive: c, emissiveIntensity: k });
+    const dir = (r) => {
+      const a = (r * Math.PI) / 180;
+      return [-Math.round(Math.sin(a)), Math.round(Math.cos(a))];
+    };
+    for (const w of wins) {
+      const n = dir(w.rot),
+        x = w.rot % 180 ? (w.rot === 90 ? R.w : 0) : w.x,
+        y = w.rot % 180 ? w.y : w.rot === 180 ? R.d : 0,
+        z = w.z + w.h / 2;
+      area(
+        g,
+        night ? '#5f7fc4' : '#dfeaff',
+        night ? 0.25 : 9,
+        w.w - 3,
+        w.h - 3,
+        [x - n[0] * 1.1, z, y - n[1] * 1.1],
+        [x + n[0] * 50, z - 6, y + n[1] * 50],
+      );
+    }
+    if (wins.length && !night) sunny(g, wins, dir, c);
+    const nx = Math.max(1, Math.round(R.w / 68)),
+      ny = Math.max(1, Math.round(R.d / 68)),
+      rim = new T.MeshStandardMaterial({ color: '#f6f6f4', roughness: 0.5 }),
+      em = glow('#ffe2bd', night ? 14 : 9);
+    for (let i = 0; i < nx; i++)
+      for (let j = 0; j < ny; j++) {
+        const x = ((i + 0.5) * R.w) / nx,
+          y = ((j + 0.5) * R.d) / ny;
+        if (
+          K.P.items.some((q) => {
+            const b = K.box(q);
+            return (
+              K.topOf(q) > R.h - 8 && x > b.x0 - 4 && x < b.x1 + 4 && y > b.y0 - 4 && y < b.y1 + 4
+            );
+          }) ||
+          lamps.some((l) => Math.hypot(l[0] - x, l[2] - y) < 16)
+        )
+          continue;
+        const l = area(
+          g,
+          '#ffe6cb',
+          night ? 62 : 36,
+          4.4,
+          4.4,
+          [x, R.h - 0.35, y],
+          [x, 0, y + 0.01],
+        );
+        l.isCircular = true;
+        const o = new T.Mesh(new T.TorusGeometry(2.75, 0.3, 10, 40), rim);
+        o.rotation.x = Math.PI / 2;
+        o.position.set(x, R.h - 0.1, y);
+        const d = new T.Mesh(new T.CircleGeometry(2.6, 32), em);
+        d.rotation.x = Math.PI / 2;
+        d.position.set(x, R.h - 0.08, y);
+        g.add(o, d);
+      }
+    /* strips: one per run of wall cabinets */
+    const up = K.P.items
+        .filter(
+          (i) =>
+            K.layerOf(i) === 'upper' &&
+            i.src === 'cab' &&
+            i.type !== 'shelf' &&
+            !K.isCorner(i) &&
+            i.z >= 44 &&
+            i.z <= 66 &&
+            K.touches(i, i.rot),
+        )
+        .sort(
+          (a, b) =>
+            a.rot - b.rot ||
+            a.x * Math.cos((a.rot * Math.PI) / 180) +
+              a.y * Math.sin((a.rot * Math.PI) / 180) -
+              (b.x * Math.cos((b.rot * Math.PI) / 180) + b.y * Math.sin((b.rot * Math.PI) / 180)),
+        ),
+      runs = [];
+    for (const i of up) {
+      const p = runs[runs.length - 1],
+        a = (i.rot * Math.PI) / 180,
+        u = i.x * Math.cos(a) + i.y * Math.sin(a);
+      if (
+        p &&
+        p.rot === i.rot &&
+        Math.abs(p.u1 - (u - i.w / 2)) < 1 &&
+        p.z === i.z &&
+        p.d === i.d
+      ) {
+        p.u1 += i.w;
+      } else runs.push({ rot: i.rot, u0: u - i.w / 2, u1: u + i.w / 2, z: i.z, d: i.d, i, u });
+    }
+    for (const r of runs) {
+      const a = (r.rot * Math.PI) / 180,
+        k = (r.u0 + r.u1) / 2 - r.u,
+        [x, y] = K.toWorld(r.i, k, r.d / 2 - 3.2),
+        l = new T.RectAreaLight('#ffd9ad', night ? 34 : 20, r.u1 - r.u0 - 2, 1.1);
+      l.position.set(x, r.z - 0.25, y);
+      l.rotation.set(-Math.PI / 2, -a, 0, 'YXZ');
+      g.add(l);
+    }
+    for (const [x, y, z, s] of lamps) {
+      const l = area(
+        g,
+        '#ffddb6',
+        night ? 30 : 15,
+        9 * s,
+        9 * s,
+        [x, y + 2.2 * s, z],
+        [x, 0, z + 0.01],
+      );
+      l.isCircular = true;
+      const b = new T.Mesh(new T.SphereGeometry(1.7 * s, 20, 14), glow('#ffdcae', night ? 16 : 9));
+      b.position.set(x, y + 4.6 * s, z);
+      g.add(b);
+    }
+    /* soft fill from behind the camera, the way a photographer bounces a flash */
+    const q = facing(),
+      F = [R.w / 2 + q[0] * R.w * 0.36, R.h - 3, R.d / 2 + q[1] * R.d * 0.36];
+    area(g, '#fff1e0', night ? 0.5 : wins.length ? 1.2 : 2.4, R.w * 0.5, R.d * 0.32, F, [
+      R.w / 2 - q[0] * R.w * 0.25,
+      20,
+      R.d / 2 - q[1] * R.d * 0.25,
+    ]);
+    return g;
+  }
+  /* ----- Camera: a 24 mm lens at chest height, kept level so vertical lines stay vertical ----- */
+  function shot(mode, asp) {
+    const R = K.P.room,
+      c = new T.PerspectiveCamera(46, asp, 2, 4000),
+      cabs = K.P.items.filter(
+        (i) =>
+          !K.OPEN.has(i.type) &&
+          !['filler', 'panel', 'backpanel', 'post', 'shelf'].includes(i.type),
+      ),
+      isl = islands();
+    if (mode === 'mine' || !cabs.length) {
+      const k = cam.clone();
+      k.aspect = asp;
+      k.updateProjectionMatrix();
+      return k;
+    }
+    const H = 52,
+      hf = Math.atan(Math.tan((c.fov * Math.PI) / 360) * asp),
+      blocks = K.P.items.filter(
+        (i) => i.type !== 'window' && !(K.layerOf(i) === 'upper' && i.z > 62),
+      ),
+      onI = new Set(isl.flatMap((i) => i.items));
+    let best = null;
+    const m = 11;
+    const walls =
+      mode === 'wall'
+        ? [facing()].map((q) =>
+            Math.abs(q[0]) > Math.abs(q[1]) ? [Math.sign(q[0]), 0] : [0, Math.sign(q[1]) || 1],
+          )
+        : null;
+    for (let x = m; x <= R.w - m; x += Math.max(6, (R.w - 2 * m) / 14))
+      for (let y = m; y <= R.d - m; y += Math.max(6, (R.d - 2 * m) / 14)) {
+        if (
+          blocks.some((i) => {
+            const b = K.box(i);
+            return x > b.x0 - 13 && x < b.x1 + 13 && y > b.y0 - 13 && y < b.y1 + 13;
+          })
+        )
+          continue;
+        for (let k = 0; k < 32; k++) {
+          let a = (k * Math.PI) / 16;
+          if (walls) {
+            const w = walls[0];
+            a = Math.atan2(-w[1], -w[0]);
+            if (k) break;
+          }
+          const dx = Math.cos(a),
+            dy = Math.sin(a);
+          let v = 0,
+            off = 0,
+            sw = 0;
+          for (const i of cabs) {
+            const n = [-Math.sin((i.rot * Math.PI) / 180), Math.cos((i.rot * Math.PI) / 180)],
+              px0 = i.x - x,
+              py0 = i.y - y,
+              D = Math.hypot(px0, py0),
+              f = px0 * dx + py0 * dy,
+              s = -px0 * dy + py0 * dx,
+              an = Math.atan2(s, f),
+              fc = -(px0 * n[0] + py0 * n[1]) / D,
+              W = i.w * (onI.has(i) ? 0.45 : 1) * (K.isCorner(i) ? 0.8 : 1);
+            if (f < 20 || Math.abs(an) > hf * 0.93) continue;
+            const face = onI.has(i) ? 0.7 : Math.max(0, fc);
+            if (face <= 0) continue;
+            const fit = Math.min(1, D / 95);
+            v += W * Math.sqrt(face) * fit;
+            off += an * W;
+            sw += W;
+          }
+          for (const i of K.P.items)
+            if (i.type === 'window') {
+              const X = i.x - x,
+                Y = i.y - y,
+                f = X * dx + Y * dy,
+                an = Math.atan2(-X * dy + Y * dx, f);
+              if (f > 0 && Math.abs(an) < hf * 0.9) v += i.w * 0.7;
+            }
+          if (isl.some((I) => I.x0 - 16 < x && x < I.x1 + 16 && I.y0 - 16 < y && y < I.y1 + 16))
+            v *= 0.6;
+          for (const I of isl) {
+            const D = Math.hypot(I.cx - x, I.cy - y);
+            if (D < 75) v *= 0.75;
+          }
+          if (sw) v *= 1 - 0.55 * Math.min(1, Math.abs(off / sw) / hf);
+          if (!best || v > best.v) best = { v, x, y, a };
+        }
+      }
+    if (!best) {
+      const q = facing();
+      best = {
+        x: R.w / 2 + q[0] * R.w * 0.42,
+        y: R.d / 2 + q[1] * R.d * 0.42,
+        a: Math.atan2(-q[1], -q[0]),
+      };
+    }
+    c.position.set(best.x, H, best.y);
+    c.lookAt(best.x + Math.cos(best.a), H, best.y + Math.sin(best.a));
+    c.setViewOffset(
+      1600,
+      Math.round(1600 / asp),
+      0,
+      Math.round((1600 / asp) * 0.055),
+      1600,
+      Math.round(1600 / asp),
+    );
+    c.updateProjectionMatrix();
+    return c;
+  }
+  /* ----- Path-traced render ----- */
+  const QUAL = {
+    fast: [1600, 900, 70, 1024],
+    good: [1920, 1080, 110, 2048],
+    best: [2560, 1440, 320, 2048],
+  };
+  let job = null,
+    sky = null,
+    unet = null;
+  const skyMap = () =>
+    (sky ??= import('three/examples/jsm/loaders/RGBELoader.js')
+      .then(({ RGBELoader }) =>
+        new RGBELoader().loadAsync(PH + 'HDRIs/hdr/2k/suburban_garden_2k.hdr'),
+      )
+      .then((t) => {
+        t.mapping = T.EquirectangularReflectionMapping;
+        return t;
+      })
+      .catch(() => {
+        sky = null;
+        return null;
+      }));
+  const denoiser = () =>
+    (unet ??= (async () => {
+      if (!navigator.gpu) return null;
+      const { initUNetFromURL } = await import('oidn-web/dist/oidn.js');
+      return initUNetFromURL(
+        'https://cdn.jsdelivr.net/gh/pissang/oidn-web@0.7.1/weights/rt_hdr_alb_nrm.tza',
+        undefined,
+        { aux: true, hdr: true },
+      );
+    })().catch((e) => {
+      console.warn('denoiser', e);
+      unet = null;
+      return null;
+    }));
+  const FS = `varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`;
+  /* development of the photo: exposure, film curve, a little bloom and vignette */
+  const DEV = `varying vec2 vUv;uniform sampler2D map,glow;uniform vec3 ev;uniform float bloom;
+vec3 curve(vec3 c){c*=ev;float l=dot(c,vec3(.2126,.7152,.0722));float k=.76;vec3 x=max(c-k,0.);vec3 t=mix(c,k+(1.-k)*(1.-exp(-x/(1.-k)*.62)),step(k,c));float lt=l>k?k+(1.-k)*(1.-exp(-(l-k)/(1.-k)*.62)):l;vec3 h=c*(lt/max(l,1e-4));return mix(t,min(h,vec3(1.)),.35);}
+void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rgb,bloom);c=curve(c);c=mix(c*12.92,1.055*pow(max(c,vec3(1e-6)),vec3(1./2.4))-.055,step(.0031308,c));c=mix(c,c*c*(3.-2.*c),.16);float g=dot(c,vec3(.2126,.7152,.0722));c=mix(vec3(g),c,1.02);vec2 d=vUv-.5;c*=1.-dot(d,d)*.2;gl_FragColor=vec4(clamp(c,0.,1.),1.);}`;
+  const BLUR = `varying vec2 vUv;uniform sampler2D map;uniform vec2 d;uniform float cut;void main(){vec3 s=vec3(0.);float w=0.;for(int i=-14;i<=14;i++){float k=exp(-float(i*i)/70.);vec3 c=max(texture2D(map,vUv+d*float(i)).rgb,0.);if(cut>0.)c=min(c,vec3(cut));s+=c*k;w+=k;}gl_FragColor=vec4(s/w,1.);}`;
+  function lab(r, W, H) {
+    const sc = new T.Scene(),
+      cm = new T.Camera(),
+      q = new T.Mesh(new T.PlaneGeometry(2, 2));
+    q.frustumCulled = false;
+    sc.add(q);
+    const rt = () =>
+        new T.WebGLRenderTarget(W >> 2, H >> 2, { type: T.HalfFloatType, depthBuffer: false }),
+      A = rt(),
+      B = rt(),
+      mk = (f, u) =>
+        new T.ShaderMaterial({
+          vertexShader: FS,
+          fragmentShader: f,
+          uniforms: u,
+          depthTest: false,
+          depthWrite: false,
+          toneMapped: false,
+        }),
+      blur = mk(BLUR, { map: { value: null }, d: { value: new T.Vector2() }, cut: { value: 0 } }),
+      dev = mk(DEV, {
+        map: { value: null },
+        glow: { value: B.texture },
+        ev: { value: new T.Vector3(1, 1, 1) },
+        bloom: { value: 0.05 },
+      });
+    const pass = (m, t) => {
+      q.material = m;
+      r.setRenderTarget(t);
+      r.render(sc, cm);
+      r.setRenderTarget(null);
+    };
+    return {
+      show(tex, ev) {
+        blur.uniforms.map.value = tex;
+        blur.uniforms.cut.value = 6 / ev[1];
+        blur.uniforms.d.value.set((2.2 / W) * 1.6, 0);
+        pass(blur, A);
+        blur.uniforms.map.value = A.texture;
+        blur.uniforms.cut.value = 0;
+        blur.uniforms.d.value.set(0, (2.2 / H) * 1.6);
+        pass(blur, B);
+        dev.uniforms.map.value = tex;
+        dev.uniforms.ev.value.set(...ev);
+        pass(dev, null);
+      },
+    };
+  }
+  /* Expose and white-balance for the light, not for the picture: radiance divided by surface colour. A dark kitchen stays dark, and door colours stay true. */
+  function meter(b, alb, key) {
+    const v = [],
+      m = [0, 0, 0];
+    for (let i = 0; i < b.length; i += 4 * 61) {
+      const a = [alb[i] / 255, alb[i + 1] / 255, alb[i + 2] / 255];
+      if (Math.min(...a) < 0.06 || Math.min(...a) > 0.995) continue;
+      const q = [b[i] / a[0], b[i + 1] / a[1], b[i + 2] / a[2]],
+        l = 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2];
+      if (!(l > 1e-5 && l < 1e3)) continue;
+      v.push(l);
+      for (let k = 0; k < 3; k++) m[k] += q[k] / l;
+    }
+    if (!v.length) return [1, 1, 1];
+    v.sort((x, y) => x - y);
+    const e = key / v[(v.length * 0.6) | 0],
+      w = m.map((x) => x / v.length);
+    return w.map((x) => e * Math.pow(x, key < 0.6 ? -0.55 : -0.8));
+  }
+  /* colour and surface direction of every pixel, so the denoiser keeps edges and wood grain sharp */
+  function guides(r, cm, W, H) {
+    const read = (t) => {
+        const b = new Uint8Array(W * H * 4);
+        r.readRenderTargetPixels(t, 0, 0, W, H, b);
+        t.dispose();
+        return new Uint8ClampedArray(b.buffer);
+      },
+      rt = () => new T.WebGLRenderTarget(W, H, { samples: 4 }),
+      bg = scene.background,
+      hid = [],
+      sw = [],
+      C = new Map();
+    scene.background = null;
+    r.setClearColor(new T.Color(0.5, 0.5, 0.5), 1);
+    scene.traverse((o) => {
+      if (!o.isMesh || !o.visible) return;
+      if (o.material === mats.gls) {
+        o.visible = false;
+        hid.push(o);
+      }
+    });
+    let t = rt();
+    scene.overrideMaterial = new T.MeshNormalMaterial();
+    r.setRenderTarget(t);
+    r.render(scene, cm);
+    scene.overrideMaterial = null;
+    const nrm = read(t);
+    scene.traverse((o) => {
+      if (!o.isMesh || !o.visible) return;
+      const m = o.material;
+      if (!C.has(m)) {
+        const e = m.emissiveIntensity > 1;
+        C.set(
+          m,
+          new T.MeshBasicMaterial({
+            map: e ? null : m.map || null,
+            color: e ? '#fff' : m.color,
+            side: m.side,
+          }),
+        );
+      }
+      sw.push([o, m]);
+      o.material = C.get(m);
+    });
+    t = rt();
+    r.setClearColor('#fff', 1);
+    r.setRenderTarget(t);
+    r.render(scene, cm);
+    r.setRenderTarget(null);
+    const alb = read(t);
+    for (const [o, m] of sw) o.material = m;
+    for (const m of C.values()) m.dispose();
+    for (const o of hid) o.visible = true;
+    scene.background = bg;
+    return { nrm, alb };
+  }
+  /* The browser pauses normal animation when another tab is in front. This clock keeps the render going, and waits for the graphics card after every step so the computer stays usable */
+  function clock(gl) {
+    let f = null,
+      q = null,
+      w = null;
+    const go = () => {
+      if (!f) return;
+      if (q) {
+        if (gl.clientWaitSync(q, 0, 0) === gl.TIMEOUT_EXPIRED) return;
+        gl.deleteSync(q);
+        q = null;
+      }
+      const g = f;
+      f = null;
+      g();
+    };
+    try {
+      const u = URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),6)']));
+      w = new Worker(u);
+      URL.revokeObjectURL(u);
+      w.onmessage = go;
+    } catch {
+      const t = setInterval(go, 6);
+      w = { terminate: () => clearInterval(t) };
+    }
+    const n = (g) => {
+      q = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      f = g;
+    };
+    n.stop = () => {
+      f = null;
+      w.terminate();
+    };
+    return n;
+  }
+  /* A plain colour as a picture: the light shader then stays the same for day, evening and outside views, and is prepared only once per computer */
+  function flat(c) {
+    c = new T.Color(c);
+    const d = new Float32Array(32);
+    for (let i = 0; i < 32; i += 4) d.set([c.r, c.g, c.b, 1], i);
+    const t = new T.DataTexture(d, 4, 2, T.RGBAFormat, T.FloatType);
+    t.mapping = T.EquirectangularReflectionMapping;
+    t.needsUpdate = true;
+    return t;
+  }
+  async function startRender(el, o, cb) {
+    stopRender();
+    const my = (job = { live: true }),
+      gone = () => !my.live;
+    let undo = () => {};
+    try {
+      cb('load', 0);
+      build();
+      const [W, H, N, TS] = QUAL[o.q] || QUAL.good,
+        night = o.time === 'night',
+        { WebGLPathTracer } = await import('three-gpu-pathtracer/build/index.module.js');
+      const c = shot(o.view, W / H);
+      cam2 = [c.position.x, c.position.z];
+      const inside =
+        c.position.y < K.P.room.h &&
+        cam2[0] > 0 &&
+        cam2[1] > 0 &&
+        cam2[0] < K.P.room.w &&
+        cam2[1] < K.P.room.d;
+      denoiser();
+      const [hdr, stage] = await Promise.all([
+        skyMap(),
+        o.decor ? props() : null,
+        Promise.allSettled([...pend]),
+      ]);
+      if (gone()) return;
+      const r = new T.WebGLRenderer({
+        antialias: false,
+        preserveDrawingBuffer: true,
+        powerPreference: 'high-performance',
+      });
+      my.r = r;
+      r.setPixelRatio(1);
+      r.setSize(W, H);
+      r.toneMapping = T.NoToneMapping;
+      r.outputColorSpace = T.LinearSRGBColorSpace;
+      el.replaceChildren(r.domElement);
+      const extra = new T.Group();
+      if (stage) extra.add(stage);
+      extra.add(lighting(night, stage?.userData.lamps || [], c));
+      const old = {
+        bg: scene.background,
+        env: scene.environmentIntensity,
+        bi: scene.backgroundIntensity,
+        br: scene.backgroundRotation.y,
+        ei: mats.ceil.emissiveIntensity,
+        sun: sun.visible,
+        vis: walls.map((w) => w.visible),
+        cv: ceil.visible,
+      };
+      scene.add(extra);
+      undo = () => {
+        undo = () => {};
+        scene.remove(extra);
+        scene.background = old.bg;
+        scene.environmentIntensity = old.env;
+        scene.backgroundIntensity = old.bi;
+        scene.backgroundRotation.y = old.br;
+        mats.ceil.emissiveIntensity = old.ei;
+        sun.visible = old.sun;
+        walls.forEach((w, i) => (w.visible = old.vis[i]));
+        ceil.visible = old.cv;
+      };
+      my.undo = () => undo();
+      if (inside) {
+        for (const w of walls) w.visible = true;
+        ceil.visible = true;
+        scene.environmentIntensity = 0;
+        mats.ceil.emissiveIntensity = 0;
+        sun.visible = false;
+      } else {
+        const p = cam.position;
+        for (const w of walls) {
+          const { n, c: q } = w.userData;
+          w.visible = (p.x - q[0]) * n[0] + (p.z - q[1]) * n[1] > -0.5;
+        }
+        ceil.visible = false;
+        scene.environmentIntensity = night ? 0.12 : 0.5;
+        sun.visible = !night;
+      }
+      if (inside) {
+        if (night) scene.background = flat('#0b1424');
+        else if (hdr) {
+          scene.background = hdr;
+          scene.backgroundIntensity = 3.2;
+          scene.backgroundRotation.y = o.sky || 0;
+        } else scene.background = flat('#e8f1f7');
+      } else if (scene.background?.isColor) scene.background = flat(scene.background);
+      const pt = (my.pt = new WebGLPathTracer(r)),
+        pm = pt._pathTracer.material,
+        f0 = pm.fragmentShader;
+      /* the real sun is a disc, not a point: soften shadow edges */
+      pm.fragmentShader = f0.replace(
+        'rec.direction = light.u;',
+        'vec3 sT = normalize( cross( light.u, vec3( 0.31, 0.2, 0.93 ) ) ); vec3 sB = cross( light.u, sT ); float sR = 0.012 * sqrt( ruv.y ), sA = 6.2831853 * ruv.z; rec.direction = normalize( light.u + sR * ( cos( sA ) * sT + sin( sA ) * sB ) );',
+      );
+      /* prepare the shader for the target it really draws to, otherwise it is built twice */
+      const pp = pt._pathTracer;
+      pp.compileMaterial = () => {
+        const t = r.getRenderTarget();
+        r.setRenderTarget(pp._primaryTarget);
+        const q = r.compileAsync(pp._fsQuad._mesh);
+        r.setRenderTarget(t);
+        return q;
+      };
+      pt.renderToCanvas = false;
+      pt.rasterizeScene = false;
+      pt.bounces = 9;
+      pt.transmissiveBounces = 6;
+      pt.filterGlossyFactor = 0.35;
+      pt.tiles.set(3, 3);
+      pt.renderDelay = 0;
+      pt.fadeDuration = 0;
+      pt.minSamples = 1;
+      pt.textureSize.set(TS, TS);
+      cb('light', 0);
+      await new Promise((q) => setTimeout(q, 30));
+      if (gone()) return;
+      pt.setScene(scene, c);
+      const G = guides(r, c, W, H);
+      undo();
+      draw();
+      const L = lab(r, W, H),
+        buf = new Float32Array(W * H * 4),
+        key = night ? 0.55 : 0.8;
+      let ev = [1, 1, 1],
+        metered = 0,
+        clean = null;
+      my.info = () => ({ n: pt.samples, ev, W, H });
+      const grab = () => r.readRenderTargetPixels(pt.target, 0, 0, W, H, buf);
+      const tidy = async () => {
+        const u = await denoiser();
+        if (!u || gone()) return false;
+        grab();
+        ev = meter(buf, G.alb, key);
+        const inp = new Float32Array(buf.length),
+          k = [...ev, 1];
+        for (let i = 0; i < buf.length; i++) {
+          const v = buf[i] * k[i % 4];
+          inp[i] = i % 4 === 3 ? 1 : v >= 0 && v < 1e9 ? Math.min(v, 24) : i > 3 ? inp[i - 4] : 0;
+        }
+        const out = await new Promise((ok, no) =>
+          u.tileExecute({
+            color: { data: inp, width: W, height: H },
+            albedo: { data: G.alb, width: W, height: H },
+            normal: { data: G.nrm, width: W, height: H },
+            done: (d) => ok(d.data || d),
+            error: no,
+          }),
+        );
+        if (gone()) return false;
+        for (let i = 3; i < out.length; i += 4) out[i] = 1;
+        clean?.dispose();
+        clean = new T.DataTexture(out, W, H, T.RGBAFormat, T.FloatType);
+        clean.minFilter = clean.magFilter = T.LinearFilter;
+        clean.needsUpdate = true;
+        L.show(clean, [1, 1, 1]);
+        return true;
+      };
+      const looks = [Math.min(24, N >> 1), N > 300 ? 200 : 1e9];
+      const next = (my.next = clock(r.getContext()));
+      const loop = async () => {
+        if (gone()) return;
+        try {
+          if (pt.samples < N) {
+            pt.renderSample();
+            const n = pt.samples;
+            if (n >= 1) {
+              if (n >= 2 && metered < 3 && n >= metered * 3) {
+                grab();
+                ev = meter(buf, G.alb, key);
+                metered++;
+              }
+              if (!clean) L.show(pt.target.texture, ev);
+              cb('light', Math.min(1, n / N), !!clean);
+              if (looks.length && n >= looks[0]) {
+                looks.shift();
+                await tidy();
+              }
+            }
+          } else {
+            cb('clean', 1);
+            if (!(await tidy()) && !gone()) {
+              grab();
+              ev = meter(buf, G.alb, key);
+              L.show(pt.target.texture, ev);
+            }
+            if (gone()) return;
+            K.shot = r.domElement.toDataURL('image/jpeg', 0.9);
+            my.done = true;
+            next.stop();
+            cb('done', 1);
+            return;
+          }
+        } catch (e) {
+          console.error(e);
+          cb('error', 0, e.message);
+          return;
+        }
+        next(loop);
+      };
+      loop();
+    } catch (e) {
+      undo();
+      console.error(e);
+      if (!gone()) cb('error', 0, e.message);
+    }
+  }
+  function stopRender() {
+    if (job) {
+      job.live = false;
+      job.next?.stop();
+      job.undo?.();
+      if (job.r) {
+        job.r.dispose();
+        job.r.forceContextLoss();
+      }
+      job = null;
+    }
+  }
+  return {
+    attach(el) {
+      const first = !rnd;
+      if (first) init();
+      build();
+      if (host !== el) {
+        host = el;
+        el.replaceChildren(rnd.domElement);
+        ro?.disconnect();
+        ro = new ResizeObserver(() => {
+          const w = el.clientWidth,
+            h = el.clientHeight;
+          if (!w || !h) return;
+          rnd.setSize(w, h);
+          cam.aspect = w / h;
+          cam.updateProjectionMatrix();
+          draw();
+        });
+        ro.observe(el);
+        rnd.setSize(el.clientWidth || 800, el.clientHeight || 600);
+        cam.aspect = (el.clientWidth || 800) / (el.clientHeight || 600);
+        cam.updateProjectionMatrix();
+      }
+      if (first || this.fresh) {
+        this.fresh = false;
+        setCam('auto');
+      } else draw();
+    },
+    detach() {
+      host = null;
+      ro?.disconnect();
+    },
+    reset() {
+      this.fresh = true;
+    },
+    camera: setCam,
+    snapshot() {
+      draw();
+      return rnd.domElement.toDataURL('image/jpeg', 0.92);
+    },
+    startRender,
+    stopRender,
+    renderImage: (t = 'image/png') => job?.r?.domElement.toDataURL(t, 0.88),
+    get job() {
+      return job;
+    },
+  };
+}

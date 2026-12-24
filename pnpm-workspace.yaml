@@ -1,0 +1,8 @@
+packages:
+  - packages/*
+  - apps/*
+
+# Install scripts of dependencies never run unless listed here as true.
+# lefthook's hooks are installed by our own "prepare" script instead.
+allowBuilds:
+  lefthook: false

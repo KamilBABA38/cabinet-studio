@@ -1,0 +1,267 @@
+:root {
+  --ink: #1f2933;
+  --muted: #5f6b78;
+  --line: #d5dbe1;
+  --surface: #ffffff;
+  --canvas: #e9edf1;
+  --accent: #1f6feb;
+  --danger: #b42318;
+  font:
+    14px/1.45 'Segoe UI',
+    system-ui,
+    sans-serif;
+  color: var(--ink);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+.app {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / 240px minmax(0, 1fr) 300px;
+  height: 100vh;
+}
+
+.toolbar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.toolbar strong {
+  margin-right: 12px;
+}
+
+.toolbar .field {
+  margin: 0 0 0 auto;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+button {
+  cursor: pointer;
+}
+
+button:hover:enabled {
+  border-color: var(--accent);
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.segmented {
+  display: flex;
+  margin-left: 12px;
+}
+
+.segmented button:first-child {
+  border-radius: 6px 0 0 6px;
+}
+
+.segmented button:last-child {
+  border-left: 0;
+  border-radius: 0 6px 6px 0;
+}
+
+.segmented button[aria-pressed='true'] {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.panel {
+  overflow-y: auto;
+  padding: 12px;
+  border-right: 1px solid var(--line);
+}
+
+main + .panel {
+  border-right: 0;
+  border-left: 1px solid var(--line);
+}
+
+.panel section + section {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+h2 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+p {
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+
+p strong {
+  color: var(--ink);
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.field input,
+.field select {
+  width: 130px;
+}
+
+.products {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.products button {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  width: 100%;
+  text-align: left;
+}
+
+.products small {
+  grid-column: 1 / -1;
+  color: var(--muted);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 4px 0;
+  text-align: left;
+  font-weight: 400;
+}
+
+thead th {
+  color: var(--muted);
+}
+
+tfoot th,
+tfoot td {
+  border-top: 1px solid var(--line);
+  font-weight: 600;
+}
+
+.amount {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.issues {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.issues,
+.warning {
+  color: var(--danger);
+}
+
+main {
+  position: relative;
+  min-width: 0;
+  background: var(--canvas);
+}
+
+.scene,
+.plan {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.notice {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  translate: -50% 0;
+  padding: 8px 14px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: #ffffff;
+}
+
+.notice:empty {
+  display: none;
+}
+
+.plan-room {
+  fill: #ffffff;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.plan-dimension,
+.plan-cabinet text {
+  fill: var(--ink);
+  font-size: 5px;
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+
+.plan-cabinet {
+  cursor: pointer;
+}
+
+.plan-cabinet rect {
+  fill: #eef2f6;
+  stroke: var(--ink);
+  stroke-width: 0.5;
+}
+
+.plan-cabinet.wall rect {
+  fill: rgb(255 255 255 / 70%);
+  stroke-dasharray: 2 1.5;
+}
+
+.plan-cabinet.problem rect {
+  stroke: var(--danger);
+  stroke-width: 1;
+}
+
+.plan-cabinet.selected rect {
+  fill: #cfe0fc;
+  stroke: var(--accent);
+  stroke-width: 1;
+}

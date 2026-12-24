@@ -1,0 +1,63 @@
+# Cabinet Studio
+
+Kitchen, bath and cabinet design software for the North American market. "Cabinet Studio" is a
+working name. The owner knows the cabinet trade and writes in Turkish: answer in Turkish, and write
+code, comments, commits and docs in English (`docs/tr/` is the exception).
+
+Read before changing the design: [docs/architecture.md](docs/architecture.md),
+[docs/roadmap.md](docs/roadmap.md), [docs/decisions/](docs/decisions/).
+
+## Which app
+
+`apps/designer` is the product: the owner's Cabinet Designer, moved in unchanged. The owner loves how it
+looks and works, so never change or remove existing behaviour unless asked. It is plain JavaScript in
+inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages/` and `apps/studio`
+(the earlier first slice), not to it. See [decision 3](docs/decisions/0003-designer-as-main-app.md).
+
+- `src/core.js`: data, geometry, prices, 2D drawing, interface. `src/view3d.js`: 3D and photo render.
+  `src/linecraft.js`: LineCraft catalog.
+- The designer's interface is English. The owner sells in the USA and only uses LineCraft Cabinetry.
+- `apps/designer/private/` holds confidential partner prices and customer projects. Never commit,
+  print, publish or upload it, or a build, which contains it.
+- Saved projects use `v: 4`. A format change needs a step in `migrate()` and a test with an old project.
+
+## Commands
+
+- `pnpm dev`: run the designer at http://localhost:5173 (`pnpm dev:studio`: the first slice, port 5174)
+- `pnpm check`: types, lint, format, package boundaries and unit tests, in parallel
+- `pnpm e2e`: browser tests against a production build (uses the installed Edge)
+- `pnpm fix`: apply lint fixes and formatting
+- `pnpm test packages/design`: tests of one package
+
+A change is done when `pnpm check` and `pnpm e2e` both pass.
+
+## Rules
+
+- **Lengths are `Length`** (whole nanometres) and **prices are `Money`** (whole cents), from
+  `@studio/units`. Convert to plain numbers only to display or draw. Never do arithmetic on inches
+  or dollars as floats.
+- **Packages are pure**: no React, three.js, DOM, clock or randomness in `packages/`. Pass such
+  values in. `pnpm check:boundaries` enforces the layers.
+- **Every change to a design is a `DesignCommand`** applied by `applyCommand`, so undo always works.
+- **Store decisions, derive the rest.** Geometry, issues and prices are computed from the document
+  and never saved in it.
+- **Validate at the edges.** Files and catalogs go through a zod schema; code inside trusts types.
+- **Changing the saved file's shape** needs a new `formatVersion`, a migration, and a test that opens
+  a file in the old format. Users' old designs must always open.
+- **UI text lives in `messages.ts`**, in English and Turkish.
+- Fix a bug by first writing a test that fails because of it. Use fast-check for geometry and pricing
+  rules, and always `await fc.assert(...)`: it returns a promise, and a forgotten `await` hides
+  failures.
+- Never weaken a check, threshold or lint rule to make a change pass.
+
+## Originality
+
+The product must be original. Do not copy another vendor's code, icons, screens, texts, file formats
+or catalog data (including Cyncly / 2020 products). Real manufacturers' catalogs and prices need that
+manufacturer's permission; the sample catalog is invented. Do not paste NKBA guideline text; write
+checks in our own words.
+
+## Working in small steps
+
+Take one roadmap item at a time and split it until a step fits in one reviewable commit. Record a
+choice that is expensive to reverse as a short file in `docs/decisions/`.

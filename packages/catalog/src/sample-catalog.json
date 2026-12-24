@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "id": "sample-face-frame",
+  "name": "Sample Face Frame Line",
+  "construction": "face-frame",
+  "doorStyles": [
+    { "id": "slab", "name": "Slab", "upchargePercent": 0 },
+    { "id": "shaker", "name": "Shaker", "upchargePercent": 12.5 }
+  ],
+  "finishes": [
+    { "id": "white", "name": "White", "color": "#f2f0ea" },
+    { "id": "navy", "name": "Navy", "color": "#2f435c" },
+    { "id": "natural-oak", "name": "Natural Oak", "color": "#c19a6b" }
+  ],
+  "products": [
+    {
+      "sku": "B15",
+      "name": "Base 15\"",
+      "category": "base",
+      "width": "15",
+      "height": "34 1/2",
+      "depth": "24",
+      "elevation": "0",
+      "doors": 1,
+      "drawers": 1,
+      "listPriceCents": 31000
+    },
+    {
+      "sku": "B24",
+      "name": "Base 24\"",
+      "category": "base",
+      "width": "24",
+      "height": "34 1/2",
+      "depth": "24",
+      "elevation": "0",
+      "doors": 2,
+      "drawers": 1,
+      "listPriceCents": 42000
+    },
+    {
+      "sku": "DB18",
+      "name": "Drawer Base 18\"",
+      "category": "base",
+      "width": "18",
+      "height": "34 1/2",
+      "depth": "24",
+      "elevation": "0",
+      "doors": 0,
+      "drawers": 3,
+      "listPriceCents": 51500
+    },
+    {
+      "sku": "SB36",
+      "name": "Sink Base 36\"",
+      "category": "base",
+      "width": "36",
+      "height": "34 1/2",
+      "depth": "24",
+      "elevation": "0",
+      "doors": 2,
+      "drawers": 0,
+      "listPriceCents": 46500
+    },
+    {
+      "sku": "W1830",
+      "name": "Wall 18\" x 30\"",
+      "category": "wall",
+      "width": "18",
+      "height": "30",
+      "depth": "12",
+      "elevation": "54",
+      "doors": 1,
+      "drawers": 0,
+      "listPriceCents": 24500
+    },
+    {
+      "sku": "W3030",
+      "name": "Wall 30\" x 30\"",
+      "category": "wall",
+      "width": "30",
+      "height": "30",
+      "depth": "12",
+      "elevation": "54",
+      "doors": 2,
+      "drawers": 0,
+      "listPriceCents": 33500
+    },
+    {
+      "sku": "P1884",
+      "name": "Pantry 18\" x 84\"",
+      "category": "tall",
+      "width": "18",
+      "height": "84",
+      "depth": "24",
+      "elevation": "0",
+      "doors": 1,
+      "drawers": 0,
+      "listPriceCents": 98000
+    }
+  ]
+}

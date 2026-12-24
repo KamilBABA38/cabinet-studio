@@ -1,0 +1,34 @@
+import { defineConfig } from '@playwright/test';
+
+const isCI = Boolean(process.env.CI);
+const apps = [
+  { name: 'designer', package: '@studio/designer', port: 4173 },
+  { name: 'studio', package: '@studio/app', port: 4174 },
+];
+const urlOf = (port: number) => `http://localhost:${String(port)}`;
+
+export default defineConfig({
+  testDir: 'e2e',
+  fullyParallel: true,
+  forbidOnly: isCI,
+  retries: 0,
+  reporter: isCI ? [['github'], ['html', { open: 'never' }]] : 'list',
+  use: {
+    browserName: 'chromium',
+    // Windows always has Edge, so developers need no separate browser download.
+    ...(isCI ? {} : { channel: 'msedge' }),
+    // Lets WebGL run on machines without a GPU, such as CI runners.
+    launchOptions: { args: ['--enable-unsafe-swiftshader'] },
+    trace: 'retain-on-failure',
+  },
+  projects: apps.map(({ name, port }) => ({
+    name,
+    testMatch: `${name}.spec.ts`,
+    use: { baseURL: urlOf(port) },
+  })),
+  webServer: apps.map(({ package: pkg, port }) => ({
+    command: `pnpm --filter ${pkg} build && pnpm --filter ${pkg} exec vite preview --port ${String(port)} --strictPort --host localhost`,
+    url: urlOf(port),
+    timeout: 60_000,
+  })),
+});

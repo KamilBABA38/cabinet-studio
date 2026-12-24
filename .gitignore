@@ -1,0 +1,15 @@
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+*.log
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+
+# Partner prices and customer projects
+apps/designer/private/*
+!apps/designer/private/README.md
