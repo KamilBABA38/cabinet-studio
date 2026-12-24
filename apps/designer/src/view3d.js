@@ -11,6 +11,8 @@ import { returnBoards } from './returnpanel.js';
 import { edgeProfile, edgeSides, edgeStrips } from './edges.js';
 import { BOARD, pins, reach, side } from './dovetail.js';
 import { fbm, noise } from './noise.js';
+import { STAINS, isStain, isWoodHood } from './woodhoods.js';
+import { woodHood } from './hoodmesh.js';
 import { cameraOf, pictureFov } from './views.js';
 import * as EXTRA from './photo/extras.js';
 import * as FIT from './photo/fittings.js';
@@ -548,6 +550,22 @@ function THREEv() {
       toe: M({ color: wood ? hex(col, -0.12) : hex(col, -0.04), roughness: 0.7 }),
       inn: M({ color: wood ? hex(col, 0.05) : '#e9e2d6', roughness: 0.55 }, 0, 0.03),
     };
+  }
+  /* What a wood hood is finished with: a cabinet color or a stain, which shows the grain */
+  function finishMat(key) {
+    if (!isStain(key)) return doorMats(key).cab;
+    const [, color, amp] = STAINS[key];
+    return (mats.more['stain:' + key] ??= M(
+      {
+        map: photo('oak_veneer_01', 'diff', { tint: color, amp, draw: () => TX.wood(color) }),
+        normalMap: photo('oak_veneer_01', 'nor_gl'),
+        normalScale: new T.Vector2(0.3, 0.3),
+        roughnessMap: photo('oak_veneer_01', 'arm', { rough: 0.48, amp: 0.4 }),
+        roughness: 1,
+      },
+      [52, 52],
+      0.07,
+    ));
   }
   /* A style that only some cabinets have is made when the first of them is drawn */
   function doorMats(color) {
@@ -1316,6 +1334,16 @@ function THREEv() {
       g.add(f);
       return f;
     };
+    if (isWoodHood(i)) {
+      const f = K.hoodFinish(i);
+      woodHood(
+        g,
+        i,
+        { bx, cyl, mats, fine, rand },
+        { body: finishMat(f.body), band: finishMat(f.band) },
+      );
+      return g;
+    }
     if (fine && FINE[t]) {
       FINE[t](g, { bx, cyl, mats }, w, h, d);
       return g;

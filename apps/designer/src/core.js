@@ -14,6 +14,7 @@ import * as WF from './waterfall.js';
 import * as O from './outside.js';
 import * as KN from './knobs.js';
 import * as TL from './tiles.js';
+import * as WH from './woodhoods.js';
 import { panes } from './panes.js';
 import * as RS from './resize.js';
 import { returnBoards, returnSide } from './returnpanel.js';
@@ -164,6 +165,7 @@ const CATS = {
   trim: 'Fillers, panels, doors',
   acc: 'Moldings and accessories',
   app: 'Appliances',
+  hood: 'Wood hoods',
   open: 'Doors and windows',
 };
 const UPPER = new Set([
@@ -245,6 +247,9 @@ const OPENS = [
   ['DOOR36', 'Kapı 36"', 'Door 36"', 'door', 36, 80],
   ['OPEN36', 'Açıklık 36"', 'Opening without door 36"', 'opening', 36, 80],
 ].map(([code, tr, name, type, w, h]) => ({ code, tr, name, type, w, h, d: 4.5, src: 'open' }));
+const WHOODS = WH.hoodItems(),
+  /* everything that is not in a catalog */
+  EXTRAS = [...APPL, ...WHOODS, ...OPENS];
 
 /* Tedarikçi kodundan ölçü ve tür tahmini: W3030, DB18, SB36, WP1884, W361224 ... */
 function infer(code) {
@@ -501,6 +506,17 @@ const setDoor = (i, v) => {
   if (v) i.color = v;
   else delete i.color;
 };
+/* The finishes of a wood hood, their colours in drawings and their names */
+const hoodFinish = (i) => WH.finishOf(i, P.style.color, isDoor),
+  finishHex = (v) => (WH.isStain(v) ? WH.STAINS[v][1] : STYLE.color.find((x) => x[0] === v)[2]),
+  finishName = (v) => (WH.isStain(v) ? `${WH.STAINS[v][0]} stain` : doorName(v));
+/* An appliance on the quote; a wood hood also says how it is finished */
+function appText(i) {
+  if (!WH.isWoodHood(i)) return nm(i);
+  const { body, band } = hoodFinish(i),
+    trim = band === body ? '' : `, ${WH.trimName(i).toLowerCase()} in ${finishName(band)}`;
+  return `${nm(i)}, ${finishName(body)}${trim}`;
+}
 /* More than one door style on the cabinets: drawings then show the colours */
 const twoTone = () => new Set(P.items.filter(isCab).map(doorOf)).size > 1;
 const tone = (i) => `style="--tone:${STYLE.color.find((x) => x[0] === doorOf(i))[2]}"`;
@@ -610,6 +626,7 @@ function blank(name) {
 function zDefault(c) {
   const top = P.room.top || 84,
     up = c.h >= 29 ? 54 : top - c.h;
+  if (WH.isWoodHood(c)) return WH.standing(P.room.h).z;
   if (c.type === 'hood') return Math.max(60, P.room.h - c.h);
   if (c.type === 'micro') return top - 31.5;
   if (c.type === 'window') return 80 - c.h;
@@ -630,6 +647,7 @@ function cutSize(c) {
   if (c.type === 'post') return { w: c.w, h: 34.5, d: c.d };
   if (c.type === 'knee') return { w: 30, h: c.h, d: c.d };
   if (c.type === 'decor' && c.h > 80) return { w: c.w, h: Math.min(c.h, top), d: c.d };
+  if (WH.isWoodHood(c)) return { w: c.w, h: WH.standing(P.room.h).h, d: c.d };
   return { w: c.w, h: c.h, d: c.d };
 }
 function make(c, x, y, rot, z) {
@@ -641,6 +659,8 @@ function make(c, x, y, rot, z) {
     tr: c.tr || '',
     type: c.type,
     cfg: c.cfg,
+    ...(c.hood && { hood: c.hood }),
+    ...(c.band && { band: c.band }),
     ...cutSize(c),
     x,
     y,
@@ -903,6 +923,14 @@ function autoCrowns() {
     return [{ type: 'molding', code: 'CM', color: doorOf(own), ...alongRun('CM', r) }];
   });
 }
+/* What a wood hood takes up from z to z + h: a crown ends at a box, and goes on around the end of its
+   cabinet beside a chimney */
+function hoodQuads(i, z, h) {
+  const s = WH.isWoodHood(i) && WH.sizeAt(i, z - i.z, z + h - i.z);
+  if (!s) return [];
+  const [x, y] = toWorld(i, 0, (s.d - i.d) / 2);
+  return worldQuads({ ...i, ...s, x, y });
+}
 /* A place next to a cabinet that something covers, at heights from z to z + h */
 function blockedAt(z, h, skip = []) {
   const at = { z, h },
@@ -916,6 +944,7 @@ function blockedAt(z, h, skip = []) {
           zHit(at, i),
       )
       .flatMap(worldQuads)
+      .concat(P.items.flatMap((i) => hoodQuads(i, z, h)))
       .concat(P.walls.map((w) => G.wallQuad(w, P.walls)))
       .map((q) => q.map(([x, y]) => ({ x, y }))),
     floors = [G.outline(P.room), ...G.wallFloors(P)];
@@ -1670,6 +1699,7 @@ function splash() {
         top = own ? i : on && !free ? coveredBy(i) : null;
       return {
         ...i,
+        ...(WH.isWoodHood(i) && WH.coverOf(i)),
         work: top ? workTop(top) : null,
         top: own && own.map((q) => toWorld(i, ...q)),
         mat: i.cmat || P.style.counter,
@@ -2191,6 +2221,17 @@ function frontSVG(i) {
       R('dk', w / 2 + 1, 36, 1, 24) +
       R('dk', 5, 22, w - 10, 1)
     );
+  if (WH.isWoodHood(i)) {
+    const f = hoodFinish(i),
+      /* the colours only when they tell something */
+      plain = f.body === P.style.color && !twoTone();
+    return WH.frontOf(i)
+      .map(
+        ({ m, pts }) =>
+          `<g ${plain && f[m] === f.body ? '' : `class="tone" style="--tone:${finishHex(f[m])}"`}><path class="l hd" d="M${pts.map(([x, y]) => `${+(x + w / 2).toFixed(3)} ${+(h - y).toFixed(3)}`).join('L')}Z"/></g>`,
+      )
+      .join('');
+  }
   if (t === 'hood')
     return `<path class="st" d="M0 ${h}V${h - 3}L${w * 0.3} ${h * 0.6}V0H${w * 0.7}V${h * 0.6}L${w} ${h - 3}V${h}Z"/>`;
   if (t === 'micro')
@@ -3127,6 +3168,7 @@ export const K = {
   topOf,
   crowned,
   doorOf,
+  hoodFinish,
   lattice,
   fronts,
   layerOf,
@@ -3230,6 +3272,7 @@ const IC = {
   batten: 'M2 4h16v12H2zM8.5 4v12M11.5 4v12',
   round: 'M4 3v14h12q0-12-12-14z',
   app: 'M3 4h14v13H3zM3 8h14M5.5 11h9v4h-9zM6 6h.5M9 6h.5M12 6h.5',
+  hood: 'M7 2h6v5q1 4 5 6H2q4-2 5-6zM2 13h16v3.5H2z',
   photo: 'M3 5h3l1.5-2h5L14 5h3v11H3zM10 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
   waterfall: 'M2 5h13l3 2.5M15 5v3l3 2.5M18 7.5V18l-3-2.5V8M2 5v3h13M4 8v8',
   barwall: 'M1 6h18v2.5H1zM5 8.5h10V17H5z',
@@ -3267,6 +3310,7 @@ const CATI = {
   trim: ['Panels', 'trim'],
   acc: ['Moldings', 'acc'],
   app: ['Appliances', 'app'],
+  hood: ['Hoods', 'hood'],
   open: ['Openings', 'window'],
 };
 const CROWNS = { CM: 'Cove 3-3/4"', CM4R: 'Crown 4-3/4"' };
@@ -3566,10 +3610,10 @@ function renderRibbon() {
 function libItems() {
   const c = ui.cat;
   let a =
-    c === 'app' ? APPL : c === 'open' ? OPENS : activeCat().items.filter((i) => catOf(i) === c);
+    { app: APPL, hood: WHOODS, open: OPENS }[c] ?? activeCat().items.filter((i) => catOf(i) === c);
   const q = ui.q.trim().toUpperCase();
   if (q)
-    a = [...activeCat().items, ...APPL, ...OPENS].filter((i) =>
+    a = [...activeCat().items, ...EXTRAS].filter((i) =>
       (i.code + ' ' + (i.name || '') + ' ' + (i.tr || '')).toUpperCase().includes(q),
     );
   return a;
@@ -3992,9 +4036,10 @@ function renderProps() {
     const F = faces(),
       same = isCab(i)
         ? activeCat().items.filter((c) => c.type === i.type)
-        : (i.src === 'app' ? APPL : OPENS).filter((c) => c.type === i.type);
+        : (i.src === 'app' ? APPL : OPENS).filter((c) => c.type === i.type),
+      wood = WH.isWoodHood(i);
     h = `<section><h3>${esc(i.code)} <span class="mut" style="font-weight:400">${esc(nm(i))}</span></h3>${bad.has(i.id) ? `<div class="warn">${L('Başka bir parçayla çakışıyor ya da odaya sığmıyor.', 'Overlaps another item or does not fit the room.')}</div>` : ''}${shortProps(i)}${warnProps(i)}
-  <div class="f"><span>${L('Değiştir', 'Swap to')}</span><select data-act="swap" aria-label="${L('Değiştir', 'Swap to')}">${same.some((c) => c.code === i.code) ? '' : opt(i.code, i.code, i.code)}${same.map((c) => opt(c.code, c.code, i.code)).join('')}</select>
+  <div class="f">${wood ? hoodStyles(i) : `<span>${L('Değiştir', 'Swap to')}</span><select data-act="swap" aria-label="${L('Değiştir', 'Swap to')}">${same.some((c) => c.code === i.code) ? '' : opt(i.code, i.code, i.code)}${same.map((c) => opt(c.code, c.code, i.code)).join('')}</select>`}
   ${
     i.type === 'filler' && isCab(i)
       ? `<span>Used at</span><select data-act="fillpos" aria-label="Used at">${[
@@ -4007,13 +4052,13 @@ function renderProps() {
       : ''
   }
   ${i.type === 'fall' ? len('Width', 'd', i.d, 'iset') + len('Height', 'h', i.h, 'iset') + len('Thickness', 'w', i.w, 'iset') : i.type === 'top' ? len('Length', 'w', i.w, 'iset') + len('Depth', 'd', i.d, 'iset') + len('Thickness', 'h', i.h, 'iset') : isCab(i) && !CUT.has(i.type) ? `<span>${L('Ölçü', 'Size')}</span><div>${fmt(i.w)} × ${fmt(i.h)} × ${fmt(i.d)}</div>` : len(L('Genişlik', 'Width'), 'w', i.w, 'iset') + len(L('Yükseklik', 'Height'), 'h', i.h, 'iset') + (OPEN.has(i.type) ? '' : len(L('Derinlik', 'Depth'), 'd', i.d, 'iset'))}
-  ${gapRows(i)}${len(L('Yerden', 'From floor'), 'z', i.z, 'iset')}${OPEN.has(i.type) ? `<span>Top at</span><div>${fmt(topOf(i))}</div>` : !simple() || i.rot % 90 ? `<span>Turned</span><input data-iset="rot" data-k="deg" aria-label="Turned" value="${Math.round(i.rot * 10) / 10}°">` : ''}
+  ${wood ? hoodReach(i) : ''}${gapRows(i)}${len(L('Yerden', 'From floor'), 'z', i.z, 'iset')}${OPEN.has(i.type) ? `<span>Top at</span><div>${fmt(topOf(i))}</div>` : !simple() || i.rot % 90 ? `<span>Turned</span><input data-iset="rot" data-k="deg" aria-label="Turned" value="${Math.round(i.rot * 10) / 10}°">` : ''}
   ${hingeKind(i) ? `<span>${hingeKind(i) === 'blind' ? L('Kör taraf', 'Blind side') : L('Menteşe', 'Hinge')}</span><select data-iset="hinge" aria-label="hinge">${opt('L', L('Sol', 'Left'), i.hinge)}${opt('R', L('Sağ', 'Right'), i.hinge)}</select>` : ''}
   ${withKnobs(i) ? `<span>Handles</span><select data-iset="knob" aria-label="Handles">${knobOpts(i.knob || '')}</select>` : ''}
   ${returnSide(i, P.items) ? `<span>Side panel</span><select data-iset="ret" aria-label="Side panel">${opt('L', 'Left', returnSide(i, P.items))}${opt('R', 'Right', returnSide(i, P.items))}</select>` : ''}
   ${i.type === 'door' ? `<span>Opens</span><select data-iset="swing" aria-label="Opens">${opt('', 'Into the room', i.swing || '')}${opt('out', 'Out of the room', i.swing || '')}${opt('slide', 'Slides', i.swing || '')}</select>${i.swing === 'slide' ? '' : `<span>Hinge side</span><select data-iset="hinge" aria-label="Hinge side">${opt('L', 'Left', i.hinge || 'L')}${opt('R', 'Right', i.hinge || 'L')}</select>`}` : ''}
-  ${isCab(i) ? `<span>Cabinet color</span>${doorSel(i, 'Same as kitchen')}` : ''}
-  ${OPEN.has(i.type) || i.src === 'top' ? '' : `<span>${L('Özel fiyat $', 'Price override $')}</span><input data-iset="price" data-k="price" inputmode="decimal" placeholder="${isCab(i) ? L('katalogdan', 'from catalog') : '0'}" value="${i.price ?? ''}">`}
+  ${isCab(i) ? `<span>Cabinet color</span>${doorSel(i, 'Same as kitchen')}` : ''}${wood ? hoodFinishes(i) : ''}
+  ${OPEN.has(i.type) || i.src === 'top' ? '' : `<span>${L('Özel fiyat $', 'Price override $')}</span><input data-iset="price" data-k="price" inputmode="decimal" placeholder="${isCab(i) ? L('katalogdan', 'from catalog') : wood ? 'type your price' : '0'}" value="${i.price ?? ''}">`}
   ${isCab(i) ? `<span>${L('Not', 'Note')}</span><input data-iset="note" value="${esc(i.note)}">` : ''}</div><p class="mut" style="font-size:12.5px;margin:8px 0 0">Left and right are as you see it from the front. Type a gap to move it.</p>${doorRow(i)}
   <div class="row" style="margin-top:14px">${centerBtn(i)}<button data-act="rot">${L('Döndür', 'Rotate')}</button><button data-act="dup">${L('Çoğalt', 'Duplicate')}</button><button class="dan" data-act="del">${L('Sil', 'Delete')}</button></div>${touchBtn(i)}</section>${viewProps(i, F)}${openProps(i)}${drawerProps(i)}${accProps(i)}${cabMolds(i)}${topProps(i)}`;
   } else if (!h) {
@@ -4063,9 +4108,9 @@ function knobRow() {
 }
 /* One colour for all selected cabinets, panels and moldings */
 function colorRow() {
-  const a = selItems().filter(isCab),
+  const a = selItems().filter((i) => isCab(i) || WH.isWoodHood(i)),
     v = a[0]?.color || '',
-    same = a.every((i) => (i.color || '') === v);
+    same = !WH.isStain(v) && a.every((i) => (i.color || '') === v);
   return a.length
     ? `<div class="f" style="margin-top:12px"><span>Cabinet color</span><select data-act="colors" aria-label="Cabinet color">${same ? '' : '<option value="-" selected disabled>Different</option>'}${opt('', 'Same as kitchen', same ? v : null)}${STYLE.color.map((x) => opt(x[0], x[1], same ? v : null)).join('')}</select></div>`
     : '';
@@ -4234,6 +4279,42 @@ function moldProps(i) {
       : 'Drag it onto a row of cabinets to fit it to them.'
   } To resize it with the mouse, right-click it${k.up ? ' in Elevations' : ''} and drag its ends.</p><div class="row" style="margin-top:14px"><button data-act="moldsize">Resize by dragging</button>${i.cut ? '<button data-act="moldfit" title="The whole length of its cabinets">Fit to cabinets</button>' : ''}</div><div class="row" style="margin-top:8px"><button data-act="rot">Rotate</button><button data-act="dup">Duplicate</button><button class="dan" data-act="del">Delete</button></div></section>`;
 }
+/* The choices for a wood hood */
+const hoodStyles = (i) =>
+    `<span>Hood style</span><select data-hood="hood" aria-label="Hood style">${Object.entries(
+      WH.STYLES,
+    )
+      .map(([k, [name]]) => opt(k, name, i.hood))
+      .join('')}</select>`,
+  hoodReach = (i) => {
+    const v = WH.reachOf(i, P.room);
+    return `<span>Goes up to</span><select data-hood="reach" aria-label="Goes up to">${v === 'own' ? opt('own', fmt(topOf(i)) + ' from floor', v) : ''}${opt('ceil', 'Ceiling', v)}${opt('cabs', 'Top of cabinets', v)}</select>`;
+  },
+  finishOpts = (first, v = '') =>
+    `${opt('', first, v)}<optgroup label="Cabinet colors">${STYLE.color.map((x) => opt(x[0], x[1], v)).join('')}</optgroup><optgroup label="Wood stains">${Object.entries(
+      WH.STAINS,
+    )
+      .map(([k, [name]]) => opt(k, name, v))
+      .join('')}</optgroup>`,
+  hoodFinishes = (i) =>
+    `<span>Hood finish</span><select data-hood="color" aria-label="Hood finish">${finishOpts('Same as kitchen', i.color)}</select><span>${WH.trimName(i)}</span><select data-hood="band" aria-label="Finish of the ${WH.trimName(i).toLowerCase()}">${finishOpts('Same as hood', i.band)}</select>`;
+function hoodChange(k, v) {
+  const i = sel();
+  if (!WH.isWoodHood(i)) return;
+  if (k === 'reach') Object.assign(i, WH.reachTo(i, v, P.room));
+  else if (k === 'hood') {
+    /* its trim starts with the finish of the new style, unless the user chose one */
+    const [before, after] = [i.hood, v].map((q) => WH.STYLES[q][2]);
+    i.hood = v;
+    if ((i.band ?? '') === (before ?? '')) setOr(i, 'band', after);
+    Object.assign(i, WH.named(v, i.w));
+  } else setOr(i, k, v);
+  commit();
+}
+const setOr = (i, k, v) => {
+  if (v) i[k] = v;
+  else delete i[k];
+};
 /* What is inside or under the selected cabinet */
 /* The user's own picture outside the selected window */
 function viewProps(i, F) {
@@ -4514,10 +4595,10 @@ function rowsHTML(c, pub) {
  ${c.sqft && (!pub || P.price.counter) ? `<tr><td></td><td><b>${L('TEZGÂH', 'COUNTER')}</b></td><td>${esc(pair(styleOf('counter')[1]))}, ${counterText(c)}</td>${gap}<td></td><td class="num">1</td>${pub ? '' : '<td></td>'}<td class="num">${usd(P.price.counter)}/sq ft</td><td class="num">${usd(c.counter)}</td>${pub ? '' : '<td></td>'}</tr>` : ''}
  ${c.tileSqft && (!pub || P.price.splash) ? `<tr><td></td><td><b>TILE</b></td><td>${esc(tileText(c))}</td>${gap}<td></td><td class="num">1</td>${pub ? '' : '<td></td>'}<td class="num">${usd(P.price.splash || 0)}/sq ft</td><td class="num">${usd(c.tile)}</td>${pub ? '' : '<td></td>'}</tr>` : ''}
  ${c.apps
-   .filter((a) => a.price)
+   .filter((a) => a.price || WH.isWoodHood(a))
    .map(
      (a) =>
-       `<tr><td></td><td><b>${esc(a.code)}</b></td><td>${esc(nm(a))}</td>${gap}<td></td><td class="num">1</td>${pub ? '' : '<td></td>'}<td class="num">${usd(a.price)}</td><td class="num">${usd(a.price)}</td>${pub ? '' : '<td></td>'}</tr>`,
+       `<tr><td></td><td><b>${esc(a.code)}</b></td><td>${esc(appText(a))}</td>${gap}<td>${WH.isWoodHood(a) ? [a.w, a.h, a.d].map(fmt).join(' × ') : ''}</td><td class="num">1</td>${pub ? '' : '<td></td>'}<td class="num">${a.price ? usd(a.price) : pub ? '' : '<span style="color:var(--red)">no price</span>'}</td><td class="num">${a.price ? usd(a.price) : ''}</td>${pub ? '' : '<td></td>'}</tr>`,
    )
    .join('')}</tbody></table>`;
 }
@@ -4532,7 +4613,7 @@ function listHTML() {
     cat = activeCat();
   return `<div class="page"><div class="row" style="justify-content:space-between;margin-bottom:14px"><h2 style="margin:0;font-size:21px">${L('Fiyat listesi', 'Price list')}</h2><div class="row"><button data-act="csv">${L('Excel için indir (CSV)', 'Download for Excel (CSV)')}</button><button class="pri" data-act="print">${L('Teklifi yazdır / PDF', 'Print quote / PDF')}</button></div></div>
  <p style="margin:0 0 12px">Cabinet color: <b>${esc(doorNames(c))}</b>${cat.items.some((i) => i.asm) ? `, <b>${P.opts.asm ? 'assembled' : 'flat pack'}</b>` : ''}</p>
- ${!hasPrices(cat) ? `<div class="note" style="margin-bottom:14px">No prices loaded yet, so this list shows codes, sizes and quantities only. LineCraft shows prices to partners after login. Paste your price list on the Catalog tab and it fills in here.</div>` : c.missing ? `<div class="warn">${c.missing} items have no price for ${esc(doorNames(c))}. The total is incomplete.</div>` : ''}${[...short.values()].map((q) => `<div class="warn">${esc(shortText(q))}</div>`).join('')}
+ ${!hasPrices(cat) ? `<div class="note" style="margin-bottom:14px">No prices loaded yet, so this list shows codes, sizes and quantities only. LineCraft shows prices to partners after login. Paste your price list on the Catalog tab and it fills in here.</div>` : c.missing ? `<div class="warn">${c.missing} items have no price for ${esc(doorNames(c))}. The total is incomplete.</div>` : ''}${c.apps.some((a) => WH.isWoodHood(a) && !a.price) ? '<div class="warn">A wood hood has no price yet, so the total is without it. Select it on the plan and type its price.</div>' : ''}${[...short.values()].map((q) => `<div class="warn">${esc(shortText(q))}</div>`).join('')}
  <div class="sheet">${rowsHTML(c)}</div><div class="two"><div class="sheet"><h3>${L('Müşteri ve firma', 'Customer and company')}</h3><div class="f"><span>${L('Müşteri', 'Customer')}</span><input data-set="customer" value="${esc(P.customer)}"><span>${L('Adres', 'Address')}</span><input data-set="address" value="${esc(P.address)}"><span>${L('Firma adın', 'Your company')}</span><input data-sset="company" value="${esc(S.company)}"><span>${L('Telefonun', 'Your phone')}</span><input data-sset="phone" value="${esc(S.phone)}"><span>Logo</span><div class="logo">${logoHTML()}<button data-act="logo">${logoHTML() ? 'Change' : 'Choose a logo'}</button>${logoHTML() ? '<button class="dan" data-act="unlogo">Remove logo</button>' : ''}</div><span>Text on the quote</span><textarea data-sset="terms" aria-label="Text on the quote" rows="3" maxlength="3000" placeholder="Under the total, for example payment terms">${esc(S.terms)}</textarea></div>
  <h3 style="margin-top:20px">${L('Fiyat ayarları', 'Pricing')}</h3>${cat.items.some((i) => i.asm) ? `<label class="row" style="margin-bottom:10px"><input type="checkbox" data-set="opts.asm" data-k="bool" ${P.opts.asm ? 'checked' : ''}>Order cabinets assembled (adds $25 or $50 each)</label>` : ''}<div class="f">${numf(L('Alış çarpanı', 'Cost multiplier'), 'price.mult', p.mult)}${numf('Style upcharge %', 'price.styleUp', p.styleUp)}${numf(L('Kâr %', 'Markup %'), 'price.markup', p.markup)}${numf('Discount %', 'price.disc', p.disc || 0)}${numf(L('Vergi %', 'Tax %'), 'price.tax', p.tax)}${numf(L('Tezgâh $/sq ft', 'Counter $/sq ft'), 'price.counter', p.counter)}${numf('Backsplash tile $/sq ft', 'price.splash', p.splash || 0)}${numf(L('Teslimat $', 'Delivery $'), 'price.delivery', p.delivery)}${numf(L('Montaj $', 'Installation $'), 'price.install', p.install)}</div>
  <p class="mut" style="font-size:12.5px;margin:10px 0 0">${L('Alış çarpanı: liste fiyatının yüzde kaçını ödediğin. Yarı fiyata alıyorsan 0.5 yaz. Vergi, teslimat ve montaja uygulanmaz.', 'Cost multiplier: what you pay relative to list. At half price, enter 0.5. Tax is not applied to delivery or installation.')}${cat.id === 'linecraft' ? ' LineCraft prices here are already your partner prices, so keep it at 1.' : ''}</p>
@@ -6463,8 +6544,11 @@ const ACT = {
           ? [['', 'TILE', tileText(c), ...door(''), '', '', '', 1, '', c.tile.toFixed(2), '']]
           : []),
         ...c.apps
-          .filter((a) => a.price)
-          .map((a) => ['', a.code, nm(a), ...door(''), a.w, a.h, a.d, 1, a.price, a.price, '']),
+          .filter((a) => a.price || WH.isWoodHood(a))
+          .map((a) => {
+            const p = a.price ?? '';
+            return ['', a.code, appText(a), ...door(''), a.w, a.h, a.d, 1, p, p, ''];
+          }),
         [],
         ...(c.disc
           ? [['', discText(), ...door(''), '', '', '', '', '', '', (-c.disc).toFixed(2)]]
@@ -6856,6 +6940,10 @@ document.addEventListener('change', (e) => {
     outChange(d.out, t);
     return;
   }
+  if (d.hood) {
+    hoodChange(d.hood, t.value);
+    return;
+  }
   if (d.door != null) {
     setDoor(sel(), t.value);
     commit();
@@ -6909,7 +6997,7 @@ document.addEventListener('change', (e) => {
   }
   if (d.act === 'swap') {
     const i = sel(),
-      c = [...activeCat().items, ...APPL, ...OPENS].find((x) => x.code === t.value);
+      c = [...activeCat().items, ...EXTRAS].find((x) => x.code === t.value);
     if (i && M.isMold(i) && c) {
       const { h, d } = M.MOLDS[c.code] || i;
       Object.assign(
@@ -6930,7 +7018,7 @@ document.addEventListener('change', (e) => {
     return;
   }
   if (d.act === 'colors') {
-    const a = selItems().filter((i) => isCab(i) || M.isMold(i));
+    const a = selItems().filter((i) => isCab(i) || M.isMold(i) || WH.isWoodHood(i));
     for (const i of a) setDoor(i, t.value);
     commit();
     return;
@@ -6976,6 +7064,11 @@ document.addEventListener('change', (e) => {
       for (const i of P.items)
         if (isCab(i) && UPPER.has(i.type) && i.z !== 54 && Math.abs(topOf(i) - old.top) < 0.1)
           i.z = v - i.h;
+    if (d.set === 'room.h' || d.set === 'room.top')
+      for (const i of P.items.filter(WH.isWoodHood)) {
+        const to = WH.reachOf(i, old);
+        if (to !== 'own') Object.assign(i, WH.reachTo(i, to, P.room));
+      }
     if (d.set.startsWith('room.')) {
       reseat(old);
       ui.vb = null;
@@ -7004,8 +7097,15 @@ document.addEventListener('change', (e) => {
     } else if (d.iset === 'px') i.x += v - box(i).x0;
     else if (d.iset === 'py') i.y += v - box(i).y0;
     else if (i.type === 'fall' && 'whd'.includes(d.iset)) sizeFall(i, d.iset, v);
-    else if ('whd'.includes(d.iset)) keepCorner(i, () => (i[d.iset] = v));
-    else i[d.iset] = v;
+    else if (WH.isWoodHood(i) && 'zh'.includes(d.iset) && WH.reachOf(i, P.room) !== 'own') {
+      /* it still goes up to the ceiling or to the top of the cabinets */
+      const top = topOf(i),
+        h = Math.min(top, d.iset === 'h' ? v : Math.max(WH.LEAST, top - v));
+      Object.assign(i, { h, z: top - h });
+    } else if ('whd'.includes(d.iset)) {
+      keepCorner(i, () => (i[d.iset] = v));
+      if (WH.isWoodHood(i)) Object.assign(i, WH.named(i.hood, i.w));
+    } else i[d.iset] = v;
     commit();
     return;
   }
@@ -7213,7 +7313,7 @@ function place(e) {
 document.addEventListener('pointerdown', (e) => {
   const c = e.target.closest('.card');
   if (c && e.button === 0) {
-    const i = [...activeCat().items, ...APPL, ...OPENS].find((x) => x.code === c.dataset.code);
+    const i = [...activeCat().items, ...EXTRAS].find((x) => x.code === c.dataset.code);
     if (!i) return;
     if (i.type === 'accessory' && (M.MOLDS[i.code] || M.accessoryKind(i.code))) {
       startPlacing(i);

@@ -170,6 +170,15 @@ describe('the link service', () => {
       );
     expect(new Set(ids).size).toBe(50);
   });
+  it('takes the style and the finishes of a wood hood along, but not its name or price', () => {
+    const P = project(),
+      hood = { type: 'hood', src: 'app', x: 50, y: 11, z: 66, w: 36, h: 30, d: 22, rot: 0 },
+      look = { hood: 'strap', color: 'walnut', band: 'honey' };
+    P.items.push({ id: 'h', ...hood, ...look, code: 'SECRET', name: 'SECRET', price: 'SECRET' });
+    const text = JSON.stringify(shareable(P, []));
+    expect(text).not.toContain('SECRET');
+    expect(readShared(JSON.parse(text)).items.at(-1)).toMatchObject({ ...hood, ...look });
+  });
   it('lets nobody without the key write, delete or list', async () => {
     const s = service(),
       id = await sendKitchen(setup, share(), undefined, s.get),

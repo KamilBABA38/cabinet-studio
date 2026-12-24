@@ -46,6 +46,10 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
   unit-tested. `src/panes.js`: dragging the panels beside the drawing wider.
 - `src/knobs.js`: where the handle of a door is; pure and unit-tested. `knob` on a cabinet is what the user
   chose; without it, up on doors that end below 48".
+- `src/woodhoods.js`: ten styles of wood range hoods as parts (boxes, rings, outlines) and their stains;
+  pure and unit-tested. Elevations, the list, 3D and photos (`src/hoodmesh.js`) draw the same parts. An item of
+  type `hood` with `hood` is one; without it, it is the steel hood. `color` (a cabinet color or a stain) and
+  `band` are its finishes, `hoodFinish(item)` in `core.js`. LineCraft has no wood hoods: never make up a price.
 - `src/tiles.js`: patterns, colours and grout of the tiles on the backsplash and the floor; pure and
   unit-tested. `P.style.tile` and `grout` (floor: `ftile`, `fgrout`) are colours that the user chose. A new
   pattern only needs one entry there.

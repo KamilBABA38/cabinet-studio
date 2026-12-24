@@ -3580,3 +3580,129 @@ test('a quote without saved views and renders has no pictures', async ({ page })
   await expect(page.locator('#print img')).toHaveCount(0);
   await expect(page.locator('#print')).toContainText('Item list');
 });
+
+/** A kitchen on drawn walls: a range in the middle of the back wall between base and wall cabinets. */
+async function rangeWall(page: Page) {
+  await newProject(page);
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await pickShape(page, 'Box', '150', '125');
+  await clickPlan(page, 72, 60);
+  await page.keyboard.press('Escape');
+  await page.getByRole('tab', { name: 'Items' }).click();
+  await placeAt(page, 'RANGE36', 75, 12);
+  await page.keyboard.press('Escape');
+}
+
+interface HoodItem {
+  type: string;
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+  h: number;
+  d: number;
+  hood?: string;
+  color?: string;
+  band?: string;
+}
+const hoodOf = (page: Page) =>
+  page.evaluate(() => {
+    const id = JSON.parse(localStorage.getItem('kd.last') ?? '""') as string,
+      all = JSON.parse(localStorage.getItem('kd.projects') ?? '{}') as Record<
+        string,
+        { items: HoodItem[] }
+      >;
+    return all[id]?.items.find((i) => i.type === 'hood');
+  });
+
+test('a wood hood goes over the range, up to the ceiling, and gets its own finishes and price', async ({
+  page,
+}) => {
+  await rangeWall(page);
+  await page.getByRole('button', { name: 'Hoods', exact: true }).click();
+  await expect(page.locator('.card')).toHaveCount(40);
+  await expect(page.locator('.card[data-code="WH-CURVE36"] svg path')).not.toHaveCount(0);
+  await placeAt(page, 'WH-STRAP36', 76, 11);
+  const range = page.locator('#svg .it').filter({ hasText: 'RANGE36' });
+  await expect(range).toHaveCount(1);
+  // Right over the range, with its back at the wall.
+  await expect
+    .poll(() => hoodOf(page))
+    .toMatchObject({ hood: 'strap', x: 75, y: 11, z: 66, h: 30, d: 22, band: 'whiteoak' });
+  await expect(page.locator('#svg .bad')).toHaveCount(0);
+  await expect(page.locator('#svg .cw')).toHaveCount(0);
+
+  const props = page.locator('#props');
+  await props.getByLabel('Hood style').selectOption('Tapered chimney');
+  await expect(props.locator('h3').first()).toContainText('WH-TAPER36');
+  await props.getByLabel('Hood finish').selectOption('Walnut');
+  await props.getByLabel('Finish of the band').selectOption('Honey');
+  await props.getByLabel('Goes up to').selectOption('Top of cabinets');
+  await expect(props.getByLabel('Height', { exact: true })).toHaveValue('18"');
+  await props.getByLabel('Goes up to').selectOption('Ceiling');
+  await expect(props.getByLabel('Height', { exact: true })).toHaveValue('30"');
+  await props.getByLabel('Depth').fill('20');
+  await props.getByLabel('Depth').press('Enter');
+  expect(await hoodOf(page)).toMatchObject({ color: 'walnut', band: 'honey', d: 20, y: 10 });
+
+  // Lower than wood may hang above a cooktop; its top stays at the ceiling.
+  await props.getByLabel('From floor').fill('60');
+  await props.getByLabel('From floor').press('Enter');
+  await expect(props).toContainText('hangs 24" above RANGE36');
+  await expect(props.getByLabel('Height', { exact: true })).toHaveValue('36"');
+  await props.getByLabel('From floor').fill('66');
+  await props.getByLabel('From floor').press('Enter');
+  await expect(props).not.toContainText('above RANGE36');
+
+  // A higher ceiling takes it along.
+  await page.keyboard.press('Escape');
+  await props.getByLabel('Ceiling', { exact: true }).fill('108');
+  await props.getByLabel('Ceiling', { exact: true }).press('Enter');
+  await expect.poll(() => hoodOf(page)).toMatchObject({ z: 66, h: 42 });
+
+  await openView(page, 'Elevations');
+  await expect(page.locator('#svg [data-id] .hd')).not.toHaveCount(0);
+
+  // No price is made up: the list says so until the owner types one.
+  await openView(page, 'Price list');
+  const row = page.locator('.sheet').first().getByRole('row').filter({ hasText: 'WH-TAPER36' });
+  await expect(row).toContainText('Walnut stain, band in Honey stain');
+  await expect(row).toContainText('no price');
+  await expect(page.locator('#main')).toContainText('A wood hood has no price yet');
+  await openView(page, 'Plan');
+  await page.locator('#svg .it').filter({ hasText: 'WH-TAPER36' }).click();
+  await props.locator('[data-iset=price]').fill('1500');
+  await props.locator('[data-iset=price]').press('Enter');
+  await openView(page, 'Price list');
+  await expect(row).toContainText('$1,500.00');
+  await expect(page.locator('#main')).not.toContainText('A wood hood has no price yet');
+});
+
+test('a wood hood follows the color of the kitchen in 3D, and a steel hood stays as it was', async ({
+  page,
+}) => {
+  await rangeWall(page);
+  await placeAt(page, 'WH-BOX36', 75, 11);
+  await expect.poll(() => hoodOf(page)).toMatchObject({ hood: 'box', x: 75 });
+  expect(await hoodOf(page)).not.toHaveProperty('color');
+  await openView(page, '3D');
+  const canvas = page.locator('#gl canvas');
+  await expect(canvas).toBeVisible({ timeout: 20_000 });
+  await page.keyboard.press('Escape');
+  const seen = async () => (await canvas.screenshot()).toString('base64');
+  const before = await seen();
+  await page
+    .locator('#props')
+    .getByRole('button', { name: /Evergreen/ })
+    .click();
+  await expect.poll(seen).not.toBe(before);
+
+  await openView(page, 'Plan');
+  await page.locator('#svg .it').filter({ hasText: 'WH-BOX36' }).click();
+  await page.keyboard.press('Delete');
+  await placeAt(page, 'HOOD36', 75, 10);
+  await expect.poll(() => hoodOf(page)).toMatchObject({ x: 75, y: 10, z: 66, h: 30 });
+  expect(await hoodOf(page)).not.toHaveProperty('hood');
+  await expect(page.locator('#props').getByLabel('Swap to').locator('option')).toHaveCount(3);
+  await expect(page.locator('#props').getByLabel('Hood style')).toHaveCount(0);
+});

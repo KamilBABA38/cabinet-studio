@@ -7,7 +7,7 @@ import { returnSide } from '../returnpanel.js';
 
 export const FORMAT = 1;
 const ITEM =
-  'id src type w h d x y z rot hinge cfg color cmat edge open pull slid show on side cut out knob'.split(
+  'id src type w h d x y z rot hinge cfg color cmat edge open pull slid show on side cut out knob hood band'.split(
     ' ',
   );
 const WALL = 'id ax ay bx by t h cap'.split(' ');
