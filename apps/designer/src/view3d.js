@@ -4,6 +4,10 @@ import * as GEO from './geometry.js';
 import { loadImage, pattern, repeat } from './materials.js';
 import * as MOL from './moldings.js';
 import { cameraOf, pictureFov } from './views.js';
+import { KEY, meter } from './photo/develop.js';
+import { disc, rect, sunlight } from './photo/lights.js';
+import { QUALITY } from './photo/plan.js';
+import { collect } from './photo/scene.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 const V = THREEv();
@@ -2208,23 +2212,16 @@ function THREEv() {
   }
   let cam2 = null;
   /* ----- Lights: sun and sky through the windows, ceiling cans, strips under the wall cabinets, pendants ----- */
-  function area(g, col, I, w, h, p, t) {
-    const l = new T.RectAreaLight(col, I, w, h);
-    l.position.set(...p);
-    g.add(l);
-    l.lookAt(...t);
-    return l;
-  }
   /* Middle of a window, on the room side of the wall */
   const pane = (w) => [w.x - (GEO.sind(w.rot) * w.d) / 2, w.y + (GEO.cosd(w.rot) * w.d) / 2];
   /* Windows that let daylight in: those in the outside walls */
   const outer = (i) => i.type === 'window' && !GEO.hostOf(i, F)?.wall;
   /* Try several sun positions and keep the one whose light falls where the camera sees it */
-  function sunny(g, wins, dir, c) {
+  function sunny(wins, dir, c) {
     const ms = [];
-    scene.updateMatrixWorld();
+    root.updateMatrixWorld();
     c.updateMatrixWorld();
-    scene.traverse((o) => {
+    root.traverse((o) => {
       if (o.isMesh && o.material !== mats.gls) ms.push(o);
     });
     const rc = new T.Raycaster(),
@@ -2261,36 +2258,41 @@ function THREEv() {
           if (!best || v > best.v) best = { v, d };
         }
     }
-    const s = new T.DirectionalLight('#ffe3c0', 14);
-    s.position.copy(best.d).multiplyScalar(-200);
-    g.add(s, s.target);
+    return best.d.multiplyScalar(-1).toArray();
   }
+  /* Gives the lamps (see photo/lights.js), the sun, and the parts of the lamps that can be seen */
   function lighting(night, lamps, c) {
     const g = new T.Group(),
+      lights = [],
       R = K.P.room,
       wins = K.P.items.filter(outer),
-      glow = (c, k) =>
-        new T.MeshStandardMaterial({ color: '#000', emissive: c, emissiveIntensity: k });
+      glow = (l, n = 0) => {
+        const m = new T.MeshStandardMaterial({ color: '#000', emissive: '#fff' });
+        m.emissive.setRGB(...l.color);
+        m.userData.photo = { light: n || -1 };
+        return m;
+      };
     const dir = (r) => [-GEO.sind(r), GEO.cosd(r)];
     for (const w of wins) {
       const n = dir(w.rot),
-        [x, y] = pane(w),
-        z = w.z + w.h / 2;
-      area(
-        g,
-        night ? '#5f7fc4' : '#dfeaff',
-        night ? 0.25 : 9,
-        w.w - 3,
-        w.h - 3,
-        [x - n[0] * 1.1, z, y - n[1] * 1.1],
-        [x + n[0] * 50, z - 6, y + n[1] * 50],
+        [x, y] = pane(w);
+      lights.push(
+        rect({
+          kind: 'sky',
+          pos: [x - n[0] * 1.1, w.z + w.h / 2, y - n[1] * 1.1],
+          n: [n[0], 0, n[1]],
+          u: [n[1], 0, -n[0]],
+          w: w.w - 3,
+          h: w.h - 3,
+          color: night ? '#5f7fc4' : '#dfeaff',
+          power: night ? 0.25 : 9,
+        }),
       );
     }
-    if (wins.length && !night) sunny(g, wins, dir, c);
+    const sun = wins.length && !night ? sunlight(sunny(wins, dir, c), '#ffe3c0', 14) : null;
     const nx = Math.max(1, Math.round(R.w / 68)),
       ny = Math.max(1, Math.round(R.d / 68)),
-      rim = new T.MeshStandardMaterial({ color: '#f6f6f4', roughness: 0.5 }),
-      em = glow('#ffe2bd', night ? 14 : 9);
+      rim = new T.MeshStandardMaterial({ color: '#f6f6f4', roughness: 0.5 });
     for (let i = 0; i < nx; i++)
       for (let j = 0; j < ny; j++) {
         const x = ((i + 0.5) * R.w) / nx,
@@ -2306,22 +2308,19 @@ function THREEv() {
           lamps.some((l) => Math.hypot(l[0] - x, l[2] - y) < 16)
         )
           continue;
-        const l = area(
-          g,
-          '#ffe6cb',
-          night ? 62 : 36,
-          4.4,
-          4.4,
-          [x, R.h - 0.35, y],
-          [x, 0, y + 0.01],
-        );
-        l.isCircular = true;
-        const o = new T.Mesh(new T.TorusGeometry(2.75, 0.3, 10, 40), rim);
+        const l = disc({
+          pos: [x, R.h - 0.35, y],
+          r: 2.2,
+          color: '#ffe6cb',
+          power: night ? 62 : 36,
+        });
+        lights.push(l);
+        const o = new T.Mesh(new T.TorusGeometry(2.55, 0.36, 10, 40), rim);
         o.rotation.x = Math.PI / 2;
         o.position.set(x, R.h - 0.1, y);
-        const d = new T.Mesh(new T.CircleGeometry(2.6, 32), em);
+        const d = new T.Mesh(new T.CircleGeometry(2.2, 32), glow(l, lights.length));
         d.rotation.x = Math.PI / 2;
-        d.position.set(x, R.h - 0.08, y);
+        d.position.set(...l.pos);
         g.add(o, d);
       }
     /* strips: one per run of wall cabinets */
@@ -2359,26 +2358,29 @@ function THREEv() {
       } else runs.push({ rot: i.rot, u0: u - i.w / 2, u1: u + i.w / 2, z: i.z, d: i.d, i, u });
     }
     for (const r of runs) {
-      const a = (r.rot * Math.PI) / 180,
-        k = (r.u0 + r.u1) / 2 - r.u,
-        [x, y] = K.toWorld(r.i, k, r.d / 2 - 3.2),
-        l = new T.RectAreaLight('#ffd9ad', night ? 34 : 20, r.u1 - r.u0 - 2, 1.1);
-      l.position.set(x, r.z - 0.25, y);
-      l.rotation.set(-Math.PI / 2, -a, 0, 'YXZ');
-      g.add(l);
+      const k = (r.u0 + r.u1) / 2 - r.u,
+        [x, y] = K.toWorld(r.i, k, r.d / 2 - 3.2);
+      lights.push(
+        rect({
+          pos: [x, r.z - 0.25, y],
+          n: [0, -1, 0],
+          u: [GEO.cosd(r.rot), 0, GEO.sind(r.rot)],
+          w: r.u1 - r.u0 - 2,
+          h: 1.1,
+          color: '#ffd9ad',
+          power: night ? 34 : 20,
+        }),
+      );
     }
     for (const [x, y, z, s] of lamps) {
-      const l = area(
-        g,
-        '#ffddb6',
-        night ? 30 : 15,
-        9 * s,
-        9 * s,
-        [x, y + 2.2 * s, z],
-        [x, 0, z + 0.01],
-      );
-      l.isCircular = true;
-      const b = new T.Mesh(new T.SphereGeometry(1.7 * s, 20, 14), glow('#ffdcae', night ? 16 : 9));
+      const l = disc({
+        pos: [x, y + 2.2 * s, z],
+        r: 4.5 * s,
+        color: '#ffddb6',
+        power: night ? 30 : 15,
+      });
+      lights.push(l);
+      const b = new T.Mesh(new T.SphereGeometry(1.7 * s, 20, 14), glow(l));
       b.position.set(x, y + 4.6 * s, z);
       g.add(b);
     }
@@ -2386,13 +2388,54 @@ function THREEv() {
     const q = facing(),
       at = [R.w / 2 + q[0] * R.w * 0.36, R.d / 2 + q[1] * R.d * 0.36],
       [fx, fy] = R.pts ? inner(...at, 20) : at,
-      from = [fx, R.h - 3, fy];
-    area(g, '#fff1e0', night ? 0.5 : wins.length ? 1.2 : 2.4, R.w * 0.5, R.d * 0.32, from, [
-      R.w / 2 - q[0] * R.w * 0.25,
-      20,
-      R.d / 2 - q[1] * R.d * 0.25,
-    ]);
-    return g;
+      from = new T.Vector3(fx, R.h - 3, fy),
+      n = new T.Vector3(R.w / 2 - q[0] * R.w * 0.25, 20, R.d / 2 - q[1] * R.d * 0.25)
+        .sub(from)
+        .normalize(),
+      u = new T.Vector3(0, 1, 0).cross(n).normalize();
+    lights.push(
+      rect({
+        kind: 'soft',
+        pos: from.toArray(),
+        n: n.toArray(),
+        u: u.toArray(),
+        w: R.w * 0.5,
+        h: R.d * 0.32,
+        color: '#fff1e0',
+        power: night ? 0.5 : wins.length ? 1.2 : 2.4,
+      }),
+    );
+    return { g, lights, sun };
+  }
+  /* The same lamps for the older engine */
+  function areaLights({ g, lights, sun }) {
+    const a = new T.Group();
+    a.add(g);
+    for (const l of lights) {
+      const k = Math.max(...l.color),
+        q = new T.RectAreaLight('#fff', k, l.w, l.h);
+      q.color.setRGB(...l.color.map((v) => v / k));
+      q.isCircular = l.kind === 1;
+      q.matrixAutoUpdate = false;
+      /* its light leaves towards -z */
+      q.matrix.makeBasis(
+        new T.Vector3(...l.u).normalize(),
+        new T.Vector3(...l.v).normalize().negate(),
+        new T.Vector3(...l.n).negate(),
+      );
+      q.matrix.setPosition(...l.pos);
+      q.matrix.decompose(q.position, q.quaternion, q.scale);
+      q.scale.set(1, 1, 1);
+      q.matrixAutoUpdate = true;
+      a.add(q);
+    }
+    if (sun) {
+      const s = new T.DirectionalLight('#fff', 1);
+      s.color.setRGB(...sun.color);
+      s.position.set(...sun.dir).multiplyScalar(200);
+      a.add(s, s.target);
+    }
+    return a;
   }
   /* ----- Camera: a 24 mm lens at chest height, kept level so vertical lines stay vertical ----- */
   function shot(mode, asp) {
@@ -2599,25 +2642,6 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
       },
     };
   }
-  /* Expose and white-balance for the light, not for the picture: radiance divided by surface colour. A dark kitchen stays dark, and door colours stay true. */
-  function meter(b, alb, key) {
-    const v = [],
-      m = [0, 0, 0];
-    for (let i = 0; i < b.length; i += 4 * 61) {
-      const a = [alb[i] / 255, alb[i + 1] / 255, alb[i + 2] / 255];
-      if (Math.min(...a) < 0.06 || Math.min(...a) > 0.995) continue;
-      const q = [b[i] / a[0], b[i + 1] / a[1], b[i + 2] / a[2]],
-        l = 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2];
-      if (!(l > 1e-5 && l < 1e3)) continue;
-      v.push(l);
-      for (let k = 0; k < 3; k++) m[k] += q[k] / l;
-    }
-    if (!v.length) return [1, 1, 1];
-    v.sort((x, y) => x - y);
-    const e = key / v[(v.length * 0.6) | 0],
-      w = m.map((x) => x / v.length);
-    return w.map((x) => e * Math.pow(x, key < 0.6 ? -0.55 : -0.8));
-  }
   /* colour and surface direction of every pixel, so the denoiser keeps edges and wood grain sharp */
   function guides(r, cm, W, H) {
     const read = (t) => {
@@ -2721,26 +2745,183 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
     t.needsUpdate = true;
     return t;
   }
+  /* ----- The fast engine, on WebGPU: see photo/tracer.js ----- */
+  let tracer = null,
+    /* how often the graphics card was lost while a photo was being made */
+    losses = 0;
+  const fast = async () => {
+    const t = await (tracer ??= (async () => {
+      if (!navigator.gpu || losses > 1) return null;
+      const { openTracer } = await import('./photo/tracer.js');
+      return openTracer();
+    })().catch((e) => {
+      console.warn('photo engine', e);
+      return null;
+    }));
+    if (!t?.dead) return t;
+    tracer = null;
+    return fast();
+  };
+  /* The kitchen as the 3D view draws it, in the frame of the photo, until the first light is there */
+  function sketch(c, canvas) {
+    const size = rnd.getSize(new T.Vector2()),
+      ratio = rnd.getPixelRatio();
+    rnd.setPixelRatio(1);
+    rnd.setSize(canvas.width, canvas.height, false);
+    sync(c);
+    rnd.render(scene, c);
+    canvas.getContext('2d').drawImage(rnd.domElement, 0, 0);
+    rnd.setPixelRatio(ratio);
+    rnd.setSize(size.x, size.y, false);
+    draw();
+  }
+  let stages = { key: '' };
+  /* Everything in the room for this photo: added objects, lamps and which walls are left out */
+  async function setting(o, c, night) {
+    cam2 = [c.position.x, c.position.z];
+    const inside = c.position.y < K.P.room.h && GEO.inRoom(K.P.room, cam2[0], cam2[1]),
+      key = JSON.stringify([built, o.decor, o.decor && cam2]),
+      hdr = skyMap();
+    if (stages.key !== key) stages = { key, g: o.decor ? await props() : null };
+    await Promise.allSettled([...pend]);
+    const stage = stages.g;
+    return {
+      inside,
+      hdr: await hdr,
+      stage,
+      light: lighting(night, stage?.userData.lamps || [], c),
+    };
+  }
+  /* What the photo engine must know about a material beyond what three.js does */
+  const describe = (m) =>
+    m === mats.gls
+      ? { glass: true, color: [0.96, 0.98, 0.97] }
+      : m === mats.ceil
+        ? { emit: [0, 0, 0], color: [0.86, 0.86, 0.85] }
+        : m === mats.steel
+          ? { brushed: true }
+          : m.userData.photo;
+  async function shootFast(t, el, o, cb, my) {
+    /* the browser tests ask for a very small photo */
+    const q = o.plan || QUALITY[o.q] || QUALITY.good,
+      night = o.time === 'night',
+      gone = () => job !== my,
+      c = shot(o.view, q.w / q.h),
+      canvas = document.createElement('canvas');
+    canvas.width = q.w;
+    canvas.height = q.h;
+    sketch(c, canvas);
+    el.replaceChildren(canvas);
+    my.canvas = canvas;
+    t.filter();
+    const { inside, hdr, stage, light } = await setting(o, c, night);
+    if (gone()) return;
+    performance.mark('photo:loaded');
+    cb('light', 0);
+    const vis = [ceil, ...walls].map((w) => w.visible),
+      p = c.position;
+    ceil.visible = inside;
+    for (const w of walls)
+      w.visible =
+        inside ||
+        w.userData.inner ||
+        (p.x - w.userData.c[0]) * w.userData.n[0] + (p.z - w.userData.c[1]) * w.userData.n[1] >
+          -0.5;
+    const roots = [root, light.g, ...(stage ? [stage] : [])],
+      seen = [ceil, ...walls].map((w) => +w.visible).join('');
+    for (const g of roots) g.updateMatrixWorld(true);
+    const { meshes, mats: list, textures } = collect(roots, { describe });
+    [ceil, ...walls].forEach((w, i) => (w.visible = vis[i]));
+    await t.ready;
+    await t.setScene({ key: stages.key + seen + light.lights.length, meshes: () => meshes });
+    const ids = await t.setTextures(textures);
+    if (gone()) return;
+    t.setMaterials(list.map((m) => ({ ...m, tex: m.tex.map((i) => (i < 0 ? 0 : ids[i])) })));
+    t.setLights(light.lights);
+    t.setSky(
+      hdr && {
+        id: hdr.uuid,
+        data: hdr.image.data,
+        width: hdr.image.width,
+        height: hdr.image.height,
+      },
+    );
+    performance.mark('photo:ready');
+    c.updateMatrixWorld();
+    const e = c.matrixWorld.elements,
+      plain = !inside || !hdr;
+    const done = await t.shoot(
+      {
+        inv: new T.Matrix4().multiplyMatrices(c.matrixWorld, c.projectionMatrixInverse).elements,
+        eye: p.toArray(),
+        pixel: (2 * Math.tan((c.fov * Math.PI) / 360)) / q.h,
+        right: [e[0], e[1], e[2]],
+        up: [e[4], e[5], e[6]],
+        ahead: [-e[8], -e[9], -e[10]],
+        sun: light.sun?.dir ?? [0, 1, 0],
+        sunSize: 0.012,
+        sunLight: light.sun?.color ?? [0, 0, 0],
+        inside,
+        plain,
+        back: plain
+          ? new T.Color(night ? '#0b1424' : inside ? '#e8f1f7' : '#dbe4e9').toArray()
+          : night
+            ? [0.012, 0.018, 0.034]
+            : [1, 1, 1],
+        turn: (o.sky || 0) / (2 * Math.PI),
+        sky: inside ? 3.2 : 1,
+        skyMax: 12,
+      },
+      q,
+      canvas,
+      night ? KEY.night : KEY.day,
+      cb,
+      () => !gone(),
+    );
+    if (gone()) return;
+    if (!done) throw new Error('lost');
+    my.info = () => done;
+    finish(canvas, cb, my);
+  }
+  function finish(canvas, cb, my) {
+    K.shot = canvas.toDataURL('image/jpeg', 0.9);
+    my.done = true;
+    cb('done', 1);
+  }
   async function startRender(el, o, cb) {
     stopRender();
-    const my = (job = { live: true }),
-      gone = () => !my.live;
+    const my = (job = { live: true });
+    cb('load', 0);
+    build();
+    for (;;) {
+      const t = await fast();
+      if (job !== my) return;
+      if (!t) {
+        await shootOld(el, o, cb, my);
+        return;
+      }
+      try {
+        await shootFast(t, el, o, cb, my);
+        return;
+      } catch (e) {
+        if (job !== my) return;
+        console.warn('photo engine', e);
+        /* the graphics card was lost or is full: once more with a fresh start, then the older engine */
+        losses++;
+        t.close();
+      }
+    }
+  }
+  async function shootOld(el, o, cb, my) {
+    const gone = () => !my.live;
     let undo = () => {};
     try {
-      cb('load', 0);
-      build();
       const [W, H, N, TS] = QUAL[o.q] || QUAL.good,
         night = o.time === 'night',
         { WebGLPathTracer } = await import('three-gpu-pathtracer/build/index.module.js');
       const c = shot(o.view, W / H);
-      cam2 = [c.position.x, c.position.z];
-      const inside = c.position.y < K.P.room.h && GEO.inRoom(K.P.room, cam2[0], cam2[1]);
       denoiser();
-      const [hdr, stage] = await Promise.all([
-        skyMap(),
-        o.decor ? props() : null,
-        Promise.allSettled([...pend]),
-      ]);
+      const { inside, hdr, stage, light } = await setting(o, c, night);
       if (gone()) return;
       const r = new T.WebGLRenderer({
         antialias: false,
@@ -2755,7 +2936,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
       el.replaceChildren(r.domElement);
       const extra = new T.Group();
       if (stage) extra.add(stage);
-      extra.add(lighting(night, stage?.userData.lamps || [], c));
+      extra.add(areaLights(light));
       const old = {
         bg: scene.background,
         env: scene.environmentIntensity,
@@ -2840,7 +3021,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
       draw();
       const L = lab(r, W, H),
         buf = new Float32Array(W * H * 4),
-        key = night ? 0.55 : 0.8;
+        key = night ? KEY.night : KEY.day;
       let ev = [1, 1, 1],
         metered = 0,
         clean = null;
@@ -2850,7 +3031,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
         const u = await denoiser();
         if (!u || gone()) return false;
         grab();
-        ev = meter(buf, G.alb, key);
+        ev = meter(buf, G.alb, key, 4 * 61, 255);
         const inp = new Float32Array(buf.length),
           k = [...ev, 1];
         for (let i = 0; i < buf.length; i++) {
@@ -2886,7 +3067,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
             if (n >= 1) {
               if (n >= 2 && metered < 3 && n >= metered * 3) {
                 grab();
-                ev = meter(buf, G.alb, key);
+                ev = meter(buf, G.alb, key, 4 * 61, 255);
                 metered++;
               }
               if (!clean) L.show(pt.target.texture, ev);
@@ -2900,14 +3081,12 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
             cb('clean', 1);
             if (!(await tidy()) && !gone()) {
               grab();
-              ev = meter(buf, G.alb, key);
+              ev = meter(buf, G.alb, key, 4 * 61, 255);
               L.show(pt.target.texture, ev);
             }
             if (gone()) return;
-            K.shot = r.domElement.toDataURL('image/jpeg', 0.9);
-            my.done = true;
             next.stop();
-            cb('done', 1);
+            finish(r.domElement, cb, my);
             return;
           }
         } catch (e) {
@@ -3005,7 +3184,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
     },
     startRender,
     stopRender,
-    renderImage: (t = 'image/png') => job?.r?.domElement.toDataURL(t, 0.88),
+    renderImage: (t = 'image/png') => (job?.canvas ?? job?.r?.domElement)?.toDataURL(t, 0.88),
     get job() {
       return job;
     },
