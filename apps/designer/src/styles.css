@@ -1349,3 +1349,255 @@ progress {
 #hint {
   pointer-events: none;
 }
+
+/* New from a plan */
+.box.plan {
+  display: flex;
+  flex-direction: column;
+  width: min(860px, 100%);
+  height: 92vh;
+  overflow: hidden;
+}
+.box.plan.full {
+  width: min(1560px, 100%);
+}
+.box.plan h2 {
+  flex: none;
+}
+.box.plan .grow {
+  flex: 1;
+}
+.plbody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.plstart {
+  display: grid;
+  gap: 14px;
+  padding-right: 4px;
+}
+.plstart p {
+  margin: 0;
+}
+.plstart .drop {
+  padding: 26px 20px;
+}
+.plshots {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 12px;
+}
+.plshots figure {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  text-align: center;
+}
+.plshots img {
+  width: 100%;
+  height: 130px;
+  object-fit: contain;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.plshots div {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+}
+.plkey,
+.plsend {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  background: var(--soft);
+  border-radius: 8px;
+}
+.plkey label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.plkey input {
+  flex: 1;
+}
+.plnote {
+  flex: none;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  background: var(--blue-s);
+  border-radius: 8px;
+}
+.plnote.bad {
+  background: var(--red-s);
+  color: var(--red);
+}
+.plwait {
+  flex: 1;
+  display: grid;
+  gap: 12px;
+  align-content: center;
+  justify-items: center;
+  text-align: center;
+}
+.plwait progress {
+  max-width: 360px;
+}
+.plfoot {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding-top: 14px;
+}
+.plcols {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 16px;
+}
+.plleft {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pltabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pltabs [aria-selected='true'],
+.pltabs [aria-pressed='true'] {
+  background: var(--blue-s);
+  border-color: var(--blue);
+}
+.plview {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.plview img {
+  display: block;
+  background: #fff;
+}
+.plview svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.plview p {
+  padding: 20px;
+}
+.plwall circle {
+  fill: var(--blue);
+}
+.plwall text {
+  fill: var(--on);
+  font-size: 8px;
+  font-weight: 700;
+  text-anchor: middle;
+}
+.pllist {
+  min-height: 0;
+  overflow: auto;
+  padding-right: 6px;
+}
+.pllist section {
+  margin-bottom: 18px;
+}
+.pllist h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.pllist p {
+  margin: 0 0 8px;
+}
+.plrow {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.plrow.off .plfields > :not(.pluse) {
+  opacity: 0.45;
+}
+.plfields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: end;
+}
+.plfields label:not(.pluse) {
+  display: grid;
+  gap: 2px;
+}
+.plfields label > span {
+  font-size: 12px;
+  color: var(--mut);
+}
+.plfields input:not([type='checkbox']) {
+  width: 150px;
+}
+.plfields input.num {
+  width: 72px;
+}
+.plfields input[list] {
+  width: 88px;
+}
+.plfields select {
+  width: 112px;
+}
+.plname,
+.pluse {
+  align-self: center;
+  width: 92px;
+  overflow-wrap: anywhere;
+}
+.plrow > .pluse {
+  width: auto;
+}
+.plpage {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.plmark {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-left: 4px solid var(--topline);
+  background: var(--top2);
+  border-radius: 4px;
+}
+.plmark span {
+  flex: 1;
+}
+.plmark button {
+  flex: none;
+}
+.plmark.ask {
+  border-color: var(--red);
+  background: var(--red-s);
+}
+.plmark.info,
+.plmark.ok {
+  border-color: var(--line);
+  background: none;
+  color: var(--mut);
+}
+.plmark.plnow {
+  outline: 2px solid var(--blue);
+}
+@media (max-width: 900px) {
+  .plcols {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 38% minmax(0, 1fr);
+  }
+}

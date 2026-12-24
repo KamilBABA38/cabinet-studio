@@ -90,14 +90,19 @@ export const finishRender = (page: Page) =>
     (window as unknown as { testFinish: () => void }).testFinish();
   });
 
-/** Fails any test during which the page logs an error or throws. */
-export const test = base.extend<{ failOnPageErrors: undefined }>({
+/**
+ * Fails any test during which the page logs an error or throws. A test that makes requests fail on
+ * purpose names the messages that the browser itself logs for them in `expectedErrors`.
+ */
+export const test = base.extend<{ expectedErrors: string[]; failOnPageErrors: undefined }>({
+  expectedErrors: [[], { option: true }],
   failOnPageErrors: [
-    async ({ page }, use) => {
+    async ({ page, expectedErrors }, use) => {
       const errors: string[] = [];
       page.on('pageerror', (error) => errors.push(error.message));
       page.on('console', (message) => {
-        if (message.type() === 'error') errors.push(message.text());
+        if (message.type() === 'error' && !expectedErrors.includes(message.text()))
+          errors.push(message.text());
       });
       await use(undefined);
       expect(errors).toEqual([]);

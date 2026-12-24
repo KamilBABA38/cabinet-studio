@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "oidn-web": "0.5.0",
+    "pdfjs-dist": "6.5.438",
     "three": "0.170.0",
     "three-gpu-pathtracer": "0.0.23",
     "three-mesh-bvh": "0.7.8"

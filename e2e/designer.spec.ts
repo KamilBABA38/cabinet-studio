@@ -10,6 +10,7 @@ import {
   smallPhotos,
   test,
 } from './fixtures';
+import { MARKS, NOTE, SERVICE, choosePlan, planPdf, sendAnswer } from './plan';
 
 test.beforeEach(async ({ page }) => {
   await servePhotos(page);
@@ -1929,6 +1930,201 @@ test('a tray in a cabinet and one added to the price list are ordered on one row
     '',
     '2',
   ]);
+});
+
+test.describe('New from a plan', () => {
+  const readPlan = async (page: Page) => {
+    await page.getByRole('button', { name: 'New from a plan' }).click();
+    await choosePlan(page);
+    await expect(page.getByAltText('Page 2')).toBeVisible();
+    await page.getByRole('button', { name: 'Read the plan' }).click();
+  };
+  /** The first page is the plan, the second one has a note. */
+  const answerBoth = (page: Page, plan: unknown = MARKS) => {
+    let n = 0;
+    return page.route(SERVICE, (route) => sendAnswer(route, n++ % 2 ? NOTE : plan));
+  };
+  const row = (page: Page, ref: string) => page.locator(`[data-ref="${ref}"]`);
+
+  test('a plan is read, corrected and made into a new project', async ({ page }) => {
+    const sent: string[] = [];
+    page.on('request', (request) => {
+      if (request.url().includes(':11434/')) sent.push(request.postData() ?? '');
+    });
+    await answerBoth(page);
+    await readPlan(page);
+    await expect(page.getByRole('heading', { name: 'Check what was read' })).toBeVisible();
+
+    // One request for each page, with its picture and without the name of the file.
+    expect(sent).toHaveLength(2);
+    for (const body of sent) {
+      const { messages } = JSON.parse(body) as { messages: { images: string[] }[] };
+      expect(messages[0]?.images).toHaveLength(1);
+      expect(body).not.toContain('plan.pdf');
+    }
+
+    // Nothing is made while an answer is missing, and every guess is in sight.
+    const create = page.getByRole('button', { name: 'Create the layout' });
+    await expect(create).toBeDisabled();
+    await expect(page.getByText(/takes every room as a rectangle/)).toBeVisible();
+    await expect(row(page, 'wall:3')).toContainText('The other walls make it 132".');
+    const b31 = page.locator('[data-ref^="item:"]', { hasText: 'B31 is not in the catalog' });
+    await expect(b31).toContainText('The nearest is B30');
+    await page.getByRole('button', { name: 'Use 32"' }).click();
+    await expect(create).toBeEnabled();
+
+    await b31.getByLabel('Code').fill('b33');
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('not in the catalog')).toHaveCount(0);
+    await row(page, 'wall:0').getByLabel('Length').fill(`13' 6"`);
+    await page.keyboard.press('Enter');
+    await expect(row(page, 'wall:0').getByLabel('Length')).toHaveValue('162"');
+    await page.getByRole('tab', { name: 'New layout' }).click();
+    await expect(page.getByRole('img', { name: 'The new layout' })).toContainText('B33');
+
+    await create.click();
+    await expect(page.getByText(/not checked yet/)).toBeVisible();
+    await page.getByRole('button', { name: 'Create anyway' }).click();
+
+    await expect(planItems(page)).toHaveCount(9);
+    await expect(page.locator('#svg .bad')).toHaveCount(0);
+    await expect(page.locator('#svg')).toContainText('Gas line stays where it is');
+    await expect(page.locator('#svg')).toContainText('Not checked:');
+    const saved = await page.evaluate(() => localStorage.getItem('kd.projects'));
+    const projects = Object.values(
+      JSON.parse(saved ?? '{}') as Record<string, { name: string; room: { w: number } }>,
+    );
+    expect(projects.map((p) => p.room.w)).toContain(162);
+    expect(projects.some((p) => p.name === 'Sample kitchen')).toBe(true);
+  });
+
+  test('closing the window by mistake does not lose a reading', async ({ page }) => {
+    await answerBoth(page);
+    await readPlan(page);
+    await page.getByRole('button', { name: 'Use 32"' }).click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByLabel('Project name')).toHaveValue('Sample kitchen');
+    await page.getByRole('button', { name: 'Projects' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'New from a plan' }).click();
+    await expect(page.getByRole('button', { name: 'Create the layout' })).toBeEnabled();
+  });
+
+  test('asks for one known size when the plan has none', async ({ page }) => {
+    await answerBoth(page, { room: MARKS.room, texts: [], boxes: [] });
+    await readPlan(page);
+    await expect(page.getByText(/Type one length that you know/)).toBeVisible();
+    await row(page, 'wall:0').getByLabel('Length').fill(`13'`);
+    await page.keyboard.press('Enter');
+    await row(page, 'wall:1').getByRole('button', { name: 'Use 132"' }).click();
+    await expect(page.getByRole('button', { name: 'Create the layout' })).toBeEnabled();
+  });
+
+  test.describe('errors', () => {
+    test.use({
+      expectedErrors: [
+        'Failed to load resource: the server responded with a status of 404 (Not Found)',
+        'Failed to load resource: net::ERR_CONNECTION_REFUSED',
+      ],
+    });
+    test('says in plain words what went wrong', async ({ page }) => {
+      let reply: 'off' | 'model' | 'empty' | 'nonsense' | 'long' = 'off';
+      await page.route(SERVICE, async (route) => {
+        if (reply === 'off') return route.abort('connectionrefused');
+        if (reply === 'empty') return sendAnswer(route, NOTE);
+        if (reply === 'nonsense') return sendAnswer(route, 'three rooms');
+        if (reply === 'long') return sendAnswer(route, MARKS, 'length');
+        return route.fulfill({
+          status: 404,
+          headers: { 'access-control-allow-origin': '*' },
+          json: { error: 'model not found' },
+        });
+      });
+      const send = page.getByRole('button', { name: 'Read the plan' });
+      const problem = page.getByRole('alert');
+
+      await page.getByRole('button', { name: 'New from a plan' }).click();
+      await expect(send).toBeDisabled();
+      await choosePlan(page, {
+        name: 'plan.pdf',
+        mimeType: 'application/pdf',
+        buffer: Buffer.from('no'),
+      });
+      await expect(problem).toHaveText('plan.pdf could not be opened. The file may be damaged.');
+      await choosePlan(page, {
+        name: 'IMG_1.HEIC',
+        mimeType: 'image/heic',
+        buffer: Buffer.from('no'),
+      });
+      await expect(problem).toContainText('iPhone photo in a format this app cannot open');
+      for (let k = 0; k < 10; k++) {
+        await choosePlan(page);
+        await expect(page.getByAltText(`Page ${String(2 * k + 2)}`, { exact: true })).toBeVisible();
+      }
+      await choosePlan(page);
+      await expect(problem).toContainText('more than 20 pages');
+      await page.getByRole('button', { name: 'Remove page 20' }).click();
+      await expect(problem).toHaveCount(0);
+
+      // No key and no cost anywhere: the reader is free.
+      await expect(page.getByLabel('Key')).toHaveCount(0);
+      await expect(page.getByRole('dialog')).toContainText('it costs nothing');
+      for (const [name, text] of [
+        ['off', 'The free reader is not running'],
+        ['model', 'has no AI model yet'],
+        ['empty', 'No room was found on these pages'],
+        ['nonsense', 'was not usable'],
+        ['long', 'too much on one page'],
+      ] as const) {
+        reply = name;
+        await send.click();
+        await expect(problem).toContainText(text);
+      }
+    });
+  });
+
+  test('opens a PDF while the window is minimized', async ({ page }) => {
+    await page.getByRole('button', { name: 'New from a plan' }).click();
+    // A window that is not on the screen gets no frames.
+    await page.evaluate(() => {
+      window.requestAnimationFrame = () => 0;
+    });
+    await choosePlan(page);
+    await expect(page.getByAltText('Page 2')).toBeVisible();
+  });
+
+  test('takes photos that are dropped or pasted, and turns them', async ({ page }) => {
+    await page.getByRole('button', { name: 'New from a plan' }).click();
+    for (const type of ['drop', 'paste']) {
+      await page.evaluate(
+        async ([name, pdf]) => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 300;
+          canvas.height = 200;
+          const blob = await new Promise<Blob | null>((ok) => {
+            canvas.toBlob(ok);
+          });
+          const files = new DataTransfer();
+          files.items.add(new File([blob ?? ''], 'photo.png', { type: 'image/png' }));
+          files.items.add(new File([pdf ?? ''], 'plan.pdf', { type: 'application/pdf' }));
+          document.body.dispatchEvent(
+            name === 'drop'
+              ? new DragEvent('drop', { dataTransfer: files, bubbles: true, cancelable: true })
+              : new ClipboardEvent('paste', { clipboardData: files, bubbles: true }),
+          );
+        },
+        [type, planPdf().toString('latin1')],
+      );
+      await expect(page.getByAltText(type === 'drop' ? 'Page 3' : 'Page 6')).toBeVisible();
+    }
+    await expect(page.getByRole('heading', { name: 'New from a plan' })).toBeVisible();
+    const shape = () =>
+      page
+        .getByAltText('Page 1')
+        .evaluate((img: HTMLImageElement) => img.decode().then(() => img.naturalWidth));
+    expect(await shape()).toBe(300);
+    await page.getByRole('button', { name: 'Turn page 1' }).click();
+    await expect.poll(shape).toBe(200);
+  });
 });
 
 interface SavedView {

@@ -36,6 +36,11 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
 - `src/geometry.js`: walls at any angle and snapping; `src/shapes.js`: the L, U and box of the Walls
   group; both pure and unit-tested. `src/materials.js`: the
   user's countertops, tiles and floors made from photos (IndexedDB, shared by all projects).
+- `src/plan*.js`: a new project from a PDF or photo ([decision 7](docs/decisions/0007-plans-read-by-ai.md)).
+  `planread.js` (shape and check of the reading), `planmarks.js` (from texts and rectangles to a
+  room) and `planbuild.js` (makes the kitchen) are pure and unit-tested; `planlocal.js` is the only
+  file that talks to the AI, which runs free on the user's own computer (Ollama). Never hide a guess,
+  and never add a paid or online reader without the owner's yes.
 - Colours in `styles.css` and in drawings are CSS variables with a light and a dark value; print is
   always light.
 - Saved projects use `v: 5`. A format change needs a step in `migrate()` and a test with an old project.

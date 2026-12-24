@@ -25,6 +25,8 @@ import { moveViews, nextName, readViews } from './views.js';
 import { mirrored } from './mirror.js';
 import { amount, readCosts, splitCosts } from './costs.js';
 import { wheelClicks } from './wheelclick.js';
+import { localReader } from './planlocal.js';
+import { planWindow } from './planwindow.js';
 import {
   MATS,
   cutPhoto,
@@ -2463,6 +2465,7 @@ function renderTop() {
 const IC = {
   open: 'M3 16V5h5l2 2h7v2M3 16l2.5-7H19l-2.5 7z',
   save: 'M4 3h10l3 3v11H4zM7 3v5h6V3M7 17v-5h7v5',
+  fromplan: 'M10 17H3V3h9l3 3v3M6 7h4M6 10h3M12 17l.5-2.5L17 10l2 2-4.5 4.5z',
   copy: 'M7 7h10v10H7zM13 7V3H3v10h4',
   paste: 'M6 4H4v13h12V4h-2M7 2.5h6v3H7zM7 10h6M7 13h4',
   dup: 'M3 5h6v10H3zM11 5h6v10h-6zM14 8v4M12 10h4',
@@ -2544,7 +2547,12 @@ function ribbonHTML() {
       : '';
   return {
     home: () =>
-      grp('File', tb('openfile', 'Open file', 'open') + tb('savefile', 'Save file', 'save')) +
+      grp(
+        'File',
+        tb('openfile', 'Open file', 'open') +
+          tb('savefile', 'Save file', 'save') +
+          tb('fromplan', 'New from a plan', 'fromplan'),
+      ) +
       grp(
         'Edit',
         tb('copy', 'Copy', 'copy', {
@@ -3514,10 +3522,75 @@ function closeModal() {
 }
 function projectsModal() {
   const a = Object.values(store.get('projects', {})).sort((x, y) => y.updated - x.updated);
-  modal(`<h2>${L('Projeler', 'Projects')}</h2><div class="row" style="margin-bottom:12px"><button class="pri" data-act="newp">${L('Boş proje aç', 'New blank project')}</button><button data-act="demo">${L('Örnek mutfağı aç', 'Open sample kitchen')}</button><button data-act="savefile">${L('Bu projeyi dosyaya kaydet', 'Save this project to a file')}</button><button data-act="openfile">${L('Dosyadan aç', 'Open from file')}</button><button data-act="backup">Back up all projects</button></div>
+  modal(`<h2>${L('Projeler', 'Projects')}</h2><div class="row" style="margin-bottom:12px"><button class="pri" data-act="newp">${L('Boş proje aç', 'New blank project')}</button><button data-act="fromplan">New from a plan</button><button data-act="demo">${L('Örnek mutfağı aç', 'Open sample kitchen')}</button><button data-act="savefile">${L('Bu projeyi dosyaya kaydet', 'Save this project to a file')}</button><button data-act="openfile">${L('Dosyadan aç', 'Open from file')}</button><button data-act="backup">Back up all projects</button></div>
  <table>${a.map((p) => `<tr><td><b>${esc(p.name)}</b>${p.id === P.id ? ` <span class="mut">${L('(açık)', '(open)')}</span>` : ''}<br><small class="mut">${esc(p.customer || '')} ${new Date(p.updated).toLocaleString(S.lang === 'tr' ? 'tr-TR' : 'en-US')}</small></td><td class="num">${p.items.length} ${L('parça', 'items')}</td><td class="num"><button data-act="openp" data-v="${p.id}">${L('Aç', 'Open')}</button> <button data-act="copyp" data-v="${p.id}">${L('Kopyala', 'Copy')}</button> ${p.id === P.id ? '' : `<button class="dan" data-act="delp" data-v="${p.id}">${L('Sil', 'Delete')}</button>`}</td></tr>`).join('')}</table>
  <p class="mut" style="font-size:13px">${L('Projeler bu bilgisayarda, bu tarayıcıda saklanır. Tarayıcı verisini silersen gider; önemli işleri dosyaya da kaydet.', 'Projects are kept in this browser on this computer. Clearing browser data removes them, so save important work to a file too.')} <b>Back up all projects</b> puts everything into one file, and <b>Open from file</b> brings it back, here or in Cabinet Studio on another computer. The file has your prices and customers in it, so keep it to yourself.</p><div class="row" style="justify-content:flex-end"><button data-act="close">${L('Kapat', 'Close')}</button></div>`);
 }
+/* New from a plan: planwindow.js does the work, this lends it the rules of the app. The new kitchen
+   is made while P is a new project, so the open project is never touched. */
+function fromPlan(b, work) {
+  const was = P;
+  try {
+    P = blank();
+    P.room = b.room;
+    if (b.color) P.style.color = b.color;
+    P.items = b.items.map(({ c, x, y, rot, z, over }) => ({
+      ...make({ ...c, ...over }, x, y, rot, z),
+      ...over,
+    }));
+    return work();
+  } finally {
+    P = was;
+  }
+}
+const planWin = planWindow({
+  reader: localReader,
+  show(h, cls) {
+    modal(h);
+    $('#modal .box').className = 'box ' + cls;
+  },
+  hide: closeModal,
+  esc,
+  fmt,
+  parseLen,
+  usd,
+  toast,
+  getKey: () => store.get('aikey', null),
+  setKey: (k) => (k ? store.set('aikey', k) : localStorage.removeItem('kd.aikey')),
+  kit: () => ({
+    items: activeCat().items,
+    appliances: APPL,
+    openings: OPENS,
+    find: codeFinder(activeCat()),
+    size: cutSize,
+    fmt,
+  }),
+  preview: (b) =>
+    fromPlan(b, () => {
+      const bad = conflicts();
+      return {
+        svg: planSVG(true),
+        box: planBox(true),
+        clashes: new Set(b.items.flatMap((q, k) => (bad.has(P.items[k].id) ? [q.ref] : []))),
+      };
+    }),
+  create(b, r, texts) {
+    const p = fromPlan(b, () => P);
+    Object.assign(p, { name: r.name || p.name, customer: r.customer, address: r.address });
+    p.notes = [
+      ...b.notes,
+      ...texts.map((t, k) => ({
+        k: 'note',
+        x: 0,
+        y: p.room.d + 48 + 7 * (b.notes.length + k),
+        t,
+        fs: 5,
+      })),
+    ].map((n) => ({ id: uid(), ...n }));
+    ui.view = 'plan';
+    openProject(p);
+  },
+});
 let imp = null;
 function parseTable(t) {
   t = t.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
@@ -5109,6 +5182,9 @@ const ACT = {
     closeModal();
     ui.view = 'plan';
     openProject(blank());
+  },
+  fromplan() {
+    planWin.open();
   },
   demo() {
     closeModal();

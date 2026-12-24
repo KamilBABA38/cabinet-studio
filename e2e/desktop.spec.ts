@@ -9,6 +9,7 @@ import {
   smallPhotos,
   test,
 } from './fixtures';
+import { APP_SERVICE, MARKS, choosePlan, scannedPdf, sendAnswer } from './plan';
 
 /** The rules the Windows app sends with its page, so a blocked feature fails here first. */
 async function contentSecurityPolicy(): Promise<string> {
@@ -117,4 +118,29 @@ test('the prices are built in, and private files are taken over after the first 
   await page.getByRole('button', { name: 'Projects' }).click();
   await expect(page.locator('#modal')).toContainText('Invented kitchen');
   await expect(page.locator('#modal')).toContainText('Sample kitchen');
+});
+
+test('a scanned plan is opened, read and built under the rules of the app', async ({ page }) => {
+  await page.route(APP_SERVICE, (route) => sendAnswer(route, MARKS));
+  await openApp(page);
+  await page.getByRole('button', { name: 'New from a plan' }).click();
+  await choosePlan(page, {
+    name: 'scan.pdf',
+    mimeType: 'application/pdf',
+    buffer: scannedPdf(),
+  });
+  const scan = page.getByAltText('Page 1');
+  await expect(scan).toBeVisible();
+  const shade = await scan.evaluate(async (img: HTMLImageElement) => {
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext('2d');
+    context?.drawImage(img, 0, 0, 1, 1);
+    return context?.getImageData(0, 0, 1, 1).data[0];
+  });
+  expect(shade).toBeLessThan(10);
+
+  await page.getByRole('button', { name: 'Read the plan' }).click();
+  await expect(page.getByRole('heading', { name: 'Check what was read' })).toBeVisible();
 });

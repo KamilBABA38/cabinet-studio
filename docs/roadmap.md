@@ -32,6 +32,9 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 - [x] Walls drawn outside the room have their own floor
 - [x] Ready wall shapes: straight, L, U and box, placed by click or drag, with exact sizes
 - [x] Room doors hinged left or right, opening in, out or sliding
+- [x] New project from a PDF, scan or photo of a plan with handwriting: read by a free AI model on this
+      computer, checked by the user
+- [ ] Try the plan reader with real plans; rooms that are not a rectangle
 - [ ] Pass-throughs, niches, arches; door and window types
 - [ ] Soffits, beams, columns, stairs, sloped ceilings
 - [ ] Plumbing, electrical and gas marks, and reserved areas

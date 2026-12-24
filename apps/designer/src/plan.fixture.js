@@ -1,0 +1,66 @@
+/* Short ways to write a plan reading in tests */
+export const size = (value, written = '', sure = value != null) => ({ value, written, sure });
+export const wall = (id, length, more = {}) => ({
+  id,
+  length: size(length),
+  drawn: null,
+  corner: 90,
+  cornerSure: true,
+  open: false,
+  page: 1,
+  ...more,
+});
+export const opening = (kind, more = {}) => ({
+  kind,
+  wall: 'A',
+  width: size(36),
+  height: size(42),
+  sill: size(kind === 'window' ? 38 : null),
+  from: size(null),
+  place: 0.5,
+  page: 1,
+  sure: true,
+  ...more,
+});
+export const island = (id, more = {}) => ({
+  id,
+  front: 'down',
+  left: size(null),
+  back: size(null),
+  x: 0.5,
+  y: 0.5,
+  width: size(null),
+  depth: size(null),
+  page: 1,
+  ...more,
+});
+export const item = (more = {}) => ({
+  kind: 'base',
+  row: 'floor',
+  wall: 'A',
+  code: '',
+  label: '',
+  width: size(null),
+  height: size(null),
+  depth: size(null),
+  from: size(null),
+  place: null,
+  hinge: 'none',
+  page: 1,
+  sure: true,
+  ...more,
+});
+export const answer = (more = {}) => ({
+  name: '',
+  customer: '',
+  address: '',
+  ceiling: size(96),
+  closed: true,
+  walls: [],
+  openings: [],
+  islands: [],
+  items: [],
+  notes: [],
+  doubts: [],
+  ...more,
+});
