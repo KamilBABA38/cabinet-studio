@@ -37,7 +37,8 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 ## 2. Edit faster
 
 - [x] Select several items, or a whole row or island; move them an exact distance, copy, delete
-- [ ] Lasting groups, paste of several items, mirror, lock, centre between walls
+- [x] The whole room mirrored with one click
+- [ ] Lasting groups, paste of several items, lock, centre between walls
 - [ ] Drag cabinets in 3D and in elevations
 - [ ] Place by exact distance; construction lines for islands
 - [x] Two-tone kitchens: a door style per cabinet, island or row, in prices, drawings and 3D
@@ -73,8 +74,8 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 - [x] Total price of the kitchen in every door style, with one click to switch
 - [x] Order and installer list without prices, printed or for Excel
 - [ ] Quote versions, and a warning when a quote is older than its design
-- [x] A discount per project, company logo and own text on the quote
-- [ ] Discounts and surcharges by catalog, extra costs
+- [x] A discount per project, own costs and credits, company logo and own text on the quote
+- [ ] Discounts and surcharges by catalog
 - [ ] Contract with payment schedule, order form for the supplier, countertop list
 - [ ] Catalog versions, with prices pinned per design
 

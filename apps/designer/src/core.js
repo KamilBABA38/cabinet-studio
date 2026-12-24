@@ -22,6 +22,7 @@ import * as SH from './shapes.js';
 import { dashes, placeSizes, quad, textWidth } from './topsizes.js';
 import { moveViews, nextName, readViews } from './views.js';
 import { mirrored } from './mirror.js';
+import { amount, readCosts, splitCosts } from './costs.js';
 import { wheelClicks } from './wheelclick.js';
 import {
   MATS,
@@ -1519,7 +1520,8 @@ function calc() {
     appT = apps.reduce((a, i) => a + (i.price || 0), 0),
     goods = cab + counter + tile + appT,
     disc = (goods * Math.min(100, Math.max(0, pr.disc || 0))) / 100,
-    tax = ((goods - disc) * pr.tax) / 100;
+    costs = splitCosts(P.costs),
+    tax = ((goods - disc + costs.taxedSum) * pr.tax) / 100;
   return {
     rows,
     /* everything that is not a cabinet: accessories, moldings, extras */
@@ -1538,8 +1540,9 @@ function calc() {
     appT,
     goods,
     disc,
+    costs,
     tax,
-    total: goods - disc + tax + pr.delivery + pr.install,
+    total: goods - disc + costs.taxedSum + tax + pr.delivery + pr.install + costs.freeSum,
     styles: D.stylesIn(rows, kitchen),
   };
 }
@@ -3336,8 +3339,10 @@ function rowsHTML(c, pub) {
    .join('')}</tbody></table>`;
 }
 const discText = () => `Discount ${Math.min(100, P.price.disc)}%`;
+const costRows = (a) =>
+  a.map((q) => `<tr><td>${esc(q.text)}</td><td class="num">${usd(q.amt)}</td></tr>`).join('');
 const totHTML = (c) =>
-  `<table class="tot"><tr><td>${L('Ürünler', 'Products')}</td><td class="num">${usd(c.goods)}</td></tr>${c.disc ? `<tr><td>${discText()}</td><td class="num">−${usd(c.disc)}</td></tr>` : ''}${P.price.tax ? `<tr><td>${L('Vergi', 'Tax')} ${P.price.tax}%</td><td class="num">${usd(c.tax)}</td></tr>` : ''}${P.price.delivery ? `<tr><td>${L('Teslimat', 'Delivery')}</td><td class="num">${usd(P.price.delivery)}</td></tr>` : ''}${P.price.install ? `<tr><td>${L('Montaj', 'Installation')}</td><td class="num">${usd(P.price.install)}</td></tr>` : ''}<tr class="g"><td>${L('Toplam', 'Total')}</td><td class="num">${usd(c.total)}</td></tr></table>`;
+  `<table class="tot"><tr><td>${L('Ürünler', 'Products')}</td><td class="num">${usd(c.goods)}</td></tr>${c.disc ? `<tr><td>${discText()}</td><td class="num">−${usd(c.disc)}</td></tr>` : ''}${costRows(c.costs.taxed)}${P.price.tax ? `<tr><td>${L('Vergi', 'Tax')} ${P.price.tax}%</td><td class="num">${usd(c.tax)}</td></tr>` : ''}${P.price.delivery ? `<tr><td>${L('Teslimat', 'Delivery')}</td><td class="num">${usd(P.price.delivery)}</td></tr>` : ''}${P.price.install ? `<tr><td>${L('Montaj', 'Installation')}</td><td class="num">${usd(P.price.install)}</td></tr>` : ''}${costRows(c.costs.free)}<tr class="g"><td>${L('Toplam', 'Total')}</td><td class="num">${usd(c.total)}</td></tr></table>`;
 function listHTML() {
   const c = calc(),
     p = P.price,
@@ -3347,9 +3352,20 @@ function listHTML() {
  ${!hasPrices(cat) ? `<div class="note" style="margin-bottom:14px">No prices loaded yet, so this list shows codes, sizes and quantities only. LineCraft shows prices to partners after login. Paste your price list on the Catalog tab and it fills in here.</div>` : c.missing ? `<div class="warn">${c.missing} items have no price for ${esc(doorNames(c))}. The total is incomplete.</div>` : ''}
  <div class="sheet">${rowsHTML(c)}</div><div class="two"><div class="sheet"><h3>${L('Müşteri ve firma', 'Customer and company')}</h3><div class="f"><span>${L('Müşteri', 'Customer')}</span><input data-set="customer" value="${esc(P.customer)}"><span>${L('Adres', 'Address')}</span><input data-set="address" value="${esc(P.address)}"><span>${L('Firma adın', 'Your company')}</span><input data-sset="company" value="${esc(S.company)}"><span>${L('Telefonun', 'Your phone')}</span><input data-sset="phone" value="${esc(S.phone)}"><span>Logo</span><div class="logo">${logoHTML()}<button data-act="logo">${logoHTML() ? 'Change' : 'Choose a logo'}</button>${logoHTML() ? '<button class="dan" data-act="unlogo">Remove logo</button>' : ''}</div><span>Text on the quote</span><textarea data-sset="terms" aria-label="Text on the quote" rows="3" maxlength="3000" placeholder="Under the total, for example payment terms">${esc(S.terms)}</textarea></div>
  <h3 style="margin-top:20px">${L('Fiyat ayarları', 'Pricing')}</h3>${cat.items.some((i) => i.asm) ? `<label class="row" style="margin-bottom:10px"><input type="checkbox" data-set="opts.asm" data-k="bool" ${P.opts.asm ? 'checked' : ''}>Order cabinets assembled (adds $25 or $50 each)</label>` : ''}<div class="f">${numf(L('Alış çarpanı', 'Cost multiplier'), 'price.mult', p.mult)}${numf('Style upcharge %', 'price.styleUp', p.styleUp)}${numf(L('Kâr %', 'Markup %'), 'price.markup', p.markup)}${numf('Discount %', 'price.disc', p.disc || 0)}${numf(L('Vergi %', 'Tax %'), 'price.tax', p.tax)}${numf(L('Tezgâh $/sq ft', 'Counter $/sq ft'), 'price.counter', p.counter)}${numf('Backsplash tile $/sq ft', 'price.splash', p.splash || 0)}${numf(L('Teslimat $', 'Delivery $'), 'price.delivery', p.delivery)}${numf(L('Montaj $', 'Installation $'), 'price.install', p.install)}</div>
- <p class="mut" style="font-size:12.5px;margin:10px 0 0">${L('Alış çarpanı: liste fiyatının yüzde kaçını ödediğin. Yarı fiyata alıyorsan 0.5 yaz. Vergi, teslimat ve montaja uygulanmaz.', 'Cost multiplier: what you pay relative to list. At half price, enter 0.5. Tax is not applied to delivery or installation.')}${cat.id === 'linecraft' ? ' LineCraft prices here are already your partner prices, so keep it at 1.' : ''}</p></div>
+ <p class="mut" style="font-size:12.5px;margin:10px 0 0">${L('Alış çarpanı: liste fiyatının yüzde kaçını ödediğin. Yarı fiyata alıyorsan 0.5 yaz. Vergi, teslimat ve montaja uygulanmaz.', 'Cost multiplier: what you pay relative to list. At half price, enter 0.5. Tax is not applied to delivery or installation.')}${cat.id === 'linecraft' ? ' LineCraft prices here are already your partner prices, so keep it at 1.' : ''}</p>
+ <h3 style="margin-top:20px">Other costs</h3>${costsHTML()}</div>
  <div class="sheet">${totHTML(c)}<div style="border-top:1px solid var(--line);margin-top:12px;padding-top:10px" class="mut"><small>${L('Sadece sen görürsün, teklifte çıkmaz', 'Only you see this; not on the quote')}</small><table class="tot"><tr><td>${L('Kabinet alış maliyeti', 'Cabinet cost')}</td><td class="num">${usd(c.cost)}</td></tr><tr><td>${L('Kabinet kârı', 'Cabinet profit')}</td><td class="num">${usd(c.cab - c.cost)}</td></tr>${c.disc ? `<tr><td>Discount you give</td><td class="num">−${usd(c.disc)}</td></tr>` : ''}</table></div></div></div>${c.rows.length ? `<div class="two">${compareHTML()}${orderHTML()}</div>` : ''}</div>`;
 }
+/* The user's own lines on the quote */
+const costsHTML = () =>
+  `${(P.costs || [])
+    .map(
+      (q) =>
+        `<div class="cost" data-id="${q.id}"><input data-cost="text" aria-label="Name of the cost" maxlength="200" placeholder="For example: remove the old kitchen" value="${esc(q.text)}"><input data-cost="amt" aria-label="Amount in dollars" inputmode="decimal" placeholder="$" value="${q.amt || ''}"><label><input type="checkbox" data-cost="tax" ${q.tax ? 'checked' : ''}>Taxed</label><button class="bare dan" data-act="delcost" data-v="${q.id}" aria-label="Remove this cost">✕</button></div>`,
+    )
+    .join(
+      '',
+    )}<button data-act="addcost">Add a cost</button><p class="mut" style="font-size:12.5px;margin:10px 0 0">Each one gets its own line on the quote. The discount does not lower them. An amount below zero, such as -200, is a credit.</p>`;
 /* The same kitchen in every door style: what the quote says after switching. No cost here. */
 function compareHTML() {
   if (!hasPrices(activeCat())) return '<div></div>';
@@ -3620,6 +3636,8 @@ function readProject(o) {
   if (p.views) p.views = readViews(p.views);
   if (p.renders) p.renders = readRenders(p.renders);
   if (!p.renders?.length) delete p.renders;
+  if (p.costs) p.costs = readCosts(p.costs, uid);
+  if (!p.costs?.length) delete p.costs;
   return p;
 }
 /* What comes with projects from a file. Returns false when there is no room for the pictures. */
@@ -4758,6 +4776,17 @@ const ACT = {
     P.style[b.dataset.k] = b.dataset.v;
     commit();
   },
+  addcost() {
+    const q = { id: uid(), text: '', amt: 0, tax: false };
+    P.costs = [...(P.costs || []), q];
+    commit();
+    $(`.cost[data-id="${q.id}"] input`)?.focus();
+  },
+  delcost(b) {
+    P.costs = P.costs.filter((q) => q.id !== b.dataset.v);
+    if (!P.costs.length) delete P.costs;
+    commit();
+  },
   unextra(b) {
     P.extras = P.extras.filter((e) => e.code !== b.dataset.v);
     commit();
@@ -4857,7 +4886,8 @@ const ACT = {
   csv() {
     const c = calc(),
       /* a column for the door style, only when there is something to tell apart */
-      door = (v) => (c.styles.length > 1 ? [v] : []);
+      door = (v) => (c.styles.length > 1 ? [v] : []),
+      cost = (q) => ['', q.text, ...door(''), '', '', '', '', '', '', q.amt.toFixed(2)];
     download(
       fileName(P.name) + '.csv',
       csv([
@@ -4912,9 +4942,11 @@ const ACT = {
         ...(c.disc
           ? [['', discText(), ...door(''), '', '', '', '', '', '', (-c.disc).toFixed(2)]]
           : []),
+        ...c.costs.taxed.map(cost),
         ['', L('Vergi', 'Tax'), ...door(''), '', '', '', '', '', '', c.tax.toFixed(2)],
         ['', L('Teslimat', 'Delivery'), ...door(''), '', '', '', '', '', '', P.price.delivery],
         ['', L('Montaj', 'Installation'), ...door(''), '', '', '', '', '', '', P.price.install],
+        ...c.costs.free.map(cost),
         ['', L('TOPLAM', 'TOTAL'), ...door(''), '', '', '', '', '', '', c.total.toFixed(2)],
       ]),
       'text/csv',
@@ -5347,6 +5379,13 @@ document.addEventListener('change', (e) => {
   if (d.sset) {
     S[d.sset] = t.value;
     store.set('settings', S);
+    return;
+  }
+  if (d.cost) {
+    const q = P.costs?.find((q) => q.id === t.closest('.cost').dataset.id);
+    if (!q) return;
+    q[d.cost] = d.cost === 'tax' ? t.checked : d.cost === 'amt' ? amount(t.value) : t.value;
+    commit();
     return;
   }
   if (d.set) {
@@ -5930,7 +5969,51 @@ $('#main').addEventListener(
   },
   { passive: false },
 );
+/* A field that was typed in draws the page again when it is left. The next field or button is then a
+   new one, and the browser gives neither the focus nor the click to it. So the field is left first, and
+   what was pressed is found again. */
+const isField = (e) => /^(INPUT|SELECT|TEXTAREA)$/.test(e?.tagName);
+function leaveField(field, next = field) {
+  const like =
+      next.tagName +
+      [...next.attributes]
+        .filter((q) => q.name.startsWith('data-') || q.name === 'id')
+        .map((q) => `[${q.name}="${CSS.escape(q.value)}"]`)
+        .join(''),
+    n = [...document.querySelectorAll(like)].indexOf(next);
+  field.blur();
+  return next.isConnected ? next : document.querySelectorAll(like)[n];
+}
+let pressed = null;
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    pressed = null;
+    const field = document.activeElement,
+      next =
+        e.target.closest?.('label')?.control ?? e.target.closest?.('input,select,textarea,button');
+    if (e.button || !next || !isField(field) || next === field) return;
+    const now = leaveField(field, next);
+    /* a finger presses after it is lifted, so it already meets the new one */
+    if (now && now !== next && e.pointerType === 'mouse')
+      pressed = { now, x: e.clientX, y: e.clientY };
+  },
+  true,
+);
+document.addEventListener('pointerup', (e) => {
+  const p = pressed;
+  pressed = null;
+  if (!p?.now.isConnected || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) return;
+  p.now.focus();
+  p.now.click();
+  if (p.now.tagName === 'SELECT') p.now.showPicker?.();
+});
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Tab' && isField(e.target)) {
+    /* the browser goes to the next field from here */
+    leaveField(e.target)?.focus();
+    return;
+  }
   if (e.key === 'Escape') {
     if ($('#modal').classList.contains('on')) closeModal();
     else {

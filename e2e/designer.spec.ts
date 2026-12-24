@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expect, fakeRenders, finishRender, PIXEL, servePhotos, test } from './fixtures';
 
 test.beforeEach(async ({ page }) => {
@@ -842,6 +842,90 @@ test('a discount lowers the total before tax and is on the quote', async ({ page
   await page.getByRole('button', { name: 'Print quote / PDF' }).click();
   await expect(page.locator('#print')).toContainText('Discount 20%');
   await expect(page.locator('#print')).toContainText('$1,934.94');
+});
+
+test('typing goes on in the next field, and one click is enough after typing', async ({ page }) => {
+  await openView(page, 'Price list');
+  // With the mouse and the keyboard of a person: fill() and click() would find the new field again.
+  const press = async (field: Locator) => {
+    await field.scrollIntoViewIfNeeded();
+    const box = await field.boundingBox();
+    if (!box) throw new Error('The field is not on the page.');
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  };
+  const customer = page.locator('[data-set="customer"]');
+  const address = page.locator('[data-set="address"]');
+  const tax = page.getByLabel('Tax %');
+  await press(customer);
+  await page.keyboard.type('Ann');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('12 Road');
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.type('Ben');
+  await press(address);
+  await page.keyboard.press('End');
+  await page.keyboard.type(' West');
+  await press(tax);
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('7');
+  await expect(customer).toHaveValue('Ben');
+  await expect(address).toHaveValue('12 Road West');
+
+  const assembled = page.locator('[data-set="opts.asm"]');
+  await expect(assembled).not.toBeChecked();
+  await press(assembled);
+  await expect(assembled).toBeChecked();
+  await expect(tax).toHaveValue('7');
+  await press(tax);
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('8');
+  await press(page.getByRole('navigation').getByRole('button', { name: 'Plan' }));
+  await expect(page.locator('#svg')).toBeVisible();
+  await openView(page, 'Price list');
+  await expect(tax).toHaveValue('8');
+});
+
+test('own costs are on the quote, with or without tax', async ({ page }) => {
+  await removeCabinetPrices(page);
+  await openView(page, 'Price list');
+  const totals = page.locator('#main .tot').first(),
+    rows = page.locator('#main .cost');
+  for (const [label, value] of [
+    ['Counter $/sq ft', '50'],
+    ['Tax %', '10'],
+    ['Discount %', '20'],
+  ] as const) {
+    await page.getByLabel(label).fill(value);
+    await page.getByLabel(label).press('Enter');
+  }
+  await expect(totals.locator('tr.g .num')).toHaveText('$1,834.94');
+  await page.getByRole('button', { name: 'Add a cost' }).click();
+  await expect(rows.first().getByLabel('Name of the cost')).toBeFocused();
+  await rows.first().getByLabel('Name of the cost').fill('Remove the <b>old</b> kitchen');
+  await rows.first().getByLabel('Name of the cost').press('Enter');
+  await rows.first().getByLabel('Amount in dollars').fill('$1,000');
+  await rows.first().getByLabel('Amount in dollars').press('Enter');
+  await expect(totals.locator('tr.g .num')).toHaveText('$2,834.94');
+  await expect(totals).toContainText('Remove the <b>old</b> kitchen');
+  await rows.first().getByLabel('Taxed').check();
+  await expect(totals.locator('tr.g .num')).toHaveText('$2,934.94');
+  await page.getByRole('button', { name: 'Add a cost' }).click();
+  await rows.nth(1).getByLabel('Amount in dollars').fill('-34.94');
+  await rows.nth(1).getByLabel('Amount in dollars').press('Enter');
+  await expect(totals.locator('tr.g .num')).toHaveText('$2,900.00');
+
+  await page.reload();
+  await openView(page, 'Price list');
+  await expect(totals.locator('tr.g .num')).toHaveText('$2,900.00');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download for Excel' }).click();
+  const csv = await readFile(await (await download).path(), 'utf8');
+  expect(csv).toMatch(/old<\/b> kitchen.*1000\.00/);
+  expect(csv).toMatch(/Other.*-34\.94/);
+  await rows.first().getByRole('button', { name: 'Remove this cost' }).click();
+  await rows.first().getByRole('button', { name: 'Remove this cost' }).click();
+  await expect(rows).toHaveCount(0);
+  await expect(totals.locator('tr.g .num')).toHaveText('$1,834.94');
 });
 
 test('the quote has the logo and the text of the company', async ({ page }) => {

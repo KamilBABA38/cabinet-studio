@@ -28,6 +28,8 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
   `doorOf(item)` in `core.js`, never `P.style.color`, for the style of a cabinet or molding.
 - `src/backup.js`: all projects in one file; bringing one back never replaces a project. Pure and
   unit-tested.
+- `src/mirror.js`: the whole design as in a mirror; `src/costs.js`: the user's own lines on the quote.
+  Both pure and unit-tested.
 - `src/geometry.js`: walls at any angle and snapping; `src/shapes.js`: the L, U and box of the Walls
   group; both pure and unit-tested. `src/materials.js`: the
   user's countertops, tiles and floors made from photos (IndexedDB, shared by all projects).

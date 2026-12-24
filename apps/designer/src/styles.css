@@ -1315,3 +1315,20 @@ progress {
   border-radius: 4px;
   background: #fff;
 }
+
+/* One of the user's own costs in the price list */
+.cost {
+  display: grid;
+  grid-template-columns: 1fr 96px auto auto;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.cost input:not([type='checkbox']) {
+  min-width: 0;
+}
+.cost label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
