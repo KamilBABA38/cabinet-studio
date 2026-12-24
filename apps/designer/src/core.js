@@ -3269,7 +3269,7 @@ function runRender() {
         : s === 'light'
           ? n
             ? `Calculating light: ${Math.floor(n * 100)}%.${e ? ' This is a preview, it gets sharper.' : ''}`
-            : 'Setting up the lights. The first render on a computer takes about a minute to start. After that it starts in seconds.'
+            : 'Setting up the lights. The first photo on a computer takes longer to start.'
           : s === 'clean'
             ? 'Cleaning up the photo.'
             : s === 'done'

@@ -3,6 +3,7 @@ import { K } from './core.js';
 import * as GEO from './geometry.js';
 import { loadImage, pattern, repeat } from './materials.js';
 import * as MOL from './moldings.js';
+import { fbm, noise } from './noise.js';
 import { cameraOf, pictureFov } from './views.js';
 import * as EXTRA from './photo/extras.js';
 import * as FIT from './photo/fittings.js';
@@ -37,7 +38,8 @@ function THREEv() {
     const c = document.createElement('canvas');
     c.width = w;
     c.height = h;
-    f(c.getContext('2d'), w, h);
+    /* kept in normal memory: the browser empties the others when the graphics card is lost */
+    f(c.getContext('2d', { willReadFrequently: true }), w, h);
     const t = new T.CanvasTexture(c);
     t.wrapS = t.wrapT = T.RepeatWrapping;
     t.colorSpace = T.SRGBColorSpace;
@@ -262,47 +264,6 @@ function THREEv() {
       return t;
     });
   }
-  /* tileable noise, about -1..1 */
-  function noise(per, sd) {
-    let q = sd * 7919 + 13;
-    const r = () => (q = (q * 16807) % 2147483647) / 2147483647,
-      G = Array.from({ length: per * per }, () => {
-        const a = r() * 6.2832;
-        return [Math.cos(a), Math.sin(a)];
-      }),
-      f = (t) => t * t * t * (t * (t * 6 - 15) + 10);
-    return (x, y) => {
-      x *= per;
-      y *= per;
-      const i = Math.floor(x),
-        j = Math.floor(y),
-        u = x - i,
-        v = y - j,
-        g = (a, b) => {
-          const e = G[((((j + b) % per) + per) % per) * per + ((((i + a) % per) + per) % per)];
-          return e[0] * (u - a) + e[1] * (v - b);
-        },
-        s = f(u),
-        t = f(v),
-        a = g(0, 0),
-        b = g(1, 0),
-        c = g(0, 1),
-        d = g(1, 1);
-      return 1.5 * (a + (b - a) * s + (c - a) * t + (a - b - c + d) * s * t);
-    };
-  }
-  const fbm = (p, o, sd) => {
-    const N = Array.from({ length: o }, (_, i) => noise(p << i, sd + i * 31));
-    return (x, y) => {
-      let v = 0,
-        a = 0.55;
-      for (const n of N) {
-        v += a * n(x, y);
-        a *= 0.5;
-      }
-      return v;
-    };
-  };
   const px = (n, f) =>
     cv(n, n, (g, w) => {
       const d = g.createImageData(w, w),
@@ -339,8 +300,11 @@ function THREEv() {
             s = u + v,
             n = A(s * 0.5 + u * 0.5 + 0.42 * a, v + 0.42 * b),
             m = B(u + 0.2 * b, v + 0.2 * a),
-            big = Math.pow(1 - Math.min(1, Math.abs(n) * 4.5), 5) * ss(-0.35, 0.35, Q(u, v)),
-            fine = Math.pow(1 - Math.min(1, Math.abs(m) * 9), 4) * 0.42 * ss(-0.1, 0.5, -Q(v, u)),
+            p = 1 - Math.min(1, Math.abs(n) * 4.5),
+            q = 1 - Math.min(1, Math.abs(m) * 9),
+            /* most of the stone has no vein */
+            big = p && Math.pow(p, 5) * ss(-0.35, 0.35, Q(u, v)),
+            fine = q && Math.pow(q, 4) * 0.42 * ss(-0.1, 0.5, -Q(v, u)),
             cl = ss(-0.15, 0.7, C(u, v)) * 0.16,
             k = Math.min(1, big * 0.8 + fine + cl),
             w = big * 0.25;
@@ -407,7 +371,7 @@ function THREEv() {
         map: px(n, (u, v, o) => {
           const [t, x, y] = at(u, v),
             k = ss(gr * 0.4, gr * 0.62, Math.min(x, y)),
-            l = 1 + t[2] + W(u, v) * vary * 0.5;
+            l = 1 + t[2] + (k && W(u, v) * vary * 0.5);
           for (let i = 0; i < 3; i++) o[i] = c[i] + (b[i] * l - c[i]) * k;
         }),
         normalMap: raw(
@@ -661,7 +625,6 @@ function THREEv() {
       iron: M({ color: '#17181a', roughness: 0.52 }, 0, 0.07),
       body: M({ color: '#4c4e51', roughness: 0.45, metalness: 0.5 }, 0, 0.1),
       knob: M({ color: '#b9bbbd', metalness: 1, roughness: 0.32 }),
-      brass: M({ color: '#a8874e', metalness: 1, roughness: 0.4 }),
       lamp: glowing('#fff1dc', 9),
       gls: M({ color: '#dfe9ec', roughness: 0.03, transparent: true, opacity: 0.12 }, 0, 0),
       ceil: new T.MeshStandardMaterial({
@@ -2126,6 +2089,9 @@ function THREEv() {
       jobs.push(
         put('wooden_bowl_02', bx0, I.top, by0, { s: bs }).then(async (b) => {
           if (!b || !(await get('lemon'))) return;
+          b.traverse(
+            (o) => o.material && (o.material.userData.photo = { color: [0.72, 0.8, 0.86] }),
+          );
           /* let the lemons fall into the bowl one after the other */
           b.updateMatrixWorld(true);
           const rc = new T.Raycaster(),
@@ -2294,12 +2260,6 @@ function THREEv() {
         [a, b] = loc(B, 0, -B.d / 2 + 7);
       jobs.push(put('potted_plant_04', a, y, b, { s: 1.05, ry: 2 }));
     }
-    const D = spot((i) => -near(i, ['range']), 15);
-    if (D) {
-      const y = K.workTop(D),
-        [a, b] = loc(D, 0, -D.d / 2 + 9);
-      jobs.push(put('food_pears_asian_01', a, y, b, { s: 1.05, ry: 1 }));
-    }
     /* a plant on the floor in an empty corner */
     const co = (
       R.pts
@@ -2404,7 +2364,7 @@ function THREEv() {
         }),
       );
     }
-    const sun = wins.length && !night ? sunlight(sunny(wins, dir, c), '#ffe6c8', 7) : null;
+    const sun = wins.length && !night ? sunlight(sunny(wins, dir, c), '#ffe6c8', 6) : null;
     const nx = Math.max(1, Math.round(R.w / 68)),
       ny = Math.max(1, Math.round(R.d / 68)),
       rim = new T.MeshStandardMaterial({ color: '#f6f6f4', roughness: 0.5 });
@@ -2436,6 +2396,7 @@ function THREEv() {
         const d = new T.Mesh(new T.CircleGeometry(2.2, 32), glow(l, lights.length));
         d.rotation.x = Math.PI / 2;
         d.position.set(...l.pos);
+        o.userData.can = d.userData.can = true;
         g.add(o, d);
       }
     /* strips: one per run of wall cabinets */
@@ -2517,7 +2478,7 @@ function THREEv() {
         w: R.w * 0.5,
         h: R.d * 0.32,
         color: '#fff1e0',
-        power: night ? 0.5 : wins.length ? 1.2 : 2.4,
+        power: night ? 0.4 : wins.length ? 1 : 2,
       }),
     );
     return { g, lights, sun };
@@ -2679,7 +2640,7 @@ function THREEv() {
   const skyMap = () =>
     (sky ??= import('three/examples/jsm/loaders/RGBELoader.js')
       .then(({ RGBELoader }) =>
-        new RGBELoader().loadAsync(PH + 'HDRIs/hdr/2k/suburban_garden_2k.hdr'),
+        new RGBELoader().loadAsync(PH + 'HDRIs/hdr/2k/charolettenbrunn_park_2k.hdr'),
       )
       .then((t) => {
         t.mapping = T.EquirectangularReflectionMapping;
@@ -2705,9 +2666,11 @@ function THREEv() {
     }));
   const FS = `varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`;
   /* development of the photo: exposure, film curve, a little bloom and vignette */
+  /* the same film curve as photo/shader-develop.js */
   const DEV = `varying vec2 vUv;uniform sampler2D map,glow;uniform vec3 ev;uniform float bloom;
-vec3 curve(vec3 c){c*=ev;float l=dot(c,vec3(.2126,.7152,.0722));float k=.76;vec3 x=max(c-k,0.);vec3 t=mix(c,k+(1.-k)*(1.-exp(-x/(1.-k)*.62)),step(k,c));float lt=l>k?k+(1.-k)*(1.-exp(-(l-k)/(1.-k)*.62)):l;vec3 h=c*(lt/max(l,1e-4));return mix(t,min(h,vec3(1.)),.35);}
-void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rgb,bloom);c=curve(c);c=mix(c*12.92,1.055*pow(max(c,vec3(1e-6)),vec3(1./2.4))-.055,step(.0031308,c));c=mix(c,c*c*(3.-2.*c),.16);float g=dot(c,vec3(.2126,.7152,.0722));c=mix(vec3(g),c,1.02);vec2 d=vUv-.5;c*=1.-dot(d,d)*.2;gl_FragColor=vec4(clamp(c,0.,1.),1.);}`;
+vec3 bend(vec3 x){vec3 t=max(x-.55,0.)/.45;return min(min(x,vec3(.55))+.45*t*(1.+t/40.)/(1.+t),vec3(1.));}
+vec3 curve(vec3 c){c*=ev;float l=dot(c,vec3(.2126,.7152,.0722));return mix(bend(c),min(c*(bend(vec3(l)).x/max(l,1e-4)),vec3(1.)),.5);}
+void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rgb,bloom);c=curve(c);c=mix(c*12.92,1.055*pow(max(c,vec3(1e-6)),vec3(1./2.4))-.055,step(.0031308,c));c=mix(c,c*c*(3.-2.*c),.12);vec2 d=vUv-.5;c*=1.-dot(d,d)*.2;gl_FragColor=vec4(clamp(c,0.,1.),1.);}`;
   const BLUR = `varying vec2 vUv;uniform sampler2D map;uniform vec2 d;uniform float cut;void main(){vec3 s=vec3(0.);float w=0.;for(int i=-14;i<=14;i++){float k=exp(-float(i*i)/70.);vec3 c=max(texture2D(map,vUv+d*float(i)).rgb,0.);if(cut>0.)c=min(c,vec3(cut));s+=c*k;w+=k;}gl_FragColor=vec4(s/w,1.);}`;
   function lab(r, W, H) {
     const sc = new T.Scene(),
@@ -2868,7 +2831,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
     const t = await (tracer ??= (async () => {
       if (!navigator.gpu || losses > 1) return null;
       const { openTracer } = await import('./photo/tracer.js');
-      return openTracer();
+      return openTracer(losses > 0);
     })().catch((e) => {
       console.warn('photo engine', e);
       return null;
@@ -2877,6 +2840,13 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
     tracer = null;
     return fast();
   };
+  /* Gets the photo engine ready while the person still looks at the kitchen. soon: a photo is about to
+     be asked for, so also fetch what it needs from the internet. */
+  async function prepare(soon) {
+    if (soon) skyMap();
+    const t = await fast();
+    if (soon) t?.filter();
+  }
   /* The kitchen as the 3D view draws it, in the frame of the photo, until the first light is there */
   function sketch(c, canvas) {
     const size = rnd.getSize(new T.Vector2()),
@@ -2885,7 +2855,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
     rnd.setSize(canvas.width, canvas.height, false);
     sync(c);
     rnd.render(scene, c);
-    canvas.getContext('2d').drawImage(rnd.domElement, 0, 0);
+    canvas.getContext('2d', { willReadFrequently: true }).drawImage(rnd.domElement, 0, 0);
     rnd.setPixelRatio(ratio);
     rnd.setSize(size.x, size.y, false);
     draw();
@@ -2908,17 +2878,17 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
     };
   }
   /* What the photo engine must know about a material beyond what three.js does */
-  const describe = (m) =>
+  const describe = (night) => (m) =>
     m === mats.gls
       ? { glass: true, color: [0.96, 0.98, 0.97] }
       : m === mats.ceil
-        ? { emit: [0, 0, 0], color: [0.86, 0.86, 0.85] }
+        ? { emit: night ? [0.02, 0.017, 0.013] : [0.046, 0.041, 0.034], color: [0.86, 0.86, 0.85] }
         : m === mats.steel
           ? { brushed: true }
           : m.userData.photo;
   async function shootFast(t, el, o, cb, my) {
     /* the browser tests ask for a very small photo */
-    const q = o.plan || QUALITY[o.q] || QUALITY.good,
+    const q = o.plan || (losses && o.q === 'best' ? QUALITY.good : QUALITY[o.q] || QUALITY.good),
       night = o.time === 'night',
       gone = () => job !== my,
       c = shot(o.view, q.w / q.h),
@@ -2942,10 +2912,12 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
         w.userData.inner ||
         (p.x - w.userData.c[0]) * w.userData.n[0] + (p.z - w.userData.c[1]) * w.userData.n[1] >
           -0.5;
+    /* no ceiling, no lamps in it */
+    for (const m of light.g.children) if (m.userData.can) m.visible = inside;
     const roots = [D.root, light.g, ...(stage ? [stage] : [])],
       seen = [D.ceil, ...D.walls].map((w) => +w.visible).join('');
     for (const g of roots) g.updateMatrixWorld(true);
-    const { meshes, mats: list, textures } = collect(roots, { describe });
+    const { meshes, mats: list, textures } = collect(roots, { describe: describe(night) });
     await t.ready;
     await t.setScene({ key: stages.key + seen + light.lights.length, meshes: () => meshes });
     const ids = await t.setTextures(textures);
@@ -3257,6 +3229,15 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
         rnd.setSize(el.clientWidth || 800, el.clientHeight || 600);
         cam.aspect = (el.clientWidth || 800) / (el.clientHeight || 600);
         cam.updateProjectionMatrix();
+      }
+      if (first) {
+        const idle = globalThis.requestIdleCallback ?? ((f) => setTimeout(f, 1500));
+        idle(() => prepare(false), { timeout: 4000 });
+        /* the mouse reaches the Render button a moment before the click */
+        for (const e of ['pointerover', 'focusin'])
+          document.addEventListener(e, ({ target }) => {
+            if (target.closest?.('[data-act="render"]')) prepare(true);
+          });
       }
       if (first || this.fresh) {
         this.fresh = false;

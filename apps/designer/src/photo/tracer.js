@@ -48,7 +48,8 @@ function packed(meshes) {
   });
 }
 
-export async function openTracer() {
+/* careful: use less memory, after the graphics card gave up once */
+export async function openTracer(careful = false) {
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
   /* a fallback adapter calculates on the processor, slower than the older engine does */
   if (!adapter || adapter.isFallbackAdapter || adapter.info?.isFallbackAdapter) return null;
@@ -69,19 +70,26 @@ export async function openTracer() {
       ),
       requiredLimits: want,
     });
-  return new Tracer(device, adapter);
+  return new Tracer(device, adapter, careful);
 }
 
 class Tracer {
-  constructor(device, adapter) {
+  constructor(device, adapter, careful) {
     this.device = device;
     this.dead = false;
     /* graphics built into the processor share its memory: smaller textures */
     this.small =
-      !/nvidia|amd/i.test(adapter.info?.vendor ?? '') || adapter.limits.maxBufferSize < 2 ** 30;
+      careful ||
+      !/nvidia|amd/i.test(adapter.info?.vendor ?? '') ||
+      adapter.limits.maxBufferSize < 2 ** 30;
     device.lost.then((i) => {
-      this.dead = i.reason !== 'destroyed';
-      this.onlost?.();
+      if (i.reason !== 'destroyed') console.warn('graphics card lost', i.message);
+      this.dead = true;
+    });
+    /* no memory left, or something this card cannot do: this engine is of no more use */
+    device.addEventListener('uncapturederror', (e) => {
+      if (!this.dead) console.warn('graphics card', e.error.message);
+      this.dead = true;
     });
     this.linear = device.createSampler({
       addressModeU: 'repeat',
@@ -210,20 +218,24 @@ class Tracer {
           });
         /* one after the other, so that the window stays usable */
         for (const [layer, t] of g.entries()) {
-          const bmp = await createImageBitmap(t.source, {
-            resizeWidth: size,
-            resizeHeight: size,
-            resizeQuality: 'high',
-            premultiplyAlpha: 'none',
-            colorSpaceConversion: 'none',
-          });
+          const fits = t.source.width === size && t.source.height === size,
+            bmp = fits
+              ? t.source
+              : await createImageBitmap(t.source, {
+                  resizeWidth: size,
+                  resizeHeight: size,
+                  resizeQuality: 'high',
+                  premultiplyAlpha: 'none',
+                  colorSpaceConversion: 'none',
+                });
+          if (fits) await new Promise((ok) => setTimeout(ok));
           if (this.dead) return;
           this.device.queue.copyExternalImageToTexture(
             { source: bmp, flipY: t.flip },
             { texture: tex, origin: [0, 0, layer] },
             [size, size],
           );
-          bmp.close();
+          if (!fits) bmp.close();
           this.mips(tex, layer, mips, color ? this.pipe.mipColor : this.pipe.mipData);
         }
         old?.tex.destroy();
@@ -422,6 +434,7 @@ class Tracer {
             aim = bite(aim, m * count * this.cost, now - was);
           });
           await before;
+          mine.catch(() => {}); // handled where it is awaited
           before = mine;
           part?.(first / which.length);
         }
@@ -432,7 +445,7 @@ class Tracer {
         for (const b of sums) e.clearBuffer(b);
         d.queue.submit([e.finish()]);
       };
-      const g2 = canvas.getContext('2d'),
+      const g2 = canvas.getContext('2d', { willReadFrequently: true }),
         gpu = (this.screen ??= document.createElement('canvas')),
         dims = own(this.buffer(16, U.UNIFORM | U.COPY_DST, 'size')),
         blur = [0, 1].map(() => own(this.buffer(16, U.UNIFORM | U.COPY_DST, 'blur'))),

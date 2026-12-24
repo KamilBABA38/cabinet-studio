@@ -71,7 +71,7 @@ export function cutPhoto(img, crop, max = 1600) {
     size = (m) => {
       const k = Math.min(1, m / Math.max(W, H)),
         c = canvas(W * k, H * k),
-        g = c.getContext('2d');
+        g = c.getContext('2d', { willReadFrequently: true });
       g.imageSmoothingQuality = 'high';
       g.fillStyle = '#fff';
       g.fillRect(0, 0, c.width, c.height);
@@ -102,7 +102,7 @@ export function pattern(m, img, max = 2048) {
   const [w, h] = repeat(m),
     k = Math.min(max / Math.max(w, h), (2 * img.naturalWidth) / m.w),
     c = canvas(w * k, h * k),
-    g = c.getContext('2d'),
+    g = c.getContext('2d', { willReadFrequently: true }),
     X = c.width / w,
     Y = c.height / h,
     ih = m.w * m.ratio;

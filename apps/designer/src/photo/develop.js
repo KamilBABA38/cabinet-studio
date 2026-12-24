@@ -18,8 +18,9 @@ export function meter(light, color, key, step = 4, white = 1) {
   }
   if (!v.length) return [1, 1, 1];
   v.sort((x, y) => x - y);
-  const e = key / v[(v.length * 0.6) | 0],
+  /* a room that is half in the sun: darker, so that the sunny part keeps its detail */
+  const e = Math.min(key / v[(v.length * 0.6) | 0], (key * 2.6) / v[(v.length * 0.93) | 0]),
     w = m.map((x) => x / v.length);
   return w.map((x) => e * Math.pow(Math.max(x, 1e-3), key < 0.6 ? -0.55 : -0.8));
 }
-export const KEY = { day: 0.8, night: 0.55 };
+export const KEY = { day: 0.7, night: 0.58 };

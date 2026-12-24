@@ -198,6 +198,8 @@ fn sky(d: vec3f) -> vec3f {
   let uv = vec2f(atan2(d.z, d.x) / (2.0 * PI) + 0.5 + F.sky.x, 0.5 - asin(clamp(d.y, -1.0, 1.0)) / PI);
   return min(textureSampleLevel(skyMap, round, uv, 0.0).rgb, vec3f(F.sky.z)) * F.sky.y * F.back.rgb;
 }
+/* The same as light on a surface, with less colour: grass and blue sky would tint white window frames */
+fn daylight(d: vec3f) -> vec3f { let c = sky(d); return mix(c, vec3f(lum(c)), 0.6); }
 
 /* ----- Surfaces ----- */
 struct Surf {
@@ -329,7 +331,7 @@ fn direct(s: Surf, v: vec3f, a: vec2f, r: vec2f) -> vec3f {
     let f = reflectance(s, v, l);
     var give = li.color;
     soft = li.kind == 3.0;
-    if (li.kind == 2.0) { give = sky(l); far = FAR; }
+    if (li.kind == 2.0) { give = daylight(l); far = FAR; }
     /* a soft light has no shape that a shiny surface could show */
     c = f.rgb * give / pdf * select(pdf / (pdf + f.w), 1.0, soft);
   }
@@ -363,12 +365,15 @@ fn follow(px: vec2u) -> Pixel {
   var width = 0.0; var cone = F.eye.w;
   var blur = 0.0;        // shiny things seen in dull ones may be drawn duller
   var first = true;
+  var view = vec3f(1.0); // what the mirrors on the way to the first dull surface leave
   var depth = 0u;
   let inside = F.sky.w == 1.0;
   for (var k = 0u; k < 24u; k++) {
     let found = trace(o, d, FAR, false);
     if (!found) {
-      var c = sky(d) * select(1.0, F.ahead.w, pdf < 0.0 && depth == 0u);
+      var c: vec3f;
+      if (pdf < 0.0 && F.back.w > 0.0) { c = F.back.rgb / F.ev.rgb; } // a plain colour stays that colour
+      else if (pdf < 0.0) { c = sky(d) * F.ahead.w; } else { c = daylight(d); }
       if (pdf >= 0.0 && inside) {
         for (var i = 0u; i < u32(F.lens.w); i++) {
           let l = lights[i];
@@ -381,7 +386,7 @@ fn follow(px: vec2u) -> Pixel {
           }
         }
       }
-      if (first) { out.a = vec3f(1.0); out.n = vec3f(0.5); }
+      if (first) { out.a = view; out.n = vec3f(0.5); }
       out.c += limit(thr * c, depth);
       break;
     }
@@ -417,9 +422,10 @@ fn follow(px: vec2u) -> Pixel {
       }
       /* a bulb that direct() does not know: only seen, not found by chance */
       if (m.light < 0.0 && blur > 0.15) { w = 0.0; }
-      if (first) { out.a = vec3f(1.0); out.n = geo * 0.5 + 0.5; }
+      if (first && m.light != 0.0) { out.a = view; out.n = geo * 0.5 + 0.5; }
       out.c += limit(thr * m.emit * w, depth);
-      break;
+      /* a ceiling that gives back a little light is still a surface */
+      if (m.light != 0.0 || max(m.color.x, max(m.color.y, m.color.z)) <= 0.0) { break; }
     }
     var s: Surf;
     s.p = p; s.g = geo;
@@ -448,13 +454,23 @@ fn follow(px: vec2u) -> Pixel {
     if (nv < 0.02) { n = unitOr(n + v * (0.02 - nv), geo); }
     s.n = n;
     s.t = unitOr(tu - n * dot(tu, n), unitOr(cross(n, vec3f(0.31, 0.2, 0.93)), vec3f(1.0, 0.0, 0.0)));
+    if (rough < 0.05 && s.metal > 0.9 && pdf < 0.0) {
+      /* a mirror: what it shows is seen as sharply as the rest */
+      if (depth >= F.bounces) { break; }
+      let f = fresnel(s.color, dot(n, v));
+      thr *= f; view *= f;
+      d = reflect(d, n);
+      o = p + geo * 0.004;
+      depth += 1u;
+      continue;
+    }
     rough = max(rough, blur);
     let al = max(rough * rough, 0.0012);
     if ((m.flags & 4u) != 0u) { s.ax = al * 0.45; s.ay = min(al * 2.2, 1.0); } else { s.ax = al; s.ay = al; }
     s.f0 = mix(vec3f(m.shine), s.color, s.metal);
     s.leaf = select(0.0, m.spread, (m.flags & 2u) != 0u);
     if (first) {
-      out.a = s.color;
+      out.a = s.color * view;
       out.n = n * 0.5 + 0.5;
       first = false;
     }

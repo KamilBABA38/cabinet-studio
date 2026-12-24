@@ -203,7 +203,7 @@ export function bar(g, { bx, cyl }, m, r, w, x, y, z, ax, out = 2.1) {
 /* Gas range: cast iron grates, burners, knobs, oven door with a window */
 export function range(g, kit, w, h, d) {
   const { bx, cyl, mats } = kit,
-    { steel, dark, iron, brass } = mats,
+    { steel, dark, iron } = mats,
     f = d / 2 - 1.4;
   /* body and toe space */
   bx(g, mats.body, w - 0.25, h - 4.4, d - 3.4, 0, (h - 4.4) / 2 + 3.6, -1.3);
@@ -225,7 +225,7 @@ export function range(g, kit, w, h, d) {
       const r = big ? 2.1 : z < 0 === i % 2 < 1 ? 1.45 : 1.8;
       turned(
         g,
-        brass,
+        iron,
         [
           [r + 0.35, 0],
           [r + 0.3, 0.35],
