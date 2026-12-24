@@ -34,6 +34,7 @@ import {
   teesOn,
   toWorld,
   touching,
+  roomWalls,
   wallFloors,
   wallQuad,
 } from './geometry.js';
@@ -487,6 +488,26 @@ describe('floors of walls outside the room', () => {
     expect(F).toHaveLength(1);
     expect(F[0].some((q) => q.open)).toBe(false);
     expect(floorArea({ pts: F[0] })).toBe(9000);
+  });
+  it('keeps the inside of an added room at the size that was drawn', () => {
+    const at = (x, y, open) => ({ x, y, ...(open && { open }) }),
+      size = (p) => {
+        const P = withWalls(...roomWalls(p).map(([a, b], j) => inner('w' + j, a.x, a.y, b.x, b.y)));
+        expect(wallFloors(P)).toHaveLength(1);
+        return faces(P)
+          .filter((f) => f.wall)
+          .map((f) => Math.round(f.len * 100) / 100);
+      };
+    const all = size([at(300, 0), at(420, 0), at(420, 90), at(300, 90)]);
+    expect(all.filter((l) => l === 120)).toHaveLength(2);
+    expect(all.filter((l) => l === 90)).toHaveLength(2);
+    /* two walls and two open sides */
+    expect(size([at(300, 0), at(420, 0, true), at(420, 90, true), at(300, 90)])).toEqual(
+      expect.arrayContaining([120, 90]),
+    );
+    expect(size([at(300, 0), at(420, 0, true), at(420, 90, true), at(300, 90, true)])).toContain(
+      120,
+    );
   });
   it('puts the floor on the side of the cabinets', () => {
     const P = {

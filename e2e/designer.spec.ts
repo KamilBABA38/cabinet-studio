@@ -221,6 +221,28 @@ test('walls drawn next to each other are connected and have a floor and elevatio
   await expect(page.locator('#svg .it')).toHaveCount(0);
 });
 
+test('a second room is added and the first one keeps its cabinets', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await page.locator('#svg').hover();
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 200);
+  const before = await page.locator('#svg .it').count();
+  await page.getByRole('button', { name: 'Draw room' }).click();
+  await clickPlan(page, 240, 0);
+  await clickPlan(page, 340, 0);
+  await clickPlan(page, 340, 90);
+  await page.getByRole('button', { name: 'Finish' }).click();
+  await expect(page.locator('#svg .it')).toHaveCount(before);
+  await expect(page.locator('#svg .bad')).toHaveCount(0);
+  await openView(page, 'Elevations');
+  await expect(page.locator('.wl button')).toContainText([
+    'Back',
+    'Right',
+    'Front',
+    'Left',
+    'Wall A',
+  ]);
+});
+
 test('a room can have only one or two walls', async ({ page }) => {
   await newProject(page);
   await page.getByRole('tab', { name: 'Room layout' }).click();
