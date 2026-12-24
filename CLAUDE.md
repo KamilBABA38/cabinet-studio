@@ -74,6 +74,10 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
   unit-tested) copies a PDF of a design program from its lines instead, without the AI
   ([decision 11](docs/decisions/0011-exact-plans-from-pdf-lines.md)). Never hide a guess, and never add a
   paid or online reader without the owner's yes.
+- `src/slides/`: the PowerPoint file of the Presentation tab, made without any library or online service.
+  `deck.js` (what is on each slide), `pptx.js` (the file) and `zip.js` are pure and unit-tested; `window.js` is
+  loaded on the first click. Money only comes in through `totRows()` in `core.js`, the lines of the quote, and
+  only when it is ticked. After a change to `pptx.js`, open a file in the real PowerPoint: it is strict.
 - `src/stock.js` (pure, unit-tested) and `src/stockroom.js`: which items LineCraft has not enough of
   ([decision 10](docs/decisions/0010-linecraft-stock.md)). Only the Windows app can ask: `stock.rs` reads the
   partner site in a hidden window where the owner signed in. Read only: never order, quote or change

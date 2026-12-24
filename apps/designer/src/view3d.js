@@ -4040,6 +4040,17 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
     },
     getView,
     setView,
+    /* The camera of the best photo, for a picture of shape `asp`. Ask for it inside `views()`. */
+    best(asp) {
+      const c = shot('best', asp),
+        way = c.getWorldDirection(new T.Vector3()).multiplyScalar(100);
+      return cameraOf({
+        pos: c.position.toArray(),
+        target: c.position.clone().add(way).toArray(),
+        fov: c.fov,
+        asp,
+      });
+    },
     /* photos of wood, stone and tile are still on their way */
     get loading() {
       return pend.size > 0;

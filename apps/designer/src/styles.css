@@ -1406,6 +1406,46 @@ progress {
 #toast.on {
   opacity: 1;
 }
+/* What goes into the PowerPoint presentation */
+.slides {
+  display: grid;
+  gap: 10px;
+}
+.slides p,
+.slides h3 {
+  margin: 0;
+}
+.slides .pics {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+  max-height: 34vh;
+  overflow: auto;
+}
+.slides .pics label {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+}
+.slides .pics img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 6px;
+  background: var(--soft);
+}
+.slides .part {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  line-height: 1.4;
+}
+.slides input {
+  width: auto;
+}
+.slides .pics input {
+  margin-right: 6px;
+}
 /* What to save */
 .saves {
   display: grid;
