@@ -1580,7 +1580,7 @@ function THREEv() {
           new T.SphereGeometry(1.1, 18, 12),
           mats.hnd.color ? mats.hnd : mats.steel,
         );
-        n.position.set(o.b - 3, 36, 0.4);
+        n.position.set(o.i.hinge === 'R' ? o.a + 3 : o.b - 3, 36, 0.4);
         g.add(n);
       }
     }

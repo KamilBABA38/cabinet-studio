@@ -39,6 +39,8 @@ describe('a design in the mirror', () => {
   it('knows that a cabinet without a hinge side opens on the left', () => {
     const i = { src: 'cab', type: 'base', x: 30, y: 12, w: 18, d: 24, rot: 0 };
     expect(mirrored(project({ items: [i] }), isCorner).items[0].hinge).toBe('R');
+    const door = { type: 'door', x: 30, y: 0, w: 32, d: 4.5, rot: 0 };
+    expect(mirrored(project({ items: [door] }), isCorner).items[0].hinge).toBe('R');
   });
   it('exchanges the left and right sides of countertops and moldings', () => {
     const items = [

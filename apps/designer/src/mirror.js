@@ -19,8 +19,8 @@ function swap(o, a, b) {
 function item(i, flip, isCorner) {
   const corner = isCorner(i),
     n = swap({ ...i, x: flip(i.x), rot: turned((corner ? 90 : 0) - i.rot) }, 'tl', 'tr');
-  /* a cabinet without a side is hinged on the left */
-  if (i.hinge || i.src === 'cab') n.hinge = i.hinge === 'R' ? 'L' : 'R';
+  /* a cabinet or a door without a side is hinged on the left */
+  if (i.hinge || i.src === 'cab' || i.type === 'door') n.hinge = i.hinge === 'R' ? 'L' : 'R';
   if (i.ct && !corner) n.ct = swap(i.ct, 'l', 'r');
   if (corner && i.w !== i.d) [n.w, n.d] = [i.d, i.w];
   return n;

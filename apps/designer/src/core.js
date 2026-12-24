@@ -1613,6 +1613,15 @@ function lattice(w, h) {
   }
   return o;
 }
+/* How a room door opens: from its hinges into the room, or out of it; a sliding door has no arc.
+   i.hinge: seen from inside the room. i.swing: 'out' or 'slide', otherwise into the room. */
+function doorArc(i) {
+  if (i.swing === 'slide') return '';
+  const w = i.hinge === 'R' ? i.w / 2 : -i.w / 2,
+    k = i.swing === 'out' ? -1 : 1,
+    y = (k * i.d) / 2;
+  return `<path class="hg" data-door fill="none" d="M${w} ${y}V${y + k * i.w}A${i.w} ${i.w} 0 0 ${w * k < 0 ? 0 : 1} ${-w} ${y}"/>`;
+}
 function frontSVG(i) {
   const { w, h, type: t } = i,
     R = (c, x, y, a, b) =>
@@ -1627,7 +1636,7 @@ function frontSVG(i) {
       R('l', 0, 0, w, h) +
       R('in', 5, 8, w - 10, h * 0.38) +
       R('in', 5, h * 0.38 + 13, w - 10, h * 0.62 - 20) +
-      `<circle class="dk" cx="${w - 3.5}" cy="${h - 36}" r="1.2"/>`
+      `<circle class="dk" cx="${i.hinge === 'R' ? 3.5 : w - 3.5}" cy="${h - 36}" r="1.2"/>`
     );
   if (t === 'opening') return R('l', 0, 0, w, h) + R('in', 2, 0, w - 4, h - 2);
   if (t === 'top') return R('st', 0, 0, w, h);
@@ -2152,8 +2161,7 @@ function planSVG(print) {
           : '');
     else {
       g = `<rect class="b" x="${-w}" y="${-d}" width="${i.w}" height="${i.d}"/>`;
-      if (i.type === 'door')
-        g += `<path class="hg" fill="none" d="M${-w} ${d}V${d + i.w}A${i.w} ${i.w} 0 0 0 ${w} ${d}"/>`;
+      if (i.type === 'door') g += doorArc(i);
       else if (i.type === 'window') g += `<path class="in" d="M${-w} 0H${w}"/>`;
       else if (!['panel', 'backpanel', 'post', 'opening', 'top'].includes(i.type))
         g += `<path class="fr" d="M${-w} ${d}H${w}"/>`;
@@ -3113,6 +3121,7 @@ function renderProps() {
   ${i.type === 'top' ? len('Length', 'w', i.w, 'iset') + len('Depth', 'd', i.d, 'iset') + len('Thickness', 'h', i.h, 'iset') : isCab(i) && !CUT.has(i.type) ? `<span>${L('Ölçü', 'Size')}</span><div>${fmt(i.w)} × ${fmt(i.h)} × ${fmt(i.d)}</div>` : len(L('Genişlik', 'Width'), 'w', i.w, 'iset') + len(L('Yükseklik', 'Height'), 'h', i.h, 'iset') + (OPEN.has(i.type) ? '' : len(L('Derinlik', 'Depth'), 'd', i.d, 'iset'))}
   ${OPEN.has(i.type) || i.rot % 90 ? '' : len(L('Soldan', 'From left'), 'px', b.x0, 'iset') + len(L('Arkadan', 'From back'), 'py', b.y0, 'iset')}${on && (OPEN.has(i.type) || !simple()) ? len('To left corner', 'sl', on2.s0, 'iset') + len('To right corner', 'sr', on.len - on2.s1, 'iset') : ''}${len(L('Yerden', 'From floor'), 'z', i.z, 'iset')}${OPEN.has(i.type) ? `<span>Top at</span><div>${fmt(topOf(i))}</div>` : !simple() || i.rot % 90 ? `<span>Turned</span><input data-iset="rot" data-k="deg" aria-label="Turned" value="${Math.round(i.rot * 10) / 10}°">` : ''}
   ${hingeKind(i) ? `<span>${hingeKind(i) === 'blind' ? L('Kör taraf', 'Blind side') : L('Menteşe', 'Hinge')}</span><select data-iset="hinge" aria-label="hinge">${opt('L', L('Sol', 'Left'), i.hinge)}${opt('R', L('Sağ', 'Right'), i.hinge)}</select>` : ''}
+  ${i.type === 'door' ? `<span>Opens</span><select data-iset="swing" aria-label="Opens">${opt('', 'Into the room', i.swing || '')}${opt('out', 'Out of the room', i.swing || '')}${opt('slide', 'Slides', i.swing || '')}</select>${i.swing === 'slide' ? '' : `<span>Hinge side</span><select data-iset="hinge" aria-label="Hinge side">${opt('L', 'Left', i.hinge || 'L')}${opt('R', 'Right', i.hinge || 'L')}</select>`}` : ''}
   ${isCab(i) ? `<span>Door style</span>${doorSel(i, 'Same as kitchen')}` : ''}
   ${OPEN.has(i.type) || i.type === 'top' ? '' : `<span>${L('Özel fiyat $', 'Price override $')}</span><input data-iset="price" data-k="price" inputmode="decimal" placeholder="${isCab(i) ? L('katalogdan', 'from catalog') : '0'}" value="${i.price ?? ''}">`}
   ${isCab(i) ? `<span>${L('Not', 'Note')}</span><input data-iset="note" value="${esc(i.note)}">` : ''}</div>${doorRow(i)}

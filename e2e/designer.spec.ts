@@ -885,6 +885,34 @@ test('typing goes on in the next field, and one click is enough after typing', a
   await expect(tax).toHaveValue('8');
 });
 
+test('a room door opens to the chosen side, in or out, or slides', async ({ page }) => {
+  // The sample kitchen has one door, in the lower wall.
+  const arc = page.locator('#svg path.hg[data-door]');
+  const place = async () => {
+    const door = await arc.boundingBox();
+    if (!door) throw new Error('No door on the plan.');
+    return { x: door.x + door.width / 2, y: door.y + door.height / 2 };
+  };
+  const before = await arc.getAttribute('d'),
+    inside = await place();
+  await page
+    .locator('#svg .it', { has: page.locator('path[data-door]') })
+    .locator('rect.b')
+    .click();
+  const side = page.getByLabel('Hinge side');
+  await expect(side).toHaveValue('L');
+  await side.selectOption('R');
+  await expect(arc).not.toHaveAttribute('d', before ?? '');
+  await page.getByLabel('Opens').selectOption('out');
+  await expect.poll(async () => (await place()).y).toBeGreaterThan(inside.y + 20);
+  await page.getByLabel('Opens').selectOption('slide');
+  await expect(arc).toHaveCount(0);
+  await expect(side).toHaveCount(0);
+  await page.reload();
+  await expect(planItems(page).first()).toBeVisible();
+  await expect(arc).toHaveCount(0);
+});
+
 test('the countertop list has every piece and no prices', async ({ page }) => {
   await page.evaluate(() => {
     window.print = () => undefined;

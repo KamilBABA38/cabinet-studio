@@ -1332,3 +1332,7 @@ progress {
   align-items: center;
   gap: 5px;
 }
+/* Only text: what lies behind it on the plan can still be clicked */
+#hint {
+  pointer-events: none;
+}
