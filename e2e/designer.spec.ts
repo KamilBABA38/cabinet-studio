@@ -809,10 +809,75 @@ test('a discount lowers the total before tax and is on the quote', async ({ page
   await expect(page.locator('#print')).toContainText('$1,934.94');
 });
 
+test('the quote has the logo and the text of the company', async ({ page }) => {
+  await page.evaluate(() => {
+    window.print = () => undefined;
+    window.confirm = () => true;
+  });
+  await openView(page, 'Price list');
+  const print = async () => {
+    await page.getByRole('button', { name: 'Print quote / PDF' }).click();
+    await expect(page.locator('#print')).toContainText('Item list');
+  };
+  await print();
+  await expect(page.locator('#print .hd img')).toHaveCount(0);
+  await expect(page.locator('#print .terms')).toHaveCount(0);
+
+  const logo = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = [1200, 300];
+    canvas.getContext('2d')?.fillRect(100, 100, 900, 100);
+    return canvas.toDataURL().split(',')[1] ?? '';
+  });
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Choose a logo' }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: 'logo.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(logo, 'base64'),
+  });
+  await expect(page.locator('#main .logo img')).toBeVisible();
+  await page
+    .getByLabel('Text on the quote')
+    .fill('Half now, half on delivery.\n<b>Valid 30 days</b>');
+  await page.getByLabel('Text on the quote').blur();
+
+  await page.reload();
+  await page.evaluate(() => {
+    window.print = () => undefined;
+    window.confirm = () => true;
+  });
+  await openView(page, 'Price list');
+  await print();
+  const size = await page
+    .locator('#print .hd img')
+    .evaluate((i: HTMLImageElement) => [i.naturalWidth, i.naturalHeight]);
+  expect(size).toEqual([600, 150]);
+  await expect(page.locator('#print .terms')).toHaveText(
+    'Half now, half on delivery.\n<b>Valid 30 days</b>',
+  );
+  await page.emulateMedia({ media: 'print' });
+  const box = await page.locator('#print .hd img').boundingBox();
+  expect(box?.height).toBeLessThanOrEqual(80);
+  expect((box?.width ?? 0) / (box?.height ?? 1)).toBeCloseTo(4, 1);
+  await page.emulateMedia({ media: 'screen' });
+
+  await page.getByRole('button', { name: 'Remove logo' }).click();
+  await print();
+  await expect(page.locator('#print .hd img')).toHaveCount(0);
+});
+
 test('all projects go into one file and come back in another browser', async ({
   page,
   browser,
 }) => {
+  await openView(page, 'Price list');
+  const company = page.locator('[data-sset="company"]');
+  await company.fill('Test Kitchens');
+  await company.blur();
+  await openView(page, 'Plan');
   await page.getByLabel('Project name').fill('First kitchen');
   await page.getByLabel('Project name').press('Enter');
   await newProject(page);
@@ -839,6 +904,9 @@ test('all projects go into one file and come back in another browser', async ({
   };
   await open();
   await expect(there.locator('#toast')).toContainText('2 projects added');
+  expect(await there.evaluate(() => localStorage.getItem('kd.settings'))).toContain(
+    'Test Kitchens',
+  );
   const rows = there.locator('#modal tbody tr');
   await expect(rows).toHaveCount(3);
   await expect(rows.filter({ hasText: 'First kitchen' })).toContainText('20 items');

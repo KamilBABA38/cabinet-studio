@@ -1240,6 +1240,19 @@ progress {
     width: 100%;
     border-radius: 4px;
   }
+  #print .hd img {
+    display: block;
+    width: auto;
+    max-width: 280px;
+    height: auto;
+    max-height: 76px;
+    margin: 0 0 6px;
+  }
+  #print .terms {
+    margin-top: 16px;
+    font-size: 12px;
+    white-space: pre-line;
+  }
   #print .vs {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -1286,4 +1299,19 @@ progress {
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
   }
+}
+
+/* The company's logo in the price list. White, as on paper: most logos are made for it. */
+.logo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.logo img {
+  max-width: 160px;
+  max-height: 48px;
+  padding: 4px;
+  border-radius: 4px;
+  background: #fff;
 }

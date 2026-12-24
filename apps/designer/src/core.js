@@ -26,6 +26,7 @@ import {
   MATS,
   cutPhoto,
   isMaterial,
+  isPicture,
   loadImage,
   loadMaterials,
   removeMaterial,
@@ -3336,7 +3337,7 @@ function listHTML() {
   return `<div class="page"><div class="row" style="justify-content:space-between;margin-bottom:14px"><h2 style="margin:0;font-size:21px">${L('Fiyat listesi', 'Price list')}</h2><div class="row"><button data-act="csv">${L('Excel için indir (CSV)', 'Download for Excel (CSV)')}</button><button class="pri" data-act="print">${L('Teklifi yazdır / PDF', 'Print quote / PDF')}</button></div></div>
  <p style="margin:0 0 12px">Door style: <b>${esc(doorNames(c))}</b>${cat.items.some((i) => i.asm) ? `, <b>${P.opts.asm ? 'assembled' : 'flat pack'}</b>` : ''}</p>
  ${!hasPrices(cat) ? `<div class="note" style="margin-bottom:14px">No prices loaded yet, so this list shows codes, sizes and quantities only. LineCraft shows prices to partners after login. Paste your price list on the Catalog tab and it fills in here.</div>` : c.missing ? `<div class="warn">${c.missing} items have no price for ${esc(doorNames(c))}. The total is incomplete.</div>` : ''}
- <div class="sheet">${rowsHTML(c)}</div><div class="two"><div class="sheet"><h3>${L('Müşteri ve firma', 'Customer and company')}</h3><div class="f"><span>${L('Müşteri', 'Customer')}</span><input data-set="customer" value="${esc(P.customer)}"><span>${L('Adres', 'Address')}</span><input data-set="address" value="${esc(P.address)}"><span>${L('Firma adın', 'Your company')}</span><input data-sset="company" value="${esc(S.company)}"><span>${L('Telefonun', 'Your phone')}</span><input data-sset="phone" value="${esc(S.phone)}"></div>
+ <div class="sheet">${rowsHTML(c)}</div><div class="two"><div class="sheet"><h3>${L('Müşteri ve firma', 'Customer and company')}</h3><div class="f"><span>${L('Müşteri', 'Customer')}</span><input data-set="customer" value="${esc(P.customer)}"><span>${L('Adres', 'Address')}</span><input data-set="address" value="${esc(P.address)}"><span>${L('Firma adın', 'Your company')}</span><input data-sset="company" value="${esc(S.company)}"><span>${L('Telefonun', 'Your phone')}</span><input data-sset="phone" value="${esc(S.phone)}"><span>Logo</span><div class="logo">${logoHTML()}<button data-act="logo">${logoHTML() ? 'Change' : 'Choose a logo'}</button>${logoHTML() ? '<button class="dan" data-act="unlogo">Remove logo</button>' : ''}</div><span>Text on the quote</span><textarea data-sset="terms" aria-label="Text on the quote" rows="3" maxlength="3000" placeholder="Under the total, for example payment terms">${esc(S.terms)}</textarea></div>
  <h3 style="margin-top:20px">${L('Fiyat ayarları', 'Pricing')}</h3>${cat.items.some((i) => i.asm) ? `<label class="row" style="margin-bottom:10px"><input type="checkbox" data-set="opts.asm" data-k="bool" ${P.opts.asm ? 'checked' : ''}>Order cabinets assembled (adds $25 or $50 each)</label>` : ''}<div class="f">${numf(L('Alış çarpanı', 'Cost multiplier'), 'price.mult', p.mult)}${numf('Style upcharge %', 'price.styleUp', p.styleUp)}${numf(L('Kâr %', 'Markup %'), 'price.markup', p.markup)}${numf('Discount %', 'price.disc', p.disc || 0)}${numf(L('Vergi %', 'Tax %'), 'price.tax', p.tax)}${numf(L('Tezgâh $/sq ft', 'Counter $/sq ft'), 'price.counter', p.counter)}${numf('Backsplash tile $/sq ft', 'price.splash', p.splash || 0)}${numf(L('Teslimat $', 'Delivery $'), 'price.delivery', p.delivery)}${numf(L('Montaj $', 'Installation $'), 'price.install', p.install)}</div>
  <p class="mut" style="font-size:12.5px;margin:10px 0 0">${L('Alış çarpanı: liste fiyatının yüzde kaçını ödediğin. Yarı fiyata alıyorsan 0.5 yaz. Vergi, teslimat ve montaja uygulanmaz.', 'Cost multiplier: what you pay relative to list. At half price, enter 0.5. Tax is not applied to delivery or installation.')}${cat.id === 'linecraft' ? ' LineCraft prices here are already your partner prices, so keep it at 1.' : ''}</p></div>
  <div class="sheet">${totHTML(c)}<div style="border-top:1px solid var(--line);margin-top:12px;padding-top:10px" class="mut"><small>${L('Sadece sen görürsün, teklifte çıkmaz', 'Only you see this; not on the quote')}</small><table class="tot"><tr><td>${L('Kabinet alış maliyeti', 'Cabinet cost')}</td><td class="num">${usd(c.cost)}</td></tr><tr><td>${L('Kabinet kârı', 'Cabinet profit')}</td><td class="num">${usd(c.cab - c.cost)}</td></tr>${c.disc ? `<tr><td>Discount you give</td><td class="num">−${usd(c.disc)}</td></tr>` : ''}</table></div></div></div>${c.rows.length ? `<div class="two">${compareHTML()}${orderHTML()}</div>` : ''}</div>`;
@@ -3631,6 +3632,8 @@ async function takeParts(catalogs, materials, renders) {
   for (const { id, thumb } of kept ? pictures : []) thumbs.set(id, thumb);
   return kept;
 }
+/* The user's own company, on every quote */
+const COMPANY = ['company', 'phone', 'logo', 'terms'];
 async function openBackup(o) {
   const r = addProjects(
       store.get('projects', {}),
@@ -3642,6 +3645,8 @@ async function openBackup(o) {
     if (!Object.hasOwn(here, id)) r.projects[id] = readProject(p);
   /* without room nothing has changed, and store.set has said so */
   if (!store.set('projects', r.projects)) return;
+  for (const k of COMPANY) if (!S[k] && typeof o.company?.[k] === 'string') S[k] = o.company[k];
+  store.set('settings', S);
   const kept = await takeParts(o.catalogs, o.materials, o.renders);
   render();
   projectsModal();
@@ -3770,8 +3775,28 @@ function usedMaterials() {
   const s = JSON.stringify([P.style, P.items.map((i) => i.cmat)]);
   return [...MATS.values()].filter((m) => s.includes(`"u:${m.id}"`));
 }
+const logoHTML = () => (isPicture(S.logo) ? `<img src="${S.logo}" alt="Logo">` : '');
+/* A picture file as a small logo. PNG keeps it transparent. */
+async function useLogo(file) {
+  try {
+    const url = URL.createObjectURL(file),
+      img = await loadImage(url).finally(() => URL.revokeObjectURL(url)),
+      k = Math.min(1, 600 / img.naturalWidth, 300 / img.naturalHeight),
+      c = document.createElement('canvas');
+    if (!img.naturalWidth) throw new Error('This picture could not be read.');
+    c.width = Math.max(1, Math.round(img.naturalWidth * k));
+    c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const old = S.logo;
+    S.logo = c.toDataURL('image/png');
+    if (!store.set('settings', S)) S.logo = old;
+    render();
+  } catch {
+    toast('This picture could not be read.');
+  }
+}
 const printHead = (title) =>
-  `<div class="hd"><div><h1>${esc(S.company || title)}</h1>${esc(S.phone)}</div><div style="text-align:right"><b>${esc(P.name)}</b><br>${esc(P.customer)}<br>${esc(P.address)}<br>${new Date().toLocaleDateString(S.lang === 'tr' ? 'tr-TR' : 'en-US')}</div></div>`;
+  `<div class="hd"><div>${logoHTML()}<h1>${esc(S.company || title)}</h1>${esc(S.phone)}</div><div style="text-align:right"><b>${esc(P.name)}</b><br>${esc(P.customer)}<br>${esc(P.address)}<br>${new Date().toLocaleDateString(S.lang === 'tr' ? 'tr-TR' : 'en-US')}</div></div>`;
 function buildOrderPrint() {
   const { cabinets, parts, finish, two } = orderRows(),
     door = (v) => (two ? [v] : []),
@@ -3817,7 +3842,7 @@ function buildPrint(pictures = []) {
   const { sel, more } = ui;
   ui.sel = null;
   $('#print').innerHTML = `${printHead(L('Teklif', 'Quote'))}
- ${quotePicturesHTML(pictures)}<h2>${L('Ürün listesi', 'Item list')}: ${esc(doorNames(c))}</h2>${rowsHTML(c, true)}<div class="nb" style="margin:14px 0 0 auto;width:300px">${totHTML(c)}</div>
+ ${quotePicturesHTML(pictures)}<h2>${L('Ürün listesi', 'Item list')}: ${esc(doorNames(c))}</h2>${rowsHTML(c, true)}<div class="nb" style="margin:14px 0 0 auto;width:300px">${totHTML(c)}</div>${S.terms?.trim() ? `<div class="terms">${esc(S.terms.trim())}</div>` : ''}
  <div class="pb"><h2>${L('Plan', 'Floor plan')}</h2><svg class="dw" viewBox="${v.x} ${v.y} ${v.w} ${v.h}">${planSVG(true)}</svg></div>${walls.map((r) => `<div class="nb"><h2>${wallName(r, F)}${r.plain ? ' wall' : ''}</h2><svg class="dw" viewBox="-22 -20 ${r.len + 34} ${r.h + 46}">${elevSVG(r)}</svg></div>`).join('')}`;
   ui.sel = sel;
   ui.more = more;
@@ -4746,9 +4771,22 @@ const ACT = {
       ACT.print.busy = false;
     }
   },
-  orderprint() {
+  async orderprint() {
     buildOrderPrint();
+    await Promise.allSettled([...document.querySelectorAll('#print img')].map((i) => i.decode()));
     window.print();
+  },
+  logo() {
+    const i = document.createElement('input');
+    i.type = 'file';
+    i.accept = 'image/*';
+    i.onchange = () => i.files[0] && useLogo(i.files[0]);
+    i.click();
+  },
+  unlogo() {
+    delete S.logo;
+    store.set('settings', S);
+    render();
   },
   ordercsv() {
     const { cabinets, parts, finish, two } = orderRows(),
@@ -4927,6 +4965,7 @@ const ACT = {
       JSON.stringify(
         makeBackup({
           made: Date.now(),
+          company: Object.fromEntries(COMPANY.map((k) => [k, S[k]])),
           projects,
           catalogs: CATALOGS,
           materials: [...MATS.values()].filter((m) => text.includes('"u:' + m.id + '"')),
