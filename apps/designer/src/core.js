@@ -21,6 +21,7 @@ import {
 import * as SH from './shapes.js';
 import { dashes, placeSizes, quad, textWidth } from './topsizes.js';
 import { moveViews, nextName, readViews } from './views.js';
+import { mirrored } from './mirror.js';
 import { wheelClicks } from './wheelclick.js';
 import {
   MATS,
@@ -2446,6 +2447,7 @@ const IC = {
   paste: 'M6 4H4v13h12V4h-2M7 2.5h6v3H7zM7 10h6M7 13h4',
   dup: 'M3 5h6v10H3zM11 5h6v10h-6zM14 8v4M12 10h4',
   rot: 'M16 10a6 6 0 1 1-2-4.5M14 2v4h-4',
+  mirror: 'M10 2v16M8 5L2.5 15H8zM12 5l5.5 10H12z',
   del: 'M4 6h12M8 6V3.5h4V6M5.5 6l1 11h7l1-11',
   fit: 'M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4M7 7h6v6H7z',
   quote: 'M5 2.5h7l3 3v12H5zM8 9h4M8 12h4M8 15h2',
@@ -2536,6 +2538,12 @@ function ribbonHTML() {
             tip: many ? 'Turns one item at a time' : 'R',
           }) +
           tb('del', 'Delete', 'del', { dis: !any, tip: 'Delete' }),
+      ) +
+      grp(
+        'Room',
+        tb('mirror', 'Mirror room', 'mirror', {
+          tip: 'The whole design as in a mirror: left becomes right',
+        }),
       ) +
       grp('View', tb('fit', 'Fit plan', 'fit', { tip: 'Or press the mouse wheel twice' })) +
       grp('Quote', tb('print', 'Print or PDF', 'quote')),
@@ -4689,6 +4697,12 @@ const ACT = {
       rotate(i);
       commit();
     }
+  },
+  mirror() {
+    P = mirrored(P, isCorner);
+    ui.wsel = ui.nsel = ui.tool = ui.placing = null;
+    commit();
+    toast('Mirrored: left is now right. Undo brings it back.');
   },
   del() {
     if (!ui.sel && selTop()) {

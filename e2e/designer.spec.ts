@@ -759,6 +759,41 @@ test('backsplash tile is measured on the walls and priced by the square foot', a
   await expect(total).toHaveText('$2,293.67');
 });
 
+test('the whole room can be mirrored, and back', async ({ page }) => {
+  const design = () =>
+    page.evaluate(() => {
+      interface Item {
+        code: string;
+        x: number;
+        y: number;
+        hinge: string;
+      }
+      interface Saved {
+        room: { w: number };
+        items: Item[];
+        updated: number;
+      }
+      const all = JSON.parse(localStorage.getItem('kd.projects') ?? '{}') as Record<string, Saved>;
+      const p = Object.values(all).sort((a, b) => b.updated - a.updated)[0];
+      return { w: p?.room.w ?? 0, items: p?.items ?? [] };
+    });
+  const sizes = () => page.locator('#svg text').allTextContents();
+  await placeCabinet(page, 'B24');
+  const before = await design(),
+    warned = await page.locator('#issues .warn, #main .warn').count(),
+    drawn = (await sizes()).sort();
+  expect(before.items.length).toBeGreaterThan(10);
+  await page.getByRole('button', { name: 'Mirror room' }).click();
+  const after = await design();
+  expect(after.items.map((i) => [i.code, Math.round(after.w - i.x), Math.round(i.y)])).toEqual(
+    before.items.map((i) => [i.code, Math.round(i.x), Math.round(i.y)]),
+  );
+  expect(await page.locator('#issues .warn, #main .warn').count()).toBe(warned);
+  expect((await sizes()).sort()).toEqual(drawn);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  expect((await design()).items).toEqual(before.items);
+});
+
 test('a door size typed while a cabinet is being placed starts a door', async ({ page }) => {
   await newProject(page);
   await page.getByPlaceholder('Search code').fill('B24');
