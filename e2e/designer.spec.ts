@@ -1593,6 +1593,108 @@ test('doors open to an angle, and roll-out trays come out', async ({ page }) => 
   await expect(page.locator('#gl canvas')).toBeVisible();
 });
 
+interface Fall {
+  id: string;
+  type: string;
+  x: number;
+  y: number;
+  d: number;
+  h: number;
+  w: number;
+}
+async function falls(page: Page) {
+  return ((await saved(page))?.items as unknown as Fall[]).filter(({ type }) => type === 'fall');
+}
+
+test('a waterfall covers the end of a countertop, gets another width and joins again', async ({
+  page,
+}) => {
+  await page.getByRole('tab', { name: 'Surfaces' }).click();
+  await clickPlan(page, 80, 88);
+  const props = page.locator('#props'),
+    joined = props.getByText('Joined to the countertop with a mitered corner.');
+  await props.getByRole('button', { name: 'Add waterfall' }).click();
+  await expect(joined).toBeVisible();
+  const [first] = await falls(page);
+  expect(first).toMatchObject({ d: 25.5, h: 36, w: 1.5 });
+
+  await props.getByLabel('Width').fill('20');
+  await props.getByLabel('Width').press('Enter');
+  expect((await falls(page))[0]).toMatchObject({ d: 20 });
+  await expect(joined).toBeVisible();
+  await page.keyboard.press('Control+z');
+  expect((await falls(page))[0]).toMatchObject({ d: 25.5 });
+
+  // Away from the countertop it stands alone, here with its back to the wall. Brought back it joins again.
+  await clickPlan(page, first?.x ?? 0, 88);
+  await expect(joined).toBeVisible();
+  const x = first?.x ?? 0;
+  await dragPlan(page, [x, 88], [x + 14, 88]);
+  await expect(joined).toHaveCount(0);
+  const [away] = await falls(page);
+  await dragPlan(page, [away?.x ?? 0, away?.y ?? 0], [x + 3, 88]);
+  await expect(joined).toBeVisible();
+  expect((await falls(page))[0]?.x).toBeCloseTo(x, 3);
+
+  // The other end is the next free one, and then there is none left.
+  await page.locator('#ribbon').getByRole('button', { name: 'Add waterfall' }).click();
+  expect(await falls(page)).toHaveLength(2);
+  await expect(joined).toBeVisible();
+});
+
+test('waterfalls are on the countertop list and in the square feet', async ({ page }) => {
+  await page.evaluate(() => {
+    window.print = () => undefined;
+  });
+  await page.getByRole('tab', { name: 'Surfaces' }).click();
+  await clickPlan(page, 80, 88);
+  await page.locator('#props').getByRole('button', { name: 'Add waterfall' }).click();
+  await openView(page, 'Price list');
+  await page.getByRole('button', { name: 'Print countertop list' }).click();
+  const rows = page.locator('#print tbody tr');
+  await expect(rows.filter({ hasText: 'waterfall side' })).toContainText('Mitered. Add 1 1/2"');
+  const feet = (await rows.locator('td:last-child').allTextContents()).map(Number),
+    total = feet.pop() ?? 0;
+  expect(Math.abs(feet.reduce((a, b) => a + b, 0) - total)).toBeLessThan(0.3);
+});
+
+test('a bar wall is low, has a top that can be changed, and survives a mirror', async ({
+  page,
+}) => {
+  await newProject(page);
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await pickShape(page, 'Box', '150', '125');
+  await clickPlan(page, 72, 60);
+  await page.getByRole('button', { name: 'Draw bar wall' }).click();
+  await clickPlan(page, 40, 60);
+  await clickPlan(page, 100, 60);
+  await page.keyboard.press('Enter');
+  const props = page.locator('#props'),
+    bar = async () =>
+      (
+        (await roomOf(page)).walls as unknown as {
+          h: number | null;
+          cap?: { a: number; b: number };
+        }[]
+      ).find(({ cap }) => cap);
+  expect(await bar()).toMatchObject({ h: 42, cap: { a: 5.75, b: 5.75 } });
+  await expect(page.locator('#svg .cap')).toHaveCount(1);
+  await props.getByLabel('Height').fill('40');
+  await props.getByLabel('Height').press('Enter');
+  await props.getByLabel('Out on this side').fill('10');
+  await props.getByLabel('Out on this side').press('Enter');
+  const now = await bar();
+  expect(now?.h).toBe(40);
+  expect([now?.cap?.a, now?.cap?.b].sort()).toEqual([10, 5.75]);
+  await openView(page, '3D');
+  await expect(page.locator('#gl canvas')).toBeVisible();
+  await openView(page, 'Plan');
+  await page.getByRole('tab', { name: 'Home' }).click();
+  await page.getByRole('button', { name: 'Mirror room' }).click();
+  await expect(page.locator('#svg .cap')).toHaveCount(1);
+  expect((await bar())?.cap).toMatchObject(now?.cap ?? {});
+});
+
 test('drawers open one by one or all at once, and only 3D shows it', async ({ page }) => {
   await newProject(page);
   await placeCabinet(page, 'DB18-3');

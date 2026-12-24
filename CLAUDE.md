@@ -33,6 +33,9 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
   far its trays are out: only 3D and photos show them.
 - `src/dovetail.js`: the dovetailed corners of a drawer box and how far each drawer comes out; pure and
   unit-tested. `slid` on a cabinet lists the numbers of its fronts that stand out (3D and photos only).
+- `src/waterfall.js`: waterfall sides (an item of type `fall`), where one meets a countertop with a mitered
+  corner (`joint`, never saved), and the bar top of a low wall (`cap` on a wall, `barTops()` in `core.js`:
+  a derived countertop piece that is never an item); pure and unit-tested.
 - `src/gaps.js`: the gaps from an item to the walls and to what stands next to it, seen from its front;
   pure and unit-tested.
 - `src/doorstyles.js`: prices per door style and which cabinets stand in one piece; pure and

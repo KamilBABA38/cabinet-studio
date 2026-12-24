@@ -10,6 +10,7 @@ import * as GAP from './gaps.js';
 import * as M from './moldings.js';
 import { EDGES, edgeProfile } from './edges.js';
 import * as W from './wallmove.js';
+import * as WF from './waterfall.js';
 import * as O from './outside.js';
 import { accessoryText, orderList } from './orderlist.js';
 import {
@@ -669,6 +670,7 @@ const ui = {
   win: { w: 36, h: 42, z: 38 },
   door: { w: 32, h: 80 },
   top: { w: 48, d: 25.5 },
+  bar: { h: 42, d: 16 },
   by: '1"',
 };
 const undoS = [],
@@ -821,12 +823,16 @@ function moldRuns(slot) {
   return M.moldingRuns(E);
 }
 /* A place next to a cabinet that something covers, at heights from z to z + h */
-function blockedAt(z, h) {
+function blockedAt(z, h, skip = []) {
   const at = { z, h },
     Q = P.items
       .filter(
         (i) =>
-          !OPEN.has(i.type) && !M.isMold(i) && !['top', 'hood'].includes(i.type) && zHit(at, i),
+          !OPEN.has(i.type) &&
+          !M.isMold(i) &&
+          !['top', 'hood'].includes(i.type) &&
+          !skip.includes(i.id) &&
+          zHit(at, i),
       )
       .flatMap(worldQuads)
       .concat(P.walls.map((w) => G.wallQuad(w, P.walls)))
@@ -1100,6 +1106,8 @@ function layerOf(i) {
 /* skip: ids of items it does not snap to */
 function clampSnap(i, px, py, skip = []) {
   if (M.isMold(i)) return moldAt(i, px, py);
+  const fall = i.type === 'fall' && fallAt(i, px, py, skip);
+  if (fall) return fall;
   const items = P.items.filter((q) => !M.isMold(q) && !skip.includes(q.id));
   if (!simple() || i.rot % 90)
     return G.snapItem({ ...P, items }, faces(), i, px, py, {
@@ -1410,6 +1418,115 @@ function openChange(k, t) {
   else delete i.pull;
   commit();
 }
+/* ----- Waterfall sides and bar tops ----- */
+/* The bar tops of the low walls as countertop pieces. They belong to their wall (w.cap) and are never
+   items of the project. */
+function barTops() {
+  const low = P.walls.filter((w) => w.cap && w.h && w.h < P.room.h);
+  if (!low.length) return [];
+  const F = faces();
+  return low.map((w) =>
+    WF.barTop(
+      w,
+      F.find((f) => f.key === w.id + ':a'),
+      (e) => {
+        const at = { x: w[e + 'x'], y: w[e + 'y'] },
+          next = G.endsAt(P.walls, at, w.id).map((q) => q.w);
+        /* around a corner it covers the corner; against another wall it ends there */
+        const cap = next.find((q) => low.includes(q))?.cap;
+        if (cap) return next.find((q) => low.includes(q)).t / 2 + Math.max(cap.a, cap.b);
+        const stops =
+          next.length ||
+          P.walls.some(
+            (q) =>
+              q !== w &&
+              G.segDist({ x: q.ax, y: q.ay }, { x: q.bx, y: q.by }, at.x, at.y) < q.t / 2 + 1,
+          ) ||
+          (!freeRoom() && G.edgeDist(G.outline(P.room), at.x, at.y) < 1);
+        return stops ? 0 : w.cap.e;
+      },
+      topThick(),
+    ),
+  );
+}
+/* The sides of all countertops where a waterfall can stand */
+function topEnds() {
+  const out = [];
+  for (const i of [...P.items, ...barTops()]) {
+    const own = i.type === 'top';
+    if (!own && !P.opts.counter) continue;
+    const p = counterPoly(i)?.map((q) => toWorld(i, ...q));
+    if (!p) continue;
+    const bar = i.id.startsWith('cap:'),
+      m = p.reduce((s, q) => [s[0] + q[0] / p.length, s[1] + q[1] / p.length], [0, 0]),
+      ks = LTYPE[i.type] ? [1, 4] : DTYPE[i.type] ? [1, 3] : own && !bar ? [0, 1, 2, 3] : [1, 3];
+    for (const k of ks) {
+      const a = p[k],
+        b = p[(k + 1) % p.length],
+        l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (l < 1) continue;
+      let n = [(b[1] - a[1]) / l, (a[0] - b[0]) / l];
+      if ((a[0] - m[0]) * n[0] + (a[1] - m[1]) * n[1] < 0) n = [-n[0], -n[1]];
+      const across = isCorner(i) ? k !== 1 : k % 2 === 0;
+      out.push({
+        a,
+        b,
+        n,
+        rot: (i.rot + (across ? (isCorner(i) ? 270 : 90) : 0)) % 360,
+        top: workTop(i),
+        th: own ? i.h : topThick(),
+        item: i,
+      });
+    }
+  }
+  return out;
+}
+/* Those with room for a waterfall. skip: ids of items that do not count */
+function freeEnds(skip = []) {
+  const E = topEnds(),
+    tops = [...P.items, ...barTops()].filter(
+      (i) => (i.type === 'top' || P.opts.counter) && counterPoly(i),
+    ),
+    taken = blockedAt(1, 30, skip);
+  return E.filter((e) => {
+    const x = (e.a[0] + e.b[0]) / 2 + e.n[0] * 0.7,
+      y = (e.a[1] + e.b[1]) / 2 + e.n[1] * 0.7;
+    return (
+      !taken(x, y) &&
+      !tops.some(
+        (q) =>
+          q !== e.item &&
+          Math.abs(workTop(q) - e.top) < 0.3 &&
+          G.inside(
+            counterPoly(q)
+              .map((v) => toWorld(q, ...v))
+              .map(([x, y]) => ({ x, y })),
+            x,
+            y,
+          ),
+      )
+    );
+  });
+}
+const fallJoint = (i) => WF.joint(i, topEnds());
+/* Square inches of a waterfall; at a mitre the countertop reaches over it */
+const fallArea = (i) => i.d * (i.h + (fallJoint(i) ? i.w : 0));
+const newFall = () => ({
+  src: 'top',
+  type: 'fall',
+  code: 'WATERFALL',
+  name: 'Waterfall side',
+  w: P.opts.ctT,
+  d: ui.top.d,
+  h: 34.5 + P.opts.ctT,
+  z0: 0,
+});
+/* A waterfall near the end of a countertop goes to it. One that is not in the design yet takes the whole
+   width of the countertop; later its own width stays. */
+function fallAt(i, x, y, skip) {
+  const e = WF.nearestEnd([x, y], freeEnds([...skip, i.id]), 9);
+  return e && WF.standAt(e, i.w, P.items.includes(i) ? i.d : undefined, [x, y]);
+}
 /* Height of the finished work surface */
 const workTop = (i) => (i.type === 'top' ? topOf(i) : topOf(i) + topThick());
 function counterPoly(i) {
@@ -1719,7 +1836,8 @@ function calc() {
     tileSqft = low || P.style.splash === 'slab' ? 0 : wall,
     tile = tileSqft * (pr.splash || 0),
     sqft =
-      P.items.reduce((a, i) => {
+      [...P.items, ...barTops()].reduce((a, i) => {
+        if (i.type === 'fall') return a + fallArea(i);
         const p = P.opts.counter || i.type === 'top' ? counterPoly(i) : null;
         return a + (p ? area(p) : 0);
       }, 0) /
@@ -1849,7 +1967,7 @@ function frontSVG(i) {
       `<circle class="dk" cx="${i.hinge === 'R' ? 3.5 : w - 3.5}" cy="${h - 36}" r="1.2"/>`
     );
   if (t === 'opening') return R('l', 0, 0, w, h) + R('in', 2, 0, w - 4, h - 2);
-  if (t === 'top') return R('st', 0, 0, w, h);
+  if (t === 'top' || t === 'fall') return R('st', 0, 0, w, h);
   if (t === 'range')
     return (
       R('st', 0, 0, w, h) +
@@ -2109,7 +2227,7 @@ const sizeSpots = { key: '', spots: [] };
 function topPieces() {
   const pieces = [],
     done = new Set();
-  for (const i of P.items) {
+  for (const i of [...P.items, ...barTops()]) {
     if (done.has(i) || !(i.type === 'top' || P.opts.counter) || !counterPoly(i)) continue;
     const T = topRun(i),
       own = !T || T.corner,
@@ -2449,6 +2567,9 @@ function planSVG(print) {
     lay = (i) => (i.type === 'top' ? 1.5 : ord[layerOf(i)]),
     its = [...P.items].sort((a, b) => lay(a) - lay(b));
   if (ui.ghost && !print) its.push(ui.ghost);
+  /* bar tops are part of their wall: a click goes to the wall */
+  for (const i of barTops())
+    s += `<g class="it top cap" style="pointer-events:none" transform="translate(${i.x} ${i.y}) rotate(${i.rot})"><rect class="b" x="${-i.w / 2}" y="${-i.d / 2}" width="${i.w}" height="${i.d}"/></g>`;
   for (const i of its) {
     const l = layerOf(i),
       w = i.w / 2,
@@ -2472,7 +2593,7 @@ function planSVG(print) {
       g = `<rect class="b" x="${-w}" y="${-d}" width="${i.w}" height="${i.d}"/>`;
       if (i.type === 'door') g += doorArc(i);
       else if (i.type === 'window') g += `<path class="in" d="M${-w} 0H${w}"/>`;
-      else if (!['panel', 'backpanel', 'post', 'opening', 'top'].includes(i.type))
+      else if (!['panel', 'backpanel', 'post', 'opening', 'top', 'fall'].includes(i.type))
         g += `<path class="fr" d="M${-w} ${d}H${w}"/>`;
       if (i.type === 'sink' || i.type === 'farmsink' || i.type === 'vanitycombo') {
         const q = i.d <= 21 ? 9 : i.w / 2 - 4;
@@ -2497,7 +2618,7 @@ function planSVG(print) {
       fs = Math.min(i.type === 'corner' ? 3 : 4.2, (av - 1) / (lab.length * 0.62));
     let cx = i.x,
       cy = i.y;
-    const nl = OPEN.has(i.type) || i.type === 'panel' || THIN.has(i.type);
+    const nl = OPEN.has(i.type) || i.type === 'panel' || i.type === 'fall' || THIN.has(i.type);
     if (!nl && !up) {
       const q = toWorld(i, i.type === 'corner' ? 2.5 : 0, i.type === 'corner' ? 3 : i.d * 0.25);
       cx = q[0];
@@ -2527,7 +2648,7 @@ function planSVG(print) {
       g += `<rect class="ac" x="${-a.w / 2}" y="${i.d / 2 - 1 - a.d}" width="${a.w}" height="${a.d}"/>`;
     if (ui.over === i.id && !print)
       g += `<rect class="over" x="${-w}" y="${-d}" width="${i.w}" height="${i.d}"/>`;
-    s += `<g class="it ${two && isCab(i) ? 'tone' : ''} ${l === 'open' ? 'open' : up ? 'upper' : ''} ${i.src === 'app' ? 'app' : ''} ${i.type === 'top' ? 'top' : ''} ${bad.has(i.id) ? 'bad' : ''} ${isSel(i.id) && !print ? 'sel' : ''} ${off ? 'off' : ''}" data-id="${i.id}" ${i === ui.ghost ? 'style="opacity:.6;pointer-events:none"' : ''}><g ${two && isCab(i) ? tone(i) : ''} transform="translate(${i.x} ${i.y}) rotate(${i.rot})">${g}</g>${tx}</g>`;
+    s += `<g class="it ${two && isCab(i) ? 'tone' : ''} ${l === 'open' ? 'open' : up ? 'upper' : ''} ${i.src === 'app' ? 'app' : ''} ${i.type === 'top' || i.type === 'fall' ? 'top' : ''} ${bad.has(i.id) ? 'bad' : ''} ${isSel(i.id) && !print ? 'sel' : ''} ${off ? 'off' : ''}" data-id="${i.id}" ${i === ui.ghost ? 'style="opacity:.6;pointer-events:none"' : ''}><g ${two && isCab(i) ? tone(i) : ''} transform="translate(${i.x} ${i.y}) rotate(${i.rot})">${g}</g>${tx}</g>`;
   }
   const up = ui.layer === 'upper' && !print,
     /* walls inside the room have their dimensions where countertops can be */
@@ -2680,14 +2801,18 @@ function elevSVG(f) {
         m += `<g style="pointer-events:none" transform="translate(${u(i) - q.w / 2} ${H - i.z - q.y - q.h})"><title>${esc(q.code)}</title><rect class="ac" width="${q.w}" height="${q.h}"/></g>`;
     if (sameRot(i.rot, r)) {
       a += g(i, i.w, frontSVG(i));
-      if (i.type !== 'top') c += t(i);
+      if (i.type !== 'top' && i.type !== 'fall') c += t(i);
     } else if (co && sameRot(i.rot + 270, r)) {
       a += g(i, i.d, frontSVG({ ...i, mir: 1 }));
       c += t(i);
     } else {
       const w = wide(i);
-      b += g(i, w, `<rect class="sideb" width="${w}" height="${i.h}"/>`);
-      if (i.type !== 'top') c += t(i);
+      b += g(
+        i,
+        w,
+        `<rect class="${i.type === 'fall' ? 'st' : 'sideb'}" width="${w}" height="${i.h}"/>`,
+      );
+      if (i.type !== 'top' && i.type !== 'fall') c += t(i);
     }
     if (P.opts.counter && i.type !== 'top' && counterPoly(i)) {
       const w = wide(i),
@@ -2695,6 +2820,9 @@ function elevSVG(f) {
       b += `<rect class="st tp ${selTop()?.items.includes(i) && !ui.sel ? 'on' : ''}" data-top="${i.id}" x="${u(i) - w / 2 - q.l}" y="${H - topOf(i) - topThick()}" width="${w + q.l + q.r}" height="${topThick()}"/>`;
     }
   }
+  for (const i of barTops())
+    if (i.id === 'cap:' + f.wall)
+      b += `<rect class="st tp" style="pointer-events:none" x="${G.along(f, i.x, i.y) - i.w / 2}" y="${H - i.z - i.h}" width="${i.w}" height="${i.h}"/>`;
   return (
     `<rect x="0" y="0" width="${len}" height="${H}" fill="var(--sheet)" stroke="var(--ink)" stroke-width=".7"/>${o}${a}${b}${m}${c}<path d="M-6 ${H}H${len + 6}" stroke="var(--ink)" stroke-width="1.2"/>` +
     dims(runs(f, true), -7) +
@@ -2761,6 +2889,8 @@ export const K = {
   fronts,
   layerOf,
   counterPoly,
+  barTops,
+  fallJoint,
   splash,
   toWorld,
   box,
@@ -2849,6 +2979,8 @@ const IC = {
   round: 'M4 3v14h12q0-12-12-14z',
   app: 'M3 4h14v13H3zM3 8h14M5.5 11h9v4h-9zM6 6h.5M9 6h.5M12 6h.5',
   photo: 'M3 5h3l1.5-2h5L14 5h3v11H3zM10 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  waterfall: 'M2 5h13l3 2.5M15 5v3l3 2.5M18 7.5V18l-3-2.5V8M2 5v3h13M4 8v8',
+  barwall: 'M1 6h18v2.5H1zM5 8.5h10V17H5z',
   piece: 'M2 8l5-4h11l-5 4zM2 8v2.5h11V8M13 10.5l5-4V4',
   note: 'M4 4h12M10 4v12M7.5 16h5',
   arrow: 'M16 4L4 16M4 10v6h6',
@@ -2947,7 +3079,7 @@ function ribbonHTML() {
         'Walls',
         tb('tool', 'Straight wall', 'wall', {
           v: 'wall',
-          on: k === 'wall',
+          on: k === 'wall' && !ui.tool.bar,
           tip: 'A wall inside the room, or outside it with its own floor',
         }) +
           [
@@ -2970,6 +3102,16 @@ function ribbonHTML() {
               .map((q) => opt(q[0], q[1], ui.step))
               .join(''),
           ),
+      ) +
+      grp(
+        'Bar wall',
+        uin('Height', 'bar.h', ui.bar.h) +
+          uin('Top depth', 'bar.d', ui.bar.d) +
+          tb('tool', 'Draw bar wall', 'barwall', {
+            v: 'bar',
+            on: k === 'wall' && !!ui.tool.bar,
+            tip: 'A low wall with a bar top on it',
+          }),
       ) +
       grp(
         'Window',
@@ -3055,6 +3197,13 @@ function ribbonHTML() {
         uin('Length', 'top.w', ui.top.w) +
           uin('Depth', 'top.d', ui.top.d) +
           tb('addtop', 'Add piece', 'piece', { on: ui.placing?.type === 'top' }),
+      ) +
+      grp(
+        'Waterfall',
+        tb('addfall', 'Add waterfall', 'waterfall', {
+          on: ui.placing?.type === 'fall',
+          tip: 'A stone side from the countertop down to the floor',
+        }),
       ) +
       grp(
         'Backsplash tile',
@@ -3466,7 +3615,9 @@ function drawPlan() {
         l: 'Click to place it at this size, or press and drag from corner to corner. R: turn. Esc to cancel.',
         u: 'Click to place it at this size, or press and drag from corner to corner. R: turn. Esc to cancel.',
         box: 'Click to place it at this size, or press and drag from corner to corner. Esc to cancel.',
-        wall: 'Click where the wall starts and ends. Start or end on another wall to connect them. Enter finishes. Shift: any angle.',
+        wall: T.bar
+          ? 'Click where the bar wall starts and ends. Enter finishes. Then you can change its size on the right.'
+          : 'Click where the wall starts and ends. Start or end on another wall to connect them. Enter finishes. Shift: any angle.',
         note: 'Click where the text goes.',
         arrow: 'Click what the arrow points at, then where the text goes.',
         dim: [
@@ -3487,19 +3638,21 @@ function drawPlan() {
           ? selTop()
             ? 'Drag a side of the countertop to make it bigger or smaller, or type the size on the right.'
             : 'Click a countertop, then drag its sides to resize it.'
-          : ui.placing
-            ? L(
-                `${ui.placing.code}: koymak istediğin yere tıkla. Vazgeçmek için Esc.`,
-                `${ui.placing.code}: click where you want it. Esc to cancel.`,
-              )
-            : gripped()
-              ? 'Drag an end of the molding to make it longer or shorter. Esc: done.'
-              : ui.more.length
-                ? 'Drag one of them to move them all. Shift+click: add or take out one. Delete: remove all. Esc: done.'
-                : L(
-                    'Soldan dolap seç, plana tıkla. Taşı: sürükle. R: döndür. Delete: sil. Ctrl+D: çoğalt.',
-                    'Drag a cabinet or a wall to move it. Drag over the floor: select several. Right drag: move the view. R: rotate. Delete: remove.',
-                  );
+          : ui.placing?.type === 'fall'
+            ? 'Point at the end of a countertop and click. The waterfall takes its width. Esc to cancel.'
+            : ui.placing
+              ? L(
+                  `${ui.placing.code}: koymak istediğin yere tıkla. Vazgeçmek için Esc.`,
+                  `${ui.placing.code}: click where you want it. Esc to cancel.`,
+                )
+              : gripped()
+                ? 'Drag an end of the molding to make it longer or shorter. Esc: done.'
+                : ui.more.length
+                  ? 'Drag one of them to move them all. Shift+click: add or take out one. Delete: remove all. Esc: done.'
+                  : L(
+                      'Soldan dolap seç, plana tıkla. Taşı: sürükle. R: döndür. Delete: sil. Ctrl+D: çoğalt.',
+                      'Drag a cabinet or a wall to move it. Drag over the floor: select several. Right drag: move the view. R: rotate. Delete: remove.',
+                    );
 }
 /* Exact length and angle for the wall being drawn */
 function renderDraw() {
@@ -3564,12 +3717,12 @@ function renderProps() {
           .join('')}</select>`
       : ''
   }
-  ${i.type === 'top' ? len('Length', 'w', i.w, 'iset') + len('Depth', 'd', i.d, 'iset') + len('Thickness', 'h', i.h, 'iset') : isCab(i) && !CUT.has(i.type) ? `<span>${L('Ölçü', 'Size')}</span><div>${fmt(i.w)} × ${fmt(i.h)} × ${fmt(i.d)}</div>` : len(L('Genişlik', 'Width'), 'w', i.w, 'iset') + len(L('Yükseklik', 'Height'), 'h', i.h, 'iset') + (OPEN.has(i.type) ? '' : len(L('Derinlik', 'Depth'), 'd', i.d, 'iset'))}
+  ${i.type === 'fall' ? len('Width', 'd', i.d, 'iset') + len('Height', 'h', i.h, 'iset') + len('Thickness', 'w', i.w, 'iset') : i.type === 'top' ? len('Length', 'w', i.w, 'iset') + len('Depth', 'd', i.d, 'iset') + len('Thickness', 'h', i.h, 'iset') : isCab(i) && !CUT.has(i.type) ? `<span>${L('Ölçü', 'Size')}</span><div>${fmt(i.w)} × ${fmt(i.h)} × ${fmt(i.d)}</div>` : len(L('Genişlik', 'Width'), 'w', i.w, 'iset') + len(L('Yükseklik', 'Height'), 'h', i.h, 'iset') + (OPEN.has(i.type) ? '' : len(L('Derinlik', 'Depth'), 'd', i.d, 'iset'))}
   ${gapRows(i)}${len(L('Yerden', 'From floor'), 'z', i.z, 'iset')}${OPEN.has(i.type) ? `<span>Top at</span><div>${fmt(topOf(i))}</div>` : !simple() || i.rot % 90 ? `<span>Turned</span><input data-iset="rot" data-k="deg" aria-label="Turned" value="${Math.round(i.rot * 10) / 10}°">` : ''}
   ${hingeKind(i) ? `<span>${hingeKind(i) === 'blind' ? L('Kör taraf', 'Blind side') : L('Menteşe', 'Hinge')}</span><select data-iset="hinge" aria-label="hinge">${opt('L', L('Sol', 'Left'), i.hinge)}${opt('R', L('Sağ', 'Right'), i.hinge)}</select>` : ''}
   ${i.type === 'door' ? `<span>Opens</span><select data-iset="swing" aria-label="Opens">${opt('', 'Into the room', i.swing || '')}${opt('out', 'Out of the room', i.swing || '')}${opt('slide', 'Slides', i.swing || '')}</select>${i.swing === 'slide' ? '' : `<span>Hinge side</span><select data-iset="hinge" aria-label="Hinge side">${opt('L', 'Left', i.hinge || 'L')}${opt('R', 'Right', i.hinge || 'L')}</select>`}` : ''}
   ${isCab(i) ? `<span>Door style</span>${doorSel(i, 'Same as kitchen')}` : ''}
-  ${OPEN.has(i.type) || i.type === 'top' ? '' : `<span>${L('Özel fiyat $', 'Price override $')}</span><input data-iset="price" data-k="price" inputmode="decimal" placeholder="${isCab(i) ? L('katalogdan', 'from catalog') : '0'}" value="${i.price ?? ''}">`}
+  ${OPEN.has(i.type) || i.src === 'top' ? '' : `<span>${L('Özel fiyat $', 'Price override $')}</span><input data-iset="price" data-k="price" inputmode="decimal" placeholder="${isCab(i) ? L('katalogdan', 'from catalog') : '0'}" value="${i.price ?? ''}">`}
   ${isCab(i) ? `<span>${L('Not', 'Note')}</span><input data-iset="note" value="${esc(i.note)}">` : ''}</div><p class="mut" style="font-size:12.5px;margin:8px 0 0">Left and right are as you see it from the front. Type a gap to move it.</p>${doorRow(i)}
   <div class="row" style="margin-top:14px">${centerBtn(i)}<button data-act="rot">${L('Döndür', 'Rotate')}</button><button data-act="dup">${L('Çoğalt', 'Duplicate')}</button><button class="dan" data-act="del">${L('Sil', 'Delete')}</button></div>${touchBtn(i)}</section>${viewProps(i, F)}${openProps(i)}${drawerProps(i)}${accProps(i)}${cabMolds(i)}${topProps(i)}`;
   } else if (!h) {
@@ -3857,6 +4010,14 @@ function accProps(i) {
 /* Countertop over the selected cabinet, or the selected countertop piece */
 function topProps(i) {
   const top = i.type === 'top';
+  if (i.type === 'fall')
+    return `<section><h3>Waterfall</h3><div class="f"><span>Material</span><select data-cmat aria-label="Waterfall material">${opt('', 'Same as kitchen', i.cmat || '')}${styles(
+      'counter',
+    )
+      .map((x) => opt(x[0], pair(x[1]), i.cmat || ''))
+      .join(
+        '',
+      )}</select></div><p class="mut" style="font-size:12.5px;margin:8px 0 0">${fallJoint(i) ? 'Joined to the countertop with a mitered corner.' : 'Drag it to the end of a countertop. They join with a mitered corner.'}</p></section>`;
   if (!top && !(P.opts.counter && canTop(i) && !coveredBy(i))) return '';
   const h = overhang(i),
     ct = (l, k) =>
@@ -3897,7 +4058,7 @@ function runProps() {
     t.corner
       ? ''
       : '<p class="mut" style="font-size:12.5px;margin:8px 0 0">It follows its cabinets when you move them. A free piece can be put anywhere.</p>'
-  }<div class="row" style="margin-top:12px">${t.corner ? '' : '<button data-act="topfree">Make it a free piece</button>'}<button class="dan" data-act="topoff">Remove</button></div></section>`;
+  }<div class="row" style="margin-top:12px"><button data-act="addfall">Add waterfall</button>${t.corner ? '' : '<button data-act="topfree">Make it a free piece</button>'}<button class="dan" data-act="topoff">Remove</button></div></section>`;
 }
 function runChange(k, el) {
   const t = selTop();
@@ -3949,6 +4110,41 @@ const delRoomBtn = () =>
   freeRoom()
     ? ''
     : '<button class="dan" data-act="delroom" title="Takes the outside walls away. Other walls you drew stay and become the room.">Delete this room</button>';
+/* The bar top on a low wall; the sides are named from the side that was clicked */
+function capProps(w, f) {
+  if (!w.h || w.h >= P.room.h) return '';
+  const c = w.cap,
+    [here, there] = f.key.endsWith(':a') ? ['a', 'b'] : ['b', 'a'],
+    row = (l, k) =>
+      `<span>${l}</span><input data-wset="c${k}" aria-label="${l}" value="${esc(fmt(c[k]))}">`;
+  return `<label class="row" style="margin-top:10px"><input type="checkbox" data-wset="cap" ${c ? 'checked' : ''}>Bar top on this wall</label>${
+    c
+      ? `<div class="f" style="margin-top:8px"><span>Top depth</span><div>${fmt(w.t + c.a + c.b)}</div>${row('Out on this side', here)}${row('Out on the other side', there)}${row('Past the ends', 'e')}<span>Material</span><select data-wset="cmat" aria-label="Bar top material">${opt('', 'Same as kitchen', c.cmat || '')}${styles(
+          'counter',
+        )
+          .map((x) => opt(x[0], pair(x[1]), c.cmat || ''))
+          .join('')}</select></div>`
+      : ''
+  }`;
+}
+function capChange(w, k, t) {
+  if (k === 'cap') {
+    if (t.checked) w.cap = newCap(ui.bar.d);
+    else delete w.cap;
+  } else if (k === 'cmat') {
+    w.cap = { ...w.cap, cmat: t.value };
+    if (!t.value) delete w.cap.cmat;
+  } else {
+    const v = parseLen(t.value);
+    if (!(v >= 0 && v <= 48)) {
+      toast('Enter 0" to 48".');
+      renderProps();
+      return;
+    }
+    w.cap = { ...w.cap, [k[1]]: v };
+  }
+  commit();
+}
 function wallProps() {
   const F = faces(),
     f = ui.wsel && F.find((q) => q.key === ui.wsel);
@@ -3965,7 +4161,7 @@ function wallProps() {
       : row('Left corner', 'al', deg(f.side)) + row('Right corner', 'ar', deg((f.side + 1) % n))
   }</div>${
     w
-      ? `<p class="mut" style="font-size:12.5px;margin:8px 0 0">A lower height makes a half wall.</p><div class="row" style="margin-top:14px">${[
+      ? `<p class="mut" style="font-size:12.5px;margin:8px 0 0">A lower height makes a half wall.</p>${capProps(w, f)}<div class="row" style="margin-top:14px">${[
           'a',
           'b',
         ]
@@ -4631,6 +4827,10 @@ function buildTopPrint() {
           ', ',
         )}</td><td>${esc(sinks.map((q) => `${fmt(q.w)} ${q.type === 'farmsink' ? 'farm sink' : 'sink'} base`).join(', '))}</td><td class="num">${feet(sqft)}</td></tr>`;
     });
+  for (const i of P.items.filter((q) => q.type === 'fall'))
+    rows.push(
+      `<tr><td>${rows.length + 1}</td><td><b>${esc(`${fmt(i.d)} × ${fmt(i.h)}`)}</b> waterfall side</td><td>${fmt(i.w)}</td><td>${esc(name(i))}</td><td>${fallJoint(i) ? `Mitered. Add ${esc(fmt(i.w))} to the length of the countertop it joins` : ''}</td><td></td><td></td><td class="num">${feet(fallArea(i) / 144)}</td></tr>`,
+    );
   if (!rows.length) return false;
   $('#print').innerHTML =
     `${printHead('Countertop list')}<h2>Countertops</h2><table><thead><tr>${['Piece', 'Length × depth', 'Thickness', 'Material', 'Edge', 'On cabinets', 'Sink'].map((h) => `<th>${h}</th>`).join('')}<th class="num">Sq ft</th></tr></thead><tbody>${rows.join('')}${
@@ -4815,11 +5015,11 @@ function editWalls(fn) {
   tidyRoom();
   commit();
 }
-function startTool(k) {
+function startTool(k, bar = false) {
   ui.vb ??= ui.view === 'plan' ? planBox() : null;
   ui.view = 'plan';
   ui.placing = ui.ghost = ui.sel = ui.wsel = ui.nsel = null;
-  ui.tool = ui.tool?.k === k ? null : { k, pts: [], cur: null };
+  ui.tool = ui.tool?.k === k && !!ui.tool.bar === bar ? null : { k, pts: [], cur: null, bar };
   render();
   if (!ui.tool || !SH.isShape(k)) return;
   const v = (ui.vb ??= planBox());
@@ -5007,11 +5207,16 @@ function toolClick(q) {
   renderDraw();
   drawPlan();
 }
+const newCap = (depth) => {
+  const o = Math.max(0, (depth - G.WALL) / 2);
+  return { a: o, b: o, e: 1 };
+};
 function finishWalls() {
   const p = ui.tool.pts;
+  const { bar } = ui.tool;
   if (p.length < 2) return;
   ui.tool = null;
-  if (goOn(p)) return;
+  if (!bar && goOn(p)) return;
   const ids = [];
   for (let j = 1; j < p.length; j++) {
     ids.push(uid());
@@ -5022,10 +5227,12 @@ function finishWalls() {
       bx: p[j].x,
       by: p[j].y,
       t: G.WALL,
-      h: null,
+      h: bar ? ui.bar.h : null,
+      ...(bar && { cap: newCap(ui.bar.d) }),
     });
   }
   G.joinWalls(P.walls, ids);
+  if (bar) ui.wsel = ids.at(-1) + ':a';
   commit();
 }
 /* Walls drawn from an open end of the room go on from that wall and become part of the room */
@@ -5059,6 +5266,14 @@ function keepCorner(i, fn) {
   const b = toWorld(i, -i.w / 2, -i.d / 2);
   i.x += a[0] - b[0];
   i.y += a[1] - b[1];
+}
+/* A waterfall that is joined stays at its countertop when it gets another size */
+function sizeFall(i, k, v) {
+  const j = fallJoint(i);
+  if (j?.side === -1 && k === 'w') {
+    const [x, y] = toWorld(i, (i.w - v) / 2, 0);
+    Object.assign(i, { x, y, w: v });
+  } else keepCorner(i, () => (i[k] = v));
 }
 function rotate(i) {
   if (OPEN.has(i.type) && !simple()) {
@@ -5285,7 +5500,8 @@ const ACT = {
     render();
   },
   tool(b) {
-    startTool(b.dataset.v);
+    const bar = b.dataset.v === 'bar';
+    startTool(bar ? 'wall' : b.dataset.v, bar);
   },
   tooladd() {
     const t = ui.tool,
@@ -5377,6 +5593,30 @@ const ACT = {
       h: s.h,
       z0: k === 'window' ? s.z : 0,
     });
+  },
+  /* On the free end of the selected countertop, or else wherever it is put */
+  addfall() {
+    const own = sel(),
+      T = selTop(),
+      last = own?.type === 'fall' ? fallJoint(own)?.end.item : null,
+      from = last ? topRun(last) : T || topRun(own),
+      list = from?.items || [last || own].filter(Boolean),
+      e = freeEnds()
+        .filter((q) => list.includes(q.item))
+        .sort((p, q) => q.n[0] - p.n[0])[0];
+    if (!e) {
+      if (list.length && topEnds().some((q) => list.includes(q.item)))
+        toast('This countertop has no free end. Click another place for the waterfall.');
+      startPlacing(newFall());
+      return;
+    }
+    const c = newFall(),
+      i = { ...make(c, 0, 0, 0, 0), ...WF.standAt(e, c.w) };
+    if (e.item.cmat) i.cmat = e.item.cmat;
+    P.items.push(i);
+    ui.tsel = null;
+    ui.sel = i.id;
+    commit();
   },
   addtop() {
     startPlacing({
@@ -6183,6 +6423,10 @@ document.addEventListener('change', (e) => {
         door: ui.placing.type === 'opening' ? 'opening' : 'door',
         top: 'top',
       }[d.ui.split('.')[0]];
+      if (!k) {
+        renderRibbon();
+        return;
+      }
       if (k === 'top') ACT.addtop();
       else ACT.addopen({ dataset: { v: k } });
       return;
@@ -6402,6 +6646,7 @@ document.addEventListener('change', (e) => {
       }
     } else if (d.iset === 'px') i.x += v - box(i).x0;
     else if (d.iset === 'py') i.y += v - box(i).y0;
+    else if (i.type === 'fall' && 'whd'.includes(d.iset)) sizeFall(i, d.iset, v);
     else if ('whd'.includes(d.iset)) keepCorner(i, () => (i[d.iset] = v));
     else i[d.iset] = v;
     commit();
@@ -6424,8 +6669,12 @@ document.addEventListener('change', (e) => {
 function wallChange(k, t) {
   const f = faces().find((q) => q.key === ui.wsel);
   if (!f) return;
-  const w = P.walls.find((q) => q.id === f.wall),
-    v =
+  const w = P.walls.find((q) => q.id === f.wall);
+  if (['cap', 'cmat', 'ca', 'cb', 'ce'].includes(k)) {
+    capChange(w, k, t);
+    return;
+  }
+  const v =
       k === 'open' ? t.checked : k === 'al' || k === 'ar' ? parseFloat(t.value) : parseLen(t.value),
     n = G.outline(P.room).length,
     ok = {
@@ -6590,6 +6839,10 @@ function place(e) {
   }
   if (M.isMold(i)) addMold(i);
   else P.items.push(i);
+  if (i.type === 'fall') {
+    const mat = fallJoint(i)?.end.item.cmat;
+    if (mat) i.cmat = mat;
+  }
   ui.ghost = null;
   ui.placing = null;
   ui.sel = i.id;

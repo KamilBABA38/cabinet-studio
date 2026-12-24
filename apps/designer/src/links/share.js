@@ -9,7 +9,7 @@ const ITEM =
   'id src type w h d x y z rot hinge cfg color cmat edge open pull slid show on side cut out'.split(
     ' ',
   );
-const WALL = 'id ax ay bx by t h'.split(' ');
+const WALL = 'id ax ay bx by t h cap'.split(' ');
 const ROOM = 'w d h top pts free'.split(' ');
 const STYLE = 'door color counter handle floor paint splash'.split(' ');
 const OPTS = 'counter toe crown ctO ctT edge outside'.split(' ');

@@ -697,6 +697,7 @@ function THREEv() {
       ),
       end: M({ map: memo('staves-end', () => TX.staves('#b3834e')), roughness: 0.6 }, [14, 28], 0),
       hole: M({ color: '#4a3a28', roughness: 1 }, 0, 0),
+      seam: M({ color: '#a9a69f', roughness: 0.6 }, 0, 0),
       can: M({ color: '#1b1c1e', roughness: 0.42 }, 0, 0.1),
       trim: M({ color: '#f3f2ee', roughness: 0.38 }, 0, 0.12),
       por: M({ color: '#f5f5f3', roughness: 0.05 }, 0, 0.3),
@@ -1122,6 +1123,13 @@ function THREEv() {
     for (let i = 1; i <= shelves; i++)
       bx(g, m, w - 2 * t, t, d - 1, 0, y0 + (h * i) / (shelves + 1), -0.4);
   }
+  const fallQuad = (i) =>
+    [
+      [-i.w / 2, -i.d / 2],
+      [i.w / 2, -i.d / 2],
+      [i.w / 2, i.d / 2],
+      [-i.w / 2, i.d / 2],
+    ].map((q) => K.toWorld(i, ...q));
   const inPoly = (p, x, y) => {
     let r = false;
     for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
@@ -1886,7 +1894,8 @@ function THREEv() {
       t = i.type;
     g.position.set(i.x, 0, i.y);
     g.rotation.y = (-i.rot * Math.PI) / 180;
-    g.userData.id = i.id;
+    /* a bar top belongs to its wall and cannot be selected */
+    if (!i.id.startsWith('cap:')) g.userData.id = i.id;
     const wu = (x, z) => K.toWorld(i, x, z);
     let hole = null;
     if (t === 'sink' || t === 'vanitycombo') {
@@ -1975,7 +1984,9 @@ function THREEv() {
         return (
           GEO.inRoom(K.P.room, X, Y, 0.3) &&
           !F.some((f) => f.wall && Math.abs(GEO.off(f, X, Y)) < 0.3 && onFace(f, X, Y)) &&
-          !K.P.items.some((q) => {
+          ![...K.P.items, ...K.barTops()].some((q) => {
+            /* the mitre with a waterfall is flat */
+            if (q.type === 'fall') return K.fallJoint(q) && inPoly(fallQuad(q), X, Y);
             if (q.id === i.id || Math.abs(K.topOf(q) - y) > 0.2) return false;
             const c = K.counterPoly(q);
             return (
@@ -1991,6 +2002,142 @@ function THREEv() {
       },
       K.edgeOf(i),
     );
+  }
+  /* A waterfall side. Where it meets a countertop both are cut at 45 degrees, and the pattern of the stone
+     goes on from the countertop down to the floor. */
+  function waterfall(i) {
+    const g = new T.Group(),
+      j = K.fallJoint(i),
+      stone = i.cmat ? cntOf(i) : j ? cntOf(j.end.item) : mats.cnt,
+      s = j?.side ?? 1,
+      W = i.w / 2,
+      D = i.d / 2,
+      H = (j ? j.top : i.z + i.h) - i.z;
+    g.position.set(i.x, i.z, i.y);
+    g.rotation.y = (-i.rot * Math.PI) / 180;
+    g.userData.id = i.id;
+    /* p: outline seen from the front, as [outwards, up], against the clock; from z0 to z1. A corner with
+       a third and fourth number is that much further in at both ends: the eased edge of the stone. */
+    const ease = 0.13;
+    const prism = (m, p, z0, z1) => {
+      if (z1 - z0 < 0.02) return;
+      const V = [],
+        N = [],
+        U = [],
+        S = m.userData.s,
+        put = (list, n, flat) => {
+          const [a, b, c] = list,
+            e = [0, 1, 2].map((k) => b[k] - a[k]),
+            f = [0, 1, 2].map((k) => c[k] - a[k]),
+            turn =
+              (e[1] * f[2] - e[2] * f[1]) * n[0] +
+              (e[2] * f[0] - e[0] * f[2]) * n[1] +
+              (e[0] * f[1] - e[1] * f[0]) * n[2];
+          for (const q of turn < 0 ? [a, c, b] : list) {
+            V.push(...q);
+            N.push(...n);
+            if (flat) {
+              const [X, Z] = K.toWorld(i, q[0], q[2]);
+              U.push((X + Z) / S[0], (q[1] + i.z) / S[1]);
+            } else {
+              const [X, Z] = K.toWorld(i, q[0] + s * (H - q[1]), q[2]);
+              U.push(X / S[0], Z / S[1]);
+            }
+          }
+        },
+        at = ([o, y], z) => [s * o, y, z];
+      const eased = p.some((q) => q.length > 2) && z1 - z0 > 4 * ease,
+        r = eased ? ease : 0,
+        inner = eased ? p.map(([o, y, a = 0, b = 0]) => [o - a, y - b]) : p;
+      p.forEach((a, k) => {
+        const m = (k + 1) % p.length,
+          b = p[m],
+          l = Math.hypot(b[0] - a[0], b[1] - a[1]),
+          n = [(s * (b[1] - a[1])) / l, (a[0] - b[0]) / l, 0];
+        put([at(a, z0 + r), at(b, z0 + r), at(b, z1 - r)], n);
+        put([at(a, z0 + r), at(b, z1 - r), at(a, z1 - r)], n);
+        if (!r) return;
+        /* the bevel leans to the end where the outline goes in */
+        const lean =
+          Math.hypot(a[0] - inner[k][0], a[1] - inner[k][1]) > 0.01 && b.length > 2
+            ? Math.SQRT1_2
+            : 0;
+        for (const [z, e, f] of [
+          [z0 + r, z0, -1],
+          [z1 - r, z1, 1],
+        ]) {
+          const v = lean ? [n[0] * lean, n[1] * lean, f * lean] : n;
+          put([at(a, z), at(b, z), at(inner[m], e)], v);
+          put([at(a, z), at(inner[m], e), at(inner[k], e)], v);
+        }
+      });
+      for (const [z, n] of [
+        [z0, -1],
+        [z1, 1],
+      ])
+        for (let k = 2; k < p.length; k++)
+          put([at(inner[0], z), at(inner[k - 1], z), at(inner[k], z)], [0, 0, n], true);
+      const q = new T.BufferGeometry();
+      q.setAttribute('position', new T.Float32BufferAttribute(V, 3));
+      q.setAttribute('normal', new T.Float32BufferAttribute(N, 3));
+      q.setAttribute('uv', new T.Float32BufferAttribute(U, 2));
+      const e = new T.Mesh(q, m);
+      e.castShadow = e.receiveShadow = true;
+      g.add(e);
+    };
+    const whole = [
+      [-W, 0],
+      [W, 0],
+      [W, H],
+      [-W, H],
+    ];
+    if (!j) {
+      prism(stone, whole, -D, D);
+      return g;
+    }
+    const c = 0.1,
+      low = H - j.th,
+      slope = j.th / i.w,
+      tip = [W - c / 2, H - (c / 2) * slope],
+      e = ease;
+    prism(stone, whole, -D, j.z0);
+    prism(stone, whole, j.z1, D);
+    prism(
+      stone,
+      [
+        [-W, 0],
+        [W, 0, e, 0],
+        [W, H - c, e, e * slope],
+        [...tip, e, e * slope],
+        [-W, low],
+      ],
+      j.z0,
+      j.z1,
+    );
+    prism(
+      cntOf(j.end.item),
+      [
+        [-W, low],
+        [...tip, e, e * slope],
+        [W - c, H, e, e],
+        [-W, H, 0, e],
+      ],
+      j.z0,
+      j.z1,
+    );
+    /* the glued joint, a hair thicker than the stone so that it can be seen */
+    prism(
+      mats.seam,
+      [
+        [-W, low - 0.015],
+        [tip[0] + 0.004, tip[1] - 0.015],
+        [tip[0] + 0.004, tip[1] + 0.015],
+        [-W, low + 0.015],
+      ],
+      j.z0 - 0.004,
+      j.z1 + 0.004,
+    );
+    return g;
   }
   /* The picture outside, on a pane at the back of the opening. For the 3D view and the older photo
      engine aim() moves it for the camera; the newer engine does so itself for every ray. */
@@ -2195,7 +2342,8 @@ function THREEv() {
     /* an outside wall is left out when it stands between the camera and the room. Drawn walls are
        outside walls too, and both of their sides go together. */
     const room = GEO.roomSide(K.P, f, F);
-    g.userData.inner = !room;
+    /* a low bar wall never hides the kitchen, and its top would float without it */
+    g.userData.inner = !room || !!K.P.walls.find((w) => w.id === f.wall)?.cap;
     if (room) Object.assign(g.userData, { n: room.n, c: room.c });
     walls.push(g);
     root.add(g);
@@ -2392,6 +2540,10 @@ function THREEv() {
     for (const f of F) wall(f);
     for (const i of K.P.items) {
       if (K.OPEN.has(i.type) || i.type === 'top') continue;
+      if (i.type === 'fall') {
+        root.add(waterfall(i));
+        continue;
+      }
       if (MOL.isMold(i)) {
         root.add(molding(i));
         continue;
@@ -2405,6 +2557,7 @@ function THREEv() {
       }
     }
     for (const i of K.P.items) if (i.type === 'top') counter(i);
+    for (const i of K.barTops()) counter(i);
   }
   /* The same kitchen with the details that only a photo shows. The 3D view never uses it. */
   let fine = false,
@@ -3101,7 +3254,9 @@ function THREEv() {
       cabs = K.P.items.filter(
         (i) =>
           !K.OPEN.has(i.type) &&
-          !['filler', 'panel', 'backpanel', 'post', 'shelf', 'top', 'molding'].includes(i.type),
+          !['filler', 'panel', 'backpanel', 'post', 'shelf', 'top', 'fall', 'molding'].includes(
+            i.type,
+          ),
       ),
       odd = R.pts || K.P.walls.length,
       /* in a room that is not a plain rectangle, walls can hide things */
