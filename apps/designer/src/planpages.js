@@ -25,13 +25,20 @@ function canvasOf(w, h) {
   g.imageSmoothingQuality = 'high';
   return [c, g];
 }
-const jpeg = async (c) => {
-  const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.88)),
+/* Not toBlob: Chromium runs that when it has nothing else to do, and on a busy computer it was seen
+   never to come back. */
+function jpeg(c) {
+  const [head, data] = c.toDataURL('image/jpeg', 0.88).split(','),
     size = { w: c.width, h: c.height };
   c.width = c.height = 0;
-  if (!blob) throw new PageError('This page is too large for this computer.');
-  return { blob, ...size };
-};
+  if (!head.includes('image/jpeg') || !data)
+    throw new PageError('This page is too large for this computer.');
+  return { data, ...size };
+}
+const urlOf = ({ data }) =>
+  URL.createObjectURL(
+    new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: 'image/jpeg' }),
+  );
 
 let pdfjs;
 async function pdfTools() {
@@ -75,7 +82,8 @@ async function openPdf(file) {
       const page = await doc.getPage(k + 1),
         viewport = page.getViewport({ scale, rotation: page.rotate + turn }),
         [canvas] = canvasOf(viewport.width, viewport.height);
-      await page.render({ canvas, viewport }).promise;
+      /* `print` draws at once. The default waits for the screen, forever in a minimized window. */
+      await page.render({ canvas, viewport, intent: 'print' }).promise;
       page.cleanup();
       return canvas;
     },
@@ -123,7 +131,7 @@ const PARTS = [
 export async function drawPage(p) {
   const s = await p.source.size(p.turn),
     scale = fitted(s.w, s.h, s.most),
-    full = await jpeg(await p.source.draw(p.turn, scale)),
+    full = jpeg(await p.source.draw(p.turn, scale)),
     parts = [];
   if (s.big) {
     /* the parts overlap, so that nothing is cut in two */
@@ -133,12 +141,12 @@ export async function drawPage(p) {
     for (const [name, a, b] of PARTS) {
       const [c, g] = canvasOf(sheet.width * share, sheet.height * share);
       g.drawImage(sheet, -a * (sheet.width - c.width), -b * (sheet.height - c.height));
-      parts.push({ ...(await jpeg(c)), part: name });
+      parts.push({ ...jpeg(c), part: name });
     }
     sheet.width = sheet.height = 0;
   }
   if (p.url) URL.revokeObjectURL(p.url);
-  Object.assign(p, { url: URL.createObjectURL(full.blob), images: [full, ...parts] });
+  Object.assign(p, { url: urlOf(full), images: [full, ...parts] });
   return p;
 }
 
@@ -168,19 +176,10 @@ export async function openFiles(files, have = 0) {
   return pages;
 }
 
-const base64 = (blob) =>
-  new Promise((ok, no) => {
-    const r = new FileReader();
-    r.onload = () => ok(r.result.slice(r.result.indexOf(',') + 1));
-    r.onerror = () => no(r.error);
-    r.readAsDataURL(blob);
-  });
 /* All pictures of the pages, ready to send */
-export async function toSend(pages) {
+export function toSend(pages) {
   const all = pages.flatMap((p, k) => p.images.map((i) => ({ ...i, page: k + 1 })));
-  if (all.reduce((s, i) => s + i.blob.size * 1.34, 0) > MOST_BYTES)
+  if (all.reduce((s, i) => s + i.data.length, 0) > MOST_BYTES)
     throw new PageError('These pages are too large to send together. Take some pages out.');
-  return Promise.all(
-    all.map(async ({ blob, w, h, page, part }) => ({ w, h, page, part, data: await base64(blob) })),
-  );
+  return all;
 }

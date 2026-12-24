@@ -37,7 +37,8 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 
 ## 2. Edit faster
 
-- [ ] Select several items; group, copy, paste, mirror, lock, centre between walls
+- [x] Select several items, or a whole row or island; move them an exact distance, copy, delete
+- [ ] Lasting groups, paste of several items, mirror, lock, centre between walls
 - [ ] Drag cabinets in 3D and in elevations
 - [ ] Place by exact distance; construction lines for islands
 - [x] Two-tone kitchens: a door style per cabinet, island or row, in prices, drawings and 3D
@@ -61,7 +62,8 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 - [x] Dimensions, notes and arrows placed by hand
 - [ ] Symbols and a numbered legend
 - [ ] Sheets with a title block, company logo and several views, printed to scale (PDF)
-- [ ] Clearance and planning checks, written in our own words
+- [x] Clearance warnings: narrow walkways, drawers and doors that hit something, with own limits
+- [ ] More planning checks, written in our own words
 - [ ] Separate elevation window for a second monitor
 - [ ] DXF export
 
@@ -77,7 +79,8 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 ## 6. Presentation
 
 - [ ] 360° panoramas, with a viewer for phone and VR headset
-- [ ] Saved views, line and sketch views, open doors and drawers
+- [x] Saved 3D views, shown with their names in the printed quote
+- [ ] Line and sketch views, open doors and drawers
 - [ ] Placeable lights, own textures, a larger decor library, 3D model import
 - [ ] Presentation document that combines renders, drawings and quote
 

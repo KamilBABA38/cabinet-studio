@@ -30,6 +30,8 @@
   --dl: #7b8a95;
   --dt: #46545f;
   --bad: #f9c9c4;
+  --warn: #8a5300;
+  --warn-s: #fff0cf;
   --od: #0f766e;
   --upper: #c9d8ff99;
   --top1: #efe3cfcc;
@@ -78,6 +80,8 @@
     --dl: #857a66;
     --dt: #c9bfab;
     --bad: #632a23;
+    --warn: #ffc53d;
+    --warn-s: #3d2f0c;
     --od: #69cdbf;
     --upper: #6a583099;
     --top1: #574729cc;
@@ -459,6 +463,65 @@ section + section {
   font-size: 13px;
   margin-bottom: 12px;
 }
+.warn.clr {
+  background: var(--warn-s);
+  color: var(--warn);
+}
+.clrs {
+  display: grid;
+  gap: 6px;
+}
+.clrs h3,
+.clrs p {
+  margin: 0;
+}
+.clrs .warn {
+  border: 1px solid transparent;
+  text-align: left;
+  white-space: normal;
+  margin: 0;
+}
+.clrs .warn:hover {
+  border-color: var(--warn);
+}
+.clrs .bare {
+  justify-self: start;
+}
+.grp .ui.lim {
+  margin-left: 10px;
+}
+.cw {
+  pointer-events: none;
+}
+.cw .z {
+  fill: color-mix(in srgb, var(--warn) 22%, transparent);
+  stroke: var(--warn);
+  stroke-width: 1.4;
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
+}
+.cw .g {
+  stroke: var(--warn);
+  stroke-width: 2.4;
+  vector-effect: non-scaling-stroke;
+}
+.cw .e,
+.cw circle {
+  fill: var(--warn);
+}
+.cw rect {
+  fill: var(--warn-s);
+  stroke: var(--warn);
+  stroke-width: 1.2;
+  vector-effect: non-scaling-stroke;
+}
+.cw text {
+  fill: var(--warn);
+  font-weight: 700;
+}
+.cw circle + text {
+  fill: var(--warn-s);
+}
 .note {
   background: var(--blue-s);
   border-radius: 6px;
@@ -542,6 +605,66 @@ section + section {
 }
 #gl canvas {
   display: block;
+}
+/* Saved views stand in their own strip under the 3D view; without views there is no strip */
+#views:empty {
+  display: none;
+}
+#views {
+  position: absolute;
+  inset: auto 0 0;
+  height: 112px;
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  overflow: auto hidden;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+#gl:has(+ #views:not(:empty)) {
+  bottom: 112px;
+}
+#views:not(:empty) ~ .bl {
+  bottom: 124px;
+}
+.vw {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+.vw > div {
+  display: grid;
+  align-content: space-between;
+  width: 132px;
+  font-size: 12.5px;
+}
+.vw .row {
+  gap: 6px;
+}
+.vw > div button {
+  padding: 2px 8px;
+}
+.vw input[data-vset='name'] {
+  padding: 2px 6px;
+  font-weight: 600;
+}
+.vp {
+  padding: 0;
+  width: 150px;
+  height: 84px;
+  overflow: hidden;
+  background: var(--soft);
+}
+.vp:hover {
+  border-color: var(--blue);
+}
+.vp img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.vp img:not([src]) {
+  visibility: hidden;
 }
 .offline {
   position: absolute;
@@ -673,6 +796,33 @@ section + section {
   stroke-width: 2.4;
   vector-effect: non-scaling-stroke;
   pointer-events: none;
+}
+.mq {
+  fill: color-mix(in srgb, var(--blue) 12%, transparent);
+  stroke: var(--blue);
+  stroke-width: 1.4;
+  stroke-dasharray: 5 3;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+/* Direction buttons around an empty middle */
+.pad {
+  display: grid;
+  grid-template: '. b .' 'l . r' '. f .' / 1fr 1fr 1fr;
+  gap: 6px;
+  margin-top: 10px;
+}
+.pad [data-v='back'] {
+  grid-area: b;
+}
+.pad [data-v='left'] {
+  grid-area: l;
+}
+.pad [data-v='right'] {
+  grid-area: r;
+}
+.pad [data-v='forward'] {
+  grid-area: f;
 }
 .te {
   fill: none;
@@ -1046,6 +1196,28 @@ progress {
   #print img {
     width: 100%;
     border-radius: 4px;
+  }
+  #print .vs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4mm;
+    margin-top: 4mm;
+  }
+  #print .hd + .vs {
+    margin-top: 0;
+  }
+  #print figure {
+    margin: 0;
+    break-inside: avoid;
+  }
+  #print .big {
+    grid-column: 1 / -1;
+  }
+  #print figure img {
+    display: block;
+  }
+  #print figcaption {
+    margin-top: 1mm;
   }
   #print .dw {
     width: 100%;

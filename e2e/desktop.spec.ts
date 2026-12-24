@@ -43,6 +43,19 @@ test('the page works under the rules of the Windows app', async ({ page }) => {
   await expect(page.locator('#svg .it')).toHaveCount(20);
   await page.getByRole('navigation').getByRole('button', { name: '3D' }).click();
   await expect(page.locator('#gl canvas')).toBeVisible();
+
+  // Saved views reach the paper: their pictures are loaded when the print window opens.
+  await page.evaluate(() => {
+    window.confirm = () => true;
+    window.print = () => {
+      const picture = document.querySelector<HTMLImageElement>('#print figure img');
+      document.body.dataset.printed = String(picture?.complete ? picture.naturalWidth : 0);
+    };
+  });
+  await page.locator('#main').getByRole('button', { name: 'Save this view' }).click();
+  await page.getByRole('tab', { name: 'Presentation' }).click();
+  await page.getByRole('button', { name: 'Print quote' }).click();
+  await expect(page.locator('body')).toHaveAttribute('data-printed', '1600', { timeout: 20_000 });
 });
 
 test('private files are taken over, also after the first start', async ({ page }) => {

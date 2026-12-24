@@ -15,6 +15,9 @@ test-results/
 # Made by Tauri at each build
 apps/desktop/src-tauri/gen/
 
+# A copy of the app, put here to start it with a double click
+/*.exe
+
 # Partner prices and customer projects
 apps/designer/private/*
 !apps/designer/private/README.md

@@ -372,7 +372,7 @@ export function planWindow(app) {
     render();
     const sent = [...pages];
     try {
-      const images = await toSend(sent),
+      const images = toSend(sent),
         a = await askClaude({
           key: app.getKey(),
           images,

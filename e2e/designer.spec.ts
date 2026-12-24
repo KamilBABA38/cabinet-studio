@@ -37,6 +37,7 @@ test('the sample kitchen opens without layout problems', async ({ page }) => {
   await expect(page.getByLabel('Project name')).toHaveValue('Sample kitchen');
   await expect(planItems(page)).toHaveCount(20);
   await expect(page.locator('#svg .bad')).toHaveCount(0);
+  await expect(page.locator('#svg .cw')).toHaveCount(0);
 });
 
 test('a cabinet can be placed, rotated, removed and brought back', async ({ page }) => {
@@ -258,6 +259,96 @@ test('a room can have only one or two walls', async ({ page }) => {
   await page.getByRole('button', { name: 'Finish' }).click();
   await openView(page, 'Elevations');
   await expect(page.locator('.wl button')).toHaveText(['Wall 1', 'Wall 2']);
+});
+
+/** Where the items of the open project are, by code. */
+async function places(page: Page) {
+  return page.evaluate(() => {
+    const projects = JSON.parse(localStorage.getItem('kd.projects') ?? '{}') as Record<
+      string,
+      { items: { code: string; x: number; y: number; rot: number }[] }
+    >;
+    return Object.values(projects)
+      .flatMap((p) => p.items)
+      .map(({ code, x, y, rot }) => ({ code, x, y, rot }));
+  });
+}
+
+test('several cabinets are selected and moved by a typed distance in one step', async ({
+  page,
+}) => {
+  const props = page.locator('#props'),
+    selected = page.locator('#svg .it.sel'),
+    before = await places(page),
+    /* the sample kitchen's island: two drawer bases */
+    moved = (dx: number, dy: number) =>
+      before.map((i) => (i.code === 'DB30-3' ? { ...i, x: i.x + dx, y: i.y + dy } : i));
+
+  await clickPlan(page, 75, 90);
+  await expect(selected).toHaveCount(1);
+  await page.keyboard.down('Shift');
+  await clickPlan(page, 105, 90);
+  await clickPlan(page, 45, 18);
+  await expect(props).toContainText('3 items selected');
+  await clickPlan(page, 45, 18);
+  await page.keyboard.up('Shift');
+  await expect(props).toContainText('2 items selected');
+
+  await page.getByLabel('Distance to move').fill(`1'2 1/2"`);
+  await page.getByRole('button', { name: 'Right →' }).click();
+  expect(await places(page)).toEqual(moved(14.5, 0));
+  await expect(selected).toHaveCount(2);
+  await page.keyboard.press('Control+z');
+  expect(await places(page)).toEqual(before);
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled();
+
+  // Dragging one of them next to the left wall moves both and turns neither.
+  await dragPlan(page, [75, 90], [35, 100]);
+  const after = await places(page),
+    [a, b] = after.filter((i) => i.code === 'DB30-3');
+  expect(a?.x).toBeLessThan(45);
+  expect(after).toEqual(moved((a?.x ?? 0) - 75, (a?.y ?? 0) - 86));
+  expect((b?.x ?? 0) - (a?.x ?? 0)).toBe(30);
+  await page.keyboard.press('Control+z');
+
+  // A plain click selects one again, and Delete removes a whole group.
+  await clickPlan(page, 105, 90);
+  await expect(selected).toHaveCount(1);
+  await page.getByRole('button', { name: 'Select touching cabinets' }).click();
+  await expect(selected).toHaveCount(2);
+  await page.keyboard.press('Delete');
+  await expect(planItems(page)).toHaveCount(18);
+});
+
+test('a box or Ctrl+A selects many items, and windows stay in their wall', async ({ page }) => {
+  const props = page.locator('#props'),
+    selected = page.locator('#svg .it.sel'),
+    before = await places(page);
+  await page.keyboard.down('Shift');
+  await dragPlan(page, [50, 65], [120, 110]);
+  await page.keyboard.up('Shift');
+  await expect(selected).toHaveCount(2);
+  await page.keyboard.press('Control+d');
+  await expect(planItems(page)).toHaveCount(22);
+  await expect(selected).toHaveCount(2);
+  await expect(page.locator('#svg .bad')).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+
+  await page.keyboard.press('Control+a');
+  await expect(selected).toHaveCount(20);
+  await expect(props).toContainText('stay where they are in the wall');
+  await page.keyboard.press('Shift+ArrowDown');
+  expect(await places(page)).toEqual(
+    before.map((i) => (/^(WIN|DOOR)/.test(i.code) ? i : { ...i, y: i.y + 1 })),
+  );
+  await page.keyboard.press('Escape');
+  await expect(selected).toHaveCount(0);
+
+  // A plain drag on the floor still moves the view.
+  const box = await page.locator('#svg').getAttribute('viewBox');
+  await dragPlan(page, [60, 130], [70, 120]);
+  await expect(selected).toHaveCount(0);
+  expect(await page.locator('#svg').getAttribute('viewBox')).not.toBe(box);
 });
 
 test('a countertop is resized by dragging and by typing', async ({ page }) => {
@@ -526,6 +617,53 @@ test('elevations and the 3D view draw the kitchen', async ({ page }) => {
   await expect(async () => {
     expect((await canvas.screenshot()).equals(overview)).toBe(false);
   }).toPass();
+});
+
+test('a narrow walkway gives a warning until the island is moved away', async ({ page }) => {
+  await newProject(page);
+  await page.getByLabel('Depth', { exact: true }).fill('180');
+  await page.getByLabel('Depth', { exact: true }).press('Enter');
+  await placeAt(page, 'B24', 72, 12);
+  await placeAt(page, 'B24', 72, 80);
+  await page.getByLabel('From back').fill('55.5');
+  await page.getByLabel('From back').press('Enter');
+  const warnings = page.locator('#props .clr');
+  // The island is selected and shows its own warning; the plan marks the place, not in red.
+  const text = 'Only 31 1/2" between B24 (1) and the island. You set 36" as the least.';
+  await expect(warnings).toHaveText(text);
+  await expect(page.locator('#svg .cw')).toHaveText('31 1/2"');
+  await expect(page.locator('#svg .bad')).toHaveCount(0);
+
+  await clickPlan(page, 20, 140);
+  await expect(page.locator('#svg .sel')).toHaveCount(0);
+  await warnings.click();
+  await expect(page.locator('#svg .sel')).toHaveCount(1);
+  await expect(page.getByLabel('From back')).toHaveValue('0"');
+
+  await page.evaluate(() => {
+    window.print = () => undefined;
+    window.confirm = () => true;
+  });
+  await page.getByRole('button', { name: 'Print or PDF' }).click();
+  await expect(page.locator('#print svg').first()).toBeAttached();
+  await expect(page.locator('#print .cw')).toHaveCount(0);
+
+  // The user's own limit, then back.
+  await page.getByRole('tab', { name: 'Annotations' }).click();
+  await page.getByLabel('Walkway at least').fill('30');
+  await page.getByLabel('Walkway at least').press('Enter');
+  await expect(warnings).toHaveCount(0);
+  await page.getByLabel('Walkway at least').fill('36');
+  await page.getByLabel('Walkway at least').press('Enter');
+  await expect(warnings).toHaveCount(1);
+  await page.getByLabel('Show warnings').uncheck();
+  await expect(page.locator('#svg .cw')).toHaveCount(0);
+  await page.getByLabel('Show warnings').check();
+  await expect(page.locator('#svg .cw')).toHaveCount(1);
+
+  await dragPlan(page, [72, 67.5], [72, 82]);
+  await expect(warnings).toHaveCount(0);
+  await expect(page.locator('#svg .cw')).toHaveCount(0);
 });
 
 type Prices = Record<string, number | Record<string, number>>;
@@ -942,6 +1080,16 @@ test.describe('New from a plan', () => {
     });
   });
 
+  test('opens a PDF while the window is minimized', async ({ page }) => {
+    await page.getByRole('button', { name: 'New from a plan' }).click();
+    // A window that is not on the screen gets no frames.
+    await page.evaluate(() => {
+      window.requestAnimationFrame = () => 0;
+    });
+    await choosePlan(page);
+    await expect(page.getByAltText('Page 2')).toBeVisible();
+  });
+
   test('takes photos that are dropped or pasted, and turns them', async ({ page }) => {
     await page.getByRole('button', { name: 'New from a plan' }).click();
     for (const type of ['drop', 'paste']) {
@@ -975,4 +1123,160 @@ test.describe('New from a plan', () => {
     await page.getByRole('button', { name: 'Turn page 1' }).click();
     await expect.poll(shape).toBe(200);
   });
+});
+
+interface SavedView {
+  name: string;
+  pos: number[];
+  target: number[];
+  fov: number;
+  quote: boolean;
+}
+
+const savedViews = (page: Page) =>
+  page.evaluate(() => {
+    const last = JSON.parse(localStorage.getItem('kd.last') ?? '""') as string;
+    const all = JSON.parse(localStorage.getItem('kd.projects') ?? '{}') as Record<
+      string,
+      { views?: SavedView[] }
+    >;
+    return all[last]?.views ?? [];
+  });
+
+/** Counts prints instead of opening the print window. Yes to printing without all prices. */
+const countPrints = (page: Page) =>
+  page.evaluate(() => {
+    document.body.dataset.prints = '0';
+    window.confirm = () => true;
+    window.print = () => {
+      document.body.dataset.prints = String(Number(document.body.dataset.prints) + 1);
+    };
+  });
+
+/** Prints the quote and returns the saved views on paper. Every picture must be complete by then. */
+async function printQuote(page: Page) {
+  const before = Number(await page.locator('body').getAttribute('data-prints'));
+  await page.locator('[data-act="print"]').first().click();
+  await expect(page.locator('body')).toHaveAttribute('data-prints', String(before + 1), {
+    timeout: 40_000,
+  });
+  return page.locator('#print figure').evaluateAll((all) =>
+    all.map((figure) => {
+      const picture = figure.querySelector('img');
+      return {
+        name: figure.textContent,
+        src: picture?.src ?? '',
+        width: picture?.complete ? picture.naturalWidth : 0,
+      };
+    }),
+  );
+}
+
+/** Two views of the sample kitchen: from outside and from inside the room. */
+async function saveTwoViews(page: Page) {
+  await openView(page, '3D');
+  const main = page.locator('#main');
+  await expect(page.locator('#gl canvas')).toBeVisible();
+  await main.getByRole('button', { name: 'Save this view' }).click();
+  await main.getByRole('button', { name: 'Inside' }).click();
+  await main.getByRole('button', { name: 'Save this view' }).click();
+  await expect(page.locator('.vw')).toHaveCount(2);
+}
+
+test('saved 3D views are kept with the project and bring the camera back', async ({ page }) => {
+  test.slow(); // GitHub's computers have no graphics card.
+  await saveTwoViews(page);
+  const names = page.getByLabel('Name of the view');
+  await expect(names.nth(0)).toHaveValue('View 1');
+  await expect(page.locator('.vp img[src^="data:"]')).toHaveCount(2);
+  // One click after typing both keeps the name and sets the tick.
+  await names.nth(1).fill('From the door');
+  await page.getByLabel('Show in quote').nth(1).click();
+
+  await page.reload();
+  await openView(page, '3D');
+  await expect(names.nth(1)).toHaveValue('From the door');
+  await expect(page.getByLabel('Show in quote').nth(1)).not.toBeChecked();
+  await expect(page.locator('.vp img[src^="data:"]')).toHaveCount(2);
+  const [first, second] = await savedViews(page);
+  expect(second?.pos).not.toEqual(first?.pos);
+
+  // Saving again after going back shows where the camera is.
+  const add = page.locator('#main').getByRole('button', { name: 'Save this view' });
+  await page.getByRole('button', { name: 'Go to this view' }).nth(1).click();
+  await add.click();
+  await page.getByRole('button', { name: 'Go to this view' }).nth(0).click();
+  await add.click();
+  const [, , third, fourth] = await savedViews(page);
+  for (const [saved, now] of [
+    [second, third],
+    [first, fourth],
+  ]) {
+    [...(saved?.pos ?? []), ...(saved?.target ?? []), saved?.fov ?? 0].forEach((value, n) => {
+      expect([...(now?.pos ?? []), ...(now?.target ?? []), now?.fov][n]).toBeCloseTo(value, 1);
+    });
+  }
+
+  await page.getByRole('button', { name: 'Update' }).nth(1).click();
+  expect((await savedViews(page))[1]?.pos).toEqual(fourth?.pos);
+  await page.locator('.vw').nth(3).getByRole('button', { name: 'Delete' }).click();
+  await expect(page.locator('.vw')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.locator('.vw')).toHaveCount(4);
+
+  await page.getByRole('button', { name: 'Projects' }).click();
+  await page.locator('#modal').getByRole('button', { name: 'Copy' }).click();
+  await expect(page.getByLabel('Project name')).toHaveValue('Sample kitchen (copy)');
+  await expect(page.locator('.vw')).toHaveCount(4);
+});
+
+test('the quote has new pictures of the ticked views', async ({ page }) => {
+  test.slow(); // GitHub's computers have no graphics card.
+  await saveTwoViews(page);
+  await page.locator('#main').getByRole('button', { name: 'Overview' }).click();
+  await page.locator('#main').getByRole('button', { name: 'Save this view' }).click();
+  await page.getByLabel('Show in quote').nth(1).uncheck();
+  await page.getByRole('tab', { name: 'Presentation' }).click();
+  await countPrints(page);
+  const canvas = page.locator('#gl canvas');
+  const size = () => canvas.evaluate((c: HTMLCanvasElement) => [c.width, c.height]);
+  const before = await size();
+  const old = await printQuote(page);
+  expect(old.map(({ name, width }) => [name, width])).toEqual([
+    ['View 1', 1600],
+    ['View 3', 1600],
+  ]);
+  expect(await size()).toEqual(before);
+
+  // After a reload the quote is printed from the plan, with 3D never opened and still loading.
+  await page.route('**/view3d*.js', async (route) => {
+    await new Promise((done) => setTimeout(done, 1500));
+    await route.continue();
+  });
+  await page.reload({ waitUntil: 'commit' });
+  await expect(planItems(page)).toHaveCount(20);
+  await page.locator('[data-act="style"][data-k="color"][data-v="SW"]').click();
+  await page.getByRole('tab', { name: 'Presentation' }).click();
+  await countPrints(page);
+  const fresh = await printQuote(page);
+  expect(fresh.map(({ name }) => name)).toEqual(['View 1', 'View 3']);
+  // Compared here, because a failed comparison of the pictures would print them.
+  expect(fresh[0]?.src === old[0]?.src).toBe(false);
+
+  // 3D still opens with its usual first view, not with the camera of a picture.
+  await openView(page, '3D');
+  await page.locator('#main').getByRole('button', { name: 'Save this view' }).click();
+  const views = await savedViews(page);
+  expect(views[3]?.fov).toBe(views[0]?.fov);
+  views[3]?.pos.forEach((value, n) => {
+    expect(value).toBeCloseTo(views[0]?.pos[n] ?? 0, 1);
+  });
+});
+
+test('a quote without saved views has no pictures', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Presentation' }).click();
+  await countPrints(page);
+  expect(await printQuote(page)).toEqual([]);
+  await expect(page.locator('#print img')).toHaveCount(0);
+  await expect(page.locator('#print')).toContainText('Item list');
 });
