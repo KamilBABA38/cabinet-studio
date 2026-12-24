@@ -18,6 +18,8 @@ const CASING = 3,
   SILL = 1.2;
 /* Two pieces of countertop this close together are one */
 const JOINT = 0.3;
+/* Tile goes on over a gap this wide: a filler, or a cabinet that is not quite in the corner */
+const GAP = 4;
 
 const BASE_H = 34.5;
 /* The strip is as thick as the countertop, but a thick front edge does not make it thicker */
@@ -62,8 +64,48 @@ function pieces(f, spans, others, height) {
   return out.filter((p) => p.b - p.a >= 0.05);
 }
 
+/* Another wall meets face f at s, one of its two ends */
+const cornerAt = (k, f, s) => {
+  const p = G.at(f, s, 3);
+  return k.faces.some((g) => {
+    const a = G.along(g, ...p);
+    return (
+      g !== f &&
+      !g.open &&
+      Math.abs(G.off(g, ...p)) < 1 &&
+      a > -1 &&
+      a < g.len + 1 &&
+      !G.sameRot(g.rot, f.rot) &&
+      !G.sameRot(g.rot + 180, f.rot)
+    );
+  });
+};
+/* The small gaps between the spans, and from there to a corner of the room */
+function gaps(k, f, spans) {
+  const S = spans.toSorted((p, q) => p.s0 - q.s0),
+    tall = k.items
+      .filter((i) => !i.upper && i.type !== 'top' && i.z + i.h > TILE_TOP && G.touching(i, f))
+      .map((i) => G.span(i, f)),
+    out = [],
+    close = (s0, s1, y0) => {
+      const mid = (s0 + s1) / 2;
+      if (s1 - s0 > 1e-6 && s1 - s0 <= GAP && !tall.some((q) => mid > q.s0 && mid < q.s1))
+        out.push({ s0, s1, y0 });
+    };
+  if (!S.length) return out;
+  if (S[0].s0 <= GAP && cornerAt(k, f, 0)) close(0, S[0].s0, S[0].y0);
+  let end = S[0];
+  for (const q of S) {
+    close(end.s1, q.s0, Math.max(end.y0, q.y0));
+    if (q.s1 > end.s1) end = q;
+  }
+  if (f.len - end.s1 <= GAP && cornerAt(k, f, f.len)) close(end.s1, f.len, end.y0);
+  return out;
+}
+
 function tile(k, f) {
-  const spans = k.items
+  const low = (work) => Math.max(BASE_H + k.thick, work ?? 0),
+    spans = k.items
       .filter(
         (i) =>
           i.type !== 'top' &&
@@ -73,12 +115,17 @@ function tile(k, f) {
           backTo(i, f),
       )
       /* what a thicker countertop hides is not tiled */
-      .map((i) => ({ ...G.span(i, f), y0: Math.max(BASE_H + k.thick, i.work ?? 0) })),
+      .map((i) => ({ ...G.span(i, f), y0: low(i.work) })),
+    /* where the run on the next wall stands in the corner with its side */
+    ends = counterEdges(k, f, GAP, GAP)
+      .filter((q) => !q.back)
+      .map((q) => ({ s0: q.s0, s1: q.s1, y0: low(q.work) })),
+    all = [...spans, ...ends],
     ups = k.items
       .filter((i) => i.upper && G.touching(i, f))
       .map((i) => ({ ...G.span(i, f), z: i.z })),
     H = holes(k, f);
-  return pieces(f, spans, [...ups, ...H], (on, at) => {
+  return pieces(f, [...all, ...gaps(k, f, all)], [...ups, ...H], (on, at) => {
     const u = ups.filter(at).map((q) => q.z);
     return {
       y0: Math.min(...on.map((q) => q.y0)),
@@ -89,8 +136,9 @@ function tile(k, f) {
 }
 
 /* Where countertops meet face f. `back`: the countertop runs along this wall. A short end that only
-   meets the wall counts when the countertop goes on along that wall, as in a blind corner. */
-function counterEdges(k, f) {
+   meets the wall counts when the countertop goes on along that wall, as in a blind corner.
+   reach: how far from the wall it can be. joint: the widest gap in a countertop that goes on. */
+function counterEdges(k, f, reach = 1, joint = JOINT) {
   const all = [];
   for (const i of k.items) {
     if (!i.top) continue;
@@ -100,7 +148,7 @@ function counterEdges(k, f) {
         s = [a, b].map((q) => G.along(f, ...q)).sort((p, q) => p - q),
         o = [a, b].map((q) => G.off(f, ...q));
       /* as near as an item has to be to stand against the wall: see touching() */
-      if (Math.abs(o[0] - o[1]) > 0.05 || o[0] >= 1 || o[0] <= -6 || s[1] - s[0] < 0.05) return;
+      if (Math.abs(o[0] - o[1]) > 0.05 || o[0] >= reach || o[0] <= -6 || s[1] - s[0] < 0.05) return;
       const s0 = Math.max(0, s[0]),
         s1 = Math.min(f.len, s[1]);
       if (s1 <= s0) return;
@@ -119,8 +167,8 @@ function counterEdges(k, f) {
     for (const q of ends)
       if (
         Math.abs(q.work - on[n].work) < 0.1 &&
-        q.s0 < on[n].s1 + JOINT &&
-        on[n].s0 < q.s1 + JOINT
+        q.s0 < on[n].s1 + joint &&
+        on[n].s0 < q.s1 + joint
       ) {
         ends.delete(q);
         on.push(q);

@@ -94,6 +94,43 @@
     --raise: #453d2d;
   }
 }
+/* The plan on the screen has a colour for every kind of thing (planKey in core.js explains them).
+   Quotes keep their quiet colours. */
+#svg[data-k='plan'],
+#key {
+  --kb: #d6e6fb;
+  --kbl: #2a5da8;
+  --ku: #bfe6c8b3;
+  --kul: #1f7a3d;
+  --kt: #e2d6f7;
+  --ktl: #6b3fb0;
+  --ka: #d5d9dd;
+  --kal: #3b4650;
+  --kc: #f5b54218;
+  --topline: #b86a00;
+  --mold: #f3a07a;
+  --moldl: #b3400e;
+  --no: #46545f;
+  --pick: #d6127f;
+}
+:root[data-theme='dark'] :is(#svg[data-k='plan'], #key) {
+  --kb: #1f3d63;
+  --kbl: #7db1f5;
+  --ku: #2c6a41b3;
+  --kul: #79dc98;
+  --kt: #4a3673;
+  --ktl: #bd9cf5;
+  --ka: #454a50;
+  --kal: #cfd5db;
+  --kc: #ffb84d14;
+  --topline: #ffb84d;
+  --mold: #b84a1f;
+  --moldl: #ff9a6b;
+  --no: #d3cec3;
+  --pick: #ff5fc4;
+  --wall: #b4b8be;
+  --half: #7c8188;
+}
 * {
   box-sizing: border-box;
 }
@@ -379,12 +416,14 @@ aside {
   opacity: 0.45;
 }
 #lib {
+  container-type: inline-size;
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 #props {
+  container-type: inline-size;
   border-left: 1px solid var(--line);
   padding: 14px;
 }
@@ -394,12 +433,20 @@ aside {
   display: grid;
   gap: 8px;
 }
+/* In a wider panel everything keeps its size and gets more space around it */
+#libtop > * {
+  width: 100%;
+  max-width: 240px;
+  justify-self: center;
+}
 #cards {
   overflow: auto;
   padding: 10px;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  --gap: clamp(8px, (100cqw - 264px) / 6, 26px);
+  grid-template-columns: repeat(auto-fill, min(118px, 50% - var(--gap) / 2));
+  justify-content: space-evenly;
+  gap: var(--gap);
   align-content: start;
   flex: 1;
 }
@@ -459,6 +506,16 @@ section + section {
   gap: 7px 8px;
   align-items: center;
 }
+/* In a wider panel everything keeps its size and gets more space around it */
+#props .f {
+  grid-template-columns: 112px minmax(0, 132px);
+  justify-content: space-between;
+  row-gap: clamp(7px, (100cqw - 200px) / 14, 14px);
+}
+#props select,
+#props textarea {
+  max-width: 252px;
+}
 .f > span {
   color: var(--mut);
   font-size: 13px;
@@ -481,6 +538,24 @@ section + section {
   border-radius: 50%;
   border: 2px solid var(--panel);
   box-shadow: 0 0 0 1px var(--edge);
+}
+.sw input[type='color'] {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 2px solid var(--panel);
+  border-radius: 50%;
+  overflow: hidden;
+  cursor: pointer;
+  /* all colours, so that it does not look like one more of them */
+  background: conic-gradient(#e55, #ec5, #5c6, #5cd, #56e, #c5c, #e55);
+  box-shadow: 0 0 0 1px var(--edge);
+}
+.sw input[type='color']:not(.on)::-webkit-color-swatch-wrapper {
+  opacity: 0;
+}
+.sw input[type='color'].on {
+  box-shadow: 0 0 0 2px var(--blue);
 }
 .sw button.on {
   box-shadow: 0 0 0 2px var(--blue);
@@ -897,6 +972,97 @@ section + section {
   stroke-dasharray: 5 3;
   vector-effect: non-scaling-stroke;
   pointer-events: none;
+}
+/* ----- One colour for each kind of thing on the plan ----- */
+#svg[data-k='plan'] .it {
+  --kf: var(--kb);
+  --ks: var(--kbl);
+}
+#svg[data-k='plan'] .it.upper {
+  --kf: var(--ku);
+  --ks: var(--kul);
+}
+#svg[data-k='plan'] .it.tall {
+  --kf: var(--kt);
+  --ks: var(--ktl);
+}
+#svg[data-k='plan'] .it.app {
+  --kf: var(--ka);
+  --ks: var(--kal);
+}
+#svg[data-k='plan'] .it:not(.bad, .top, .mold, .open) .b {
+  fill: var(--kf);
+}
+#svg[data-k='plan'] .it:not(.bad, .top, .mold, .open, .sel) .b {
+  stroke: var(--ks);
+}
+/* the front; with more than one cabinet color it has the color of its cabinet */
+#svg[data-k='plan'] .it .fr {
+  stroke: var(--ks);
+}
+#svg[data-k='plan'] .it.tone .fr {
+  stroke: var(--tone);
+  stroke-width: 5;
+}
+#svg[data-k='plan'] .ctp:not([data-top]) {
+  fill: var(--kc);
+}
+#svg[data-k='plan'] .it.sel .b,
+#svg[data-k='plan'] .it.sel .ctp {
+  stroke: var(--pick);
+  stroke-width: 3;
+}
+#key {
+  top: 12px;
+  left: 196px;
+  right: 84px;
+  width: fit-content;
+  margin: 0 auto;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 3px 13px;
+  padding: 9px 12px;
+  font-size: 12px;
+  pointer-events: none;
+}
+#key:empty {
+  display: none;
+}
+#key span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+#key i {
+  width: 14px;
+  height: 11px;
+  border-radius: 2px;
+  border: 1.5px solid var(--kbl);
+  background: var(--kb);
+}
+#key .upper {
+  border: 1.5px dashed var(--kul);
+  background: var(--ku);
+}
+#key .tall {
+  border-color: var(--ktl);
+  background: var(--kt);
+}
+#key .app {
+  border-color: var(--kal);
+  background: var(--ka);
+}
+#key .top {
+  border-color: var(--topline);
+  background: var(--kc);
+}
+#key .mold {
+  border-color: var(--moldl);
+  background: var(--mold);
+}
+#key .open {
+  border-color: var(--ink);
+  background: var(--glass);
 }
 /* Direction buttons around an empty middle */
 .pad {

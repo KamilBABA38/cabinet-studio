@@ -128,6 +128,28 @@ describe('tile', () => {
     expect(area('subway', [base(0, 60), windowAt(30, 30, 36)])).toBeCloseTo((24 * 18) / 144);
   });
 
+  it('goes into a blind corner, where the other run meets the wall with its side', () => {
+    /* the end of the top run stands against the first 24" of the left wall, 25.5" with its overhang */
+    expect(area('slab', [base(0), leftWall(24)])).toBeCloseTo(((36 + 60) * 18) / 144);
+    /* up to the wall cabinet there, whose side also covers 12" of the top wall */
+    const low = item('wall', 6, 12, 24, 12, { z: 51, h: 30, rot: 270 });
+    expect(area('slab', [base(0), leftWall(24), low])).toBeCloseTo(
+      (12 * 15 + 24 * 18 + 24 * 15 + 36 * 18) / 144,
+    );
+    /* a run that ends at a side wall has nothing on that wall */
+    expect(area('slab', [base(0)])).toBeCloseTo((36 * 18) / 144);
+    expect(area('slab', [base(0), leftWall(60)])).toBeCloseTo(((36 + 36) * 18) / 144);
+  });
+
+  it('closes the small gaps that fillers leave, in a corner and between cabinets', () => {
+    expect(area('slab', [base(1.5), base(40)])).toBeCloseTo((76 * 18) / 144);
+    expect(area('slab', [base(1.5), leftWall(26)])).toBeCloseTo(((37.5 + 62) * 18) / 144);
+    /* not where something tall stands, and not a real opening */
+    const tall = item('panel', 37, 12, 2, 24, { h: 84 });
+    expect(area('slab', [base(0), tall, base(38)])).toBeCloseTo((72 * 18) / 144);
+    expect(area('slab', [base(10), base(56)])).toBeCloseTo((72 * 18) / 144);
+  });
+
   it('counts nothing for an island', () => {
     const island = [item('base', 72, 70, 36, 24), item('base', 108, 70, 36, 24)];
     expect(area('subway', island)).toBe(0);

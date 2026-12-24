@@ -1426,6 +1426,88 @@ test('opening an older file asks before it replaces later work', async ({ page }
   await expect(planItems(page)).toHaveCount(1);
 });
 
+test('the handle of an inside corner cabinet is at its outer end, away from the hinges', async ({
+  page,
+}) => {
+  await newProject(page);
+  await placeAt(page, 'WER2430', 12, 12);
+  const handle = () =>
+      page
+        .locator('#svg g.it rect.dk')
+        .evaluateAll((a) => a.map((r) => Number(r.getAttribute('x')))),
+    hinge = page.locator('#props').getByLabel('hinge');
+  // Its right leaf stands along the back wall, from 12 to 24 inches.
+  await openView(page, 'Elevations');
+  expect((await handle())[0]).toBeGreaterThan(21);
+  await openView(page, 'Plan');
+  await hinge.selectOption('Right');
+  await openView(page, 'Elevations');
+  // Now it is on the other leaf, which stands along the other wall.
+  expect(await handle()).toEqual([]);
+  await page.locator('[data-act="wall"]').last().click();
+  const other = await handle();
+  expect(other).toHaveLength(1);
+  expect(other[0]).toBeLessThan(3);
+});
+
+test('the ceiling of the 3D view can be turned off', async ({ page }) => {
+  await openView(page, '3D');
+  const button = page.locator('#main').getByRole('button', { name: 'Ceiling' }),
+    box = page.locator('#props').getByLabel('Ceiling in 3D');
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(box).toBeChecked();
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await expect(box).not.toBeChecked();
+  await box.check();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('tiles have a pattern, a color and a grout, on the backsplash and the floor', async ({
+  page,
+}) => {
+  const props = page.locator('#props'),
+    tile = page.locator('#main tr').filter({ hasText: 'TILE' }),
+    style = () =>
+      page.evaluate(() => {
+        const all = JSON.parse(localStorage.getItem('kd.projects') ?? '{}') as Record<
+          string,
+          { style: Record<string, string> }
+        >;
+        return all[JSON.parse(localStorage.getItem('kd.last') ?? '""') as string]?.style;
+      });
+  await props.getByLabel('Backsplash', { exact: true }).selectOption('Herringbone tile 2×6');
+  await props.getByLabel('Tile color: Sage green', { exact: true }).click();
+  await props.getByLabel('Grout', { exact: true }).selectOption('Charcoal');
+  await openView(page, 'Price list');
+  await expect(tile).toContainText('Sage green herringbone tile 2×6 backsplash');
+  await openView(page, 'Plan');
+
+  await props.getByLabel('Tile color: any other', { exact: true }).fill('#ff8800');
+  await props.getByRole('button', { name: 'Checkered tile 12×12' }).click();
+  await page.getByRole('tab', { name: 'Surfaces' }).click();
+  const floor = page
+    .locator('#ribbon .rg, #ribbon fieldset, #ribbon div')
+    .filter({ hasText: 'Flooring' })
+    .last();
+  await expect(floor).toBeVisible();
+  await page.locator('#ribbon [data-set="style.ftile"]').selectOption('Navy');
+  expect(await style()).toMatchObject({
+    splash: 'herring',
+    tile: '#ff8800',
+    grout: '#4c4d4f',
+    floor: 'check',
+    ftile: '#27384f',
+  });
+  await expect(page.locator('#ribbon [data-set="style.tile"] option:checked')).toHaveText(
+    'Custom color',
+  );
+
+  // Without tiles there is nothing to color.
+  await props.getByLabel('Backsplash', { exact: true }).selectOption('none');
+  await expect(props.getByLabel('Grout', { exact: true })).toHaveCount(0);
+});
+
 test('a 4" backsplash is part of the countertop', async ({ page }) => {
   const splash = page.getByLabel('Backsplash', { exact: true }),
     row = (code: string) =>
@@ -1886,6 +1968,32 @@ test('the handles of a cabinet are up near the floor, or where the user wants th
   const items = async () =>
     (await saved(page))?.items as unknown as { knob?: string; color?: string }[];
   expect((await items()).map((i) => i.knob)).toEqual(['top', 'top']);
+});
+
+test('Ctrl and a click adds to the selection or takes out, in every view', async ({ page }) => {
+  await newProject(page);
+  for (const x of [40, 80, 120]) await placeAt(page, 'W3030', x, 6);
+  const props = page.locator('#props'),
+    ctrl = async (x: number) => {
+      await page.keyboard.down('Control');
+      await clickPlan(page, x, 6);
+      await page.keyboard.up('Control');
+    };
+  await page.keyboard.press('Control+a');
+  await expect(props).toContainText('3 items selected');
+  await ctrl(80);
+  await expect(props).toContainText('2 items selected');
+  await ctrl(80);
+  await expect(props).toContainText('3 items selected');
+
+  await openView(page, 'Elevations');
+  const cab = page.locator('#svg g.it');
+  await cab.nth(0).click({ modifiers: ['Control'] });
+  await expect(props).toContainText('2 items selected');
+  await cab.nth(0).click({ modifiers: ['Control'] });
+  await expect(props).toContainText('3 items selected');
+  await cab.nth(1).click();
+  await expect(props).not.toContainText('items selected');
 });
 
 test('all selected cabinets get their color at once', async ({ page }) => {

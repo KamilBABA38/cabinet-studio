@@ -46,6 +46,11 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
   unit-tested. `src/panes.js`: dragging the panels beside the drawing wider.
 - `src/knobs.js`: where the handle of a door is; pure and unit-tested. `knob` on a cabinet is what the user
   chose; without it, up on doors that end below 48".
+- `src/tiles.js`: patterns, colours and grout of the tiles on the backsplash and the floor; pure and
+  unit-tested. `P.style.tile` and `grout` (floor: `ftile`, `fgrout`) are colours that the user chose. A new
+  pattern only needs one entry there.
+- A cabinet for an inside corner has one door of two leaves: hinges at the outer end of one leaf, the handle
+  at the outer end of the other (`hinge`). `P.opts.ceil` is false when the user took the ceiling away.
 - `src/gaps.js`: the gaps from an item to the walls and to what stands next to it, seen from its front;
   pure and unit-tested.
 - `src/doorstyles.js`: prices per door style and which cabinets stand in one piece; pure and
@@ -79,6 +84,8 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
   internet: only when the owner asks.
 - The owner never uses the built-in room, only walls they draw. Build and test every feature with drawn
   walls (`f.wall`, `P.room.free`); `roomSide` in `geometry.js` tells which of them are outside walls.
+- The plan on the screen has one colour for each kind of thing (`--kb`, `--ku`, ...; `planKey`); quotes keep
+  their own. The length of a drawn wall is behind the wall, never on a side without a wall.
 - Colours in `styles.css` and in drawings are CSS variables with a light and a dark value; print is
   always light.
 - Saved projects use `v: 5`. A format change needs a step in `migrate()` and a test with an old project.

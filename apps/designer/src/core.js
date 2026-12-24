@@ -13,6 +13,7 @@ import * as W from './wallmove.js';
 import * as WF from './waterfall.js';
 import * as O from './outside.js';
 import * as KN from './knobs.js';
+import * as TL from './tiles.js';
 import { panes } from './panes.js';
 import * as RS from './resize.js';
 import { returnBoards, returnSide } from './returnpanel.js';
@@ -447,6 +448,9 @@ const STYLE = {
     ['oak', ['Meşe', 'Oak'], '#c4a27a'],
     ['dark', ['Koyu ahşap', 'Dark wood'], '#6a4a34'],
     ['tile', ['Seramik', 'Tile'], '#d3d2cd'],
+    ...Object.entries(TL.PATTERNS.floor)
+      .slice(1)
+      .map(([k, p]) => [k, p.name, '#d3d2cd']),
     ['concrete', ['Beton', 'Concrete'], '#a4a5a3'],
   ],
   paint: [
@@ -457,7 +461,7 @@ const STYLE = {
   ],
   splash: [
     ['none', ['Yok', 'None']],
-    ['subway', ['Metro fayans', 'Subway tile']],
+    ...Object.entries(TL.PATTERNS.splash).map(([k, p]) => [k, p.name]),
     ['slab', ['Tezgâhla aynı', 'Same as counter']],
     [B.STRIP, '4" countertop'],
   ],
@@ -515,6 +519,57 @@ const styles = (k) => [
     .map((m) => ['u:' + m.id, m.name, `center/cover url(${m.thumb})`]),
 ];
 const styleOf = (k, v = P.style[k]) => styles(k).find((x) => x[0] === v) || STYLE[k][0];
+/* A small picture of a tile in its colours, for the buttons */
+const tilePics = new Map();
+function tilePic(kind, id) {
+  const p = TL.tileOf({ ...P.style, [kind]: id }, kind),
+    key = [kind, id, p.tile, p.grout].join();
+  if (!tilePics.has(key)) {
+    const c = document.createElement('canvas'),
+      g = c.getContext('2d'),
+      o = [];
+    c.width = c.height = 56;
+    for (let y = 0; y < 56; y++)
+      for (let x = 0; x < 56; x++) {
+        const k = (kind === 'floor' ? 40 : 12) / 56;
+        p.at(x * k, y * k, o);
+        const two = p.two && Math.round((o[0] + o[1]) / p.two) % 2;
+        g.fillStyle = o[2] < k * 0.7 ? p.grout : two ? p.other : p.tile;
+        g.fillRect(x, y, 1, 1);
+      }
+    tilePics.set(key, `center/cover url(${c.toDataURL()})`);
+  }
+  return tilePics.get(key);
+}
+const groutOpts = (kind) => {
+  const v = P.style[TL.KEYS[kind].grout] || '';
+  return opt('', 'Automatic', v) + TL.GROUTS.map(([c, n]) => opt(c, n, v)).join('');
+};
+/* The colours of the tile on the 'splash' or the 'floor', on the right */
+function tileRows(kind) {
+  const p = TL.tileOf(P.style, kind);
+  if (!p) return '';
+  const { tile, grout } = TL.KEYS[kind],
+    where = kind === 'floor' ? 'Floor tile' : 'Tile',
+    name = TL.colorName(p.tile),
+    mine = !TL.COLORS.some((c) => c[0] === p.tile);
+  return `<div><div style="font-size:13px;margin-bottom:5px"><span class="mut">${where} color:</span> ${name}</div><div class="sw">${TL.COLORS.map(([c, n]) => `<button data-act="style" data-k="${tile}" data-v="${c}" class="${c === p.tile ? 'on' : ''}" style="background:${c}" title="${n}" aria-label="${where} color: ${n}"></button>`).join('')}<input type="color" class="${mine ? 'on' : ''}" data-set="style.${tile}" value="${p.tile}" title="Any other color" aria-label="${where} color: any other"></div><label class="row" style="margin-top:8px"><span class="mut" style="font-size:13px">Grout</span><select data-set="style.${grout}" aria-label="${kind === 'floor' ? 'Floor grout' : 'Grout'}">${groutOpts(kind)}</select></label></div>`;
+}
+/* The same on the Surfaces tab */
+function tileTools(kind) {
+  const p = TL.tileOf(P.style, kind);
+  if (!p) return '';
+  const { tile, grout } = TL.KEYS[kind],
+    mine = !TL.COLORS.some((c) => c[0] === p.tile);
+  return (
+    usel(
+      'Color',
+      `data-set="style.${tile}"`,
+      TL.COLORS.map(([c, n]) => opt(c, n, p.tile)).join('') +
+        (mine ? opt(p.tile, TL.colorName(p.tile), p.tile) : ''),
+    ) + usel('Grout', `data-set="style.${grout}"`, groutOpts(kind))
+  );
+}
 function blank(name) {
   return {
     id: uid(),
@@ -1742,7 +1797,7 @@ const hingeKind = (i) =>
     ? ''
     : /blind/.test(i.type)
       ? 'blind'
-      : DTYPE[i.type] ||
+      : isCorner(i) ||
           (['base', 'basefull', 'wall', 'wallglass', 'tall'].includes(i.type) && i.w <= 22)
         ? 'hinge'
         : '';
@@ -2151,15 +2206,16 @@ function frontSVG(i) {
       R('l', 0, 0, w, h) +
       R('in', x, T, dw, h - T) +
       R('in', x + 2, T + 2, dw - 4, h - T - 4) +
-      (up
-        ? ''
-        : R(
+      /* the handle is on one of its two doors, at the end without hinges */
+      (!m === (i.hinge !== 'R')
+        ? R(
             'dk',
-            m ? dw - 1.5 : x + 1,
-            KN.knobY(KN.knobAt(i, 'top', h), T, h - T, 5, 3) - 2.5,
+            m ? 1 : x + dw - 1.6,
+            KN.knobY(KN.knobAt(i, up ? 'bot' : 'top', h), T, h - T, 5, 3) - 2.5,
             0.6,
             5,
-          ))
+          )
+        : '')
     );
   }
   if (DTYPE[t]) {
@@ -2349,16 +2405,12 @@ function wallsSVG(print, F) {
     /* walls are drawn as a thick line, and the floor covers its inner half */
     s += `<path d="${d}" fill="none" stroke="var(--wall)" stroke-width="${2 * T}" stroke-linejoin="miter"/><path d="M${poly(p)}Z" fill="var(--paper)"/>${print ? '' : `<clipPath id="flr"><path d="M${poly(p)}Z"/></clipPath><g clip-path="url(#flr)">${gridSVG().replace(/<defs>.*?<\/defs>/, '')}</g>`}`;
     for (const f of F)
-      if (f.open)
+      if (f.open && !freeRoom())
         s += `<path d="M${poly([f.a, f.b])}" stroke="var(--edge)" stroke-width="1.2" stroke-dasharray="6 4" fill="none"/>`;
   }
-  for (const p of G.wallFloors(P)) {
-    s += `<path d="M${poly(p)}Z" fill="var(--floor)"/>`;
-    p.forEach((q, k) => {
-      if (q.open)
-        s += `<path d="M${poly([q, p[(k + 1) % p.length]])}" stroke="var(--edge)" stroke-width="1.2" stroke-dasharray="6 4" fill="none"/>`;
-    });
-  }
+  /* a floor with an open side shows only in 3D: here it would look like walls that are not there */
+  for (const p of G.wallFloors(P))
+    if (!p.some((q) => q.open)) s += `<path d="M${poly(p)}Z" fill="var(--floor)"/>`;
   for (const w of P.walls)
     s += `<path d="M${poly(G.wallQuad(w, P.walls))}Z" fill="${w.h && w.h < R.h ? 'var(--half)' : 'var(--wall)'}"/>`;
   if (!simple())
@@ -2819,7 +2871,7 @@ function planSVG(print) {
       );
     const tx = nl
       ? ''
-      : `<g transform="translate(${cx} ${cy})${vert ? ' rotate(-90)' : ''}"><text text-anchor="middle" y="${n ? 0 : fs * 0.35}" style="font-size:${fs}px;font-weight:600">${esc(lab)}</text>${n ? `<text text-anchor="middle" y="${fs * 0.95}" style="font-size:${fs * 0.8}px;fill:var(--blue)">${n}</text>` : ''}</g>`;
+      : `<g transform="translate(${cx} ${cy})${vert ? ' rotate(-90)' : ''}"><text text-anchor="middle" y="${n ? 0 : fs * 0.35}" style="font-size:${fs}px;font-weight:600">${esc(lab)}</text>${n ? `<text text-anchor="middle" y="${fs * 0.95}" style="font-size:${fs * 0.8}px;fill:var(--no,var(--blue))">${n}</text>` : ''}</g>`;
     if (i.type !== 'top' && P.opts.counter) {
       /* only the Surfaces tab selects countertops; elsewhere a click goes to the cabinet */
       const c = counterPoly(i),
@@ -2831,7 +2883,7 @@ function planSVG(print) {
       g += `<rect class="ac" x="${-a.w / 2}" y="${i.d / 2 - 1 - a.d}" width="${a.w}" height="${a.d}"/>`;
     if (ui.over === i.id && !print)
       g += `<rect class="over" x="${-w}" y="${-d}" width="${i.w}" height="${i.d}"/>`;
-    s += `<g class="it ${two && isCab(i) ? 'tone' : ''} ${l === 'open' ? 'open' : up ? 'upper' : ''} ${i.src === 'app' ? 'app' : ''} ${i.type === 'top' || i.type === 'fall' ? 'top' : ''} ${bad.has(i.id) ? 'bad' : ''} ${isSel(i.id) && !print ? 'sel' : ''} ${off ? 'off' : ''}" data-id="${i.id}" ${i === ui.ghost ? 'style="opacity:.6;pointer-events:none"' : ''}><g ${two && isCab(i) ? tone(i) : ''} transform="translate(${i.x} ${i.y}) rotate(${i.rot})">${g}</g>${tx}</g>`;
+    s += `<g class="it ${two && isCab(i) ? 'tone' : ''} ${l === 'base' ? '' : l} ${i.src === 'app' ? 'app' : ''} ${i.type === 'top' || i.type === 'fall' ? 'top' : ''} ${bad.has(i.id) ? 'bad' : ''} ${isSel(i.id) && !print ? 'sel' : ''} ${off ? 'off' : ''}" data-id="${i.id}" ${i === ui.ghost ? 'style="opacity:.6;pointer-events:none"' : ''}><g ${two && isCab(i) ? tone(i) : ''} transform="translate(${i.x} ${i.y}) rotate(${i.rot})">${g}</g>${tx}</g>`;
   }
   const up = ui.layer === 'upper' && !print,
     /* walls inside the room have their dimensions where countertops can be */
@@ -2852,20 +2904,20 @@ function planSVG(print) {
           ? openRuns(f, F)
           : [];
     if (f.wall) {
-      if (f.key.endsWith(':a') || r.length) {
-        const segs = r.length ? r : [[0, f.len]];
-        s += dimsOn(f, segs, t + 4);
-        keep(f, segs, t + 4);
-      }
+      /* all sizes of an outside wall are behind it: what stands there, and further out its length */
+      const room = G.roomSide(P, f, F),
+        rows = r.length ? [r] : [];
+      if (room ? room === f && r.length !== 1 : !r.length && f.key.endsWith(':a'))
+        rows.push([[0, f.len]]);
+      rows.forEach((segs, k) => {
+        s += dimsOn(f, segs, t + 4 + 9 * k);
+        keep(f, segs, t + 4 + 9 * k);
+      });
       continue;
     }
     if (f.open) {
-      /* the wall that stands here has its own size */
-      if (
-        freeRoom() &&
-        P.walls.some((w) => G.segDist({ x: w.ax, y: w.ay }, { x: w.bx, y: w.by }, ...f.c) < w.t)
-      )
-        continue;
+      /* where no wall stands there is nothing to measure */
+      if (freeRoom()) continue;
       s += dimsOn(f, [[0, f.len]], 5);
       continue;
     }
@@ -2937,11 +2989,13 @@ function elevSVG(f) {
     c = '',
     m = '',
     o = '';
+  /* a click on the code is a click on the cabinet below it */
   const t = (i) =>
-    `<text text-anchor="middle" x="${u(i)}" y="${H - i.z - i.h / 2 + 1.5}" style="font-size:${Math.min(4.6, (wide(i) - 1) / (i.code.length * 0.62))}px;font-weight:600;paint-order:stroke;stroke:var(--draw);stroke-width:1.4px">${esc(i.code)}</text>` +
+    `<g style="pointer-events:none"><text text-anchor="middle" x="${u(i)}" y="${H - i.z - i.h / 2 + 1.5}" style="font-size:${Math.min(4.6, (wide(i) - 1) / (i.code.length * 0.62))}px;font-weight:600;paint-order:stroke;stroke:var(--draw);stroke-width:1.4px">${esc(i.code)}</text>` +
     (num.get(i.id)
       ? `<text text-anchor="middle" x="${u(i)}" y="${H - i.z - i.h / 2 + 5.6}" style="font-size:3.6px;fill:var(--blue);paint-order:stroke;stroke:var(--draw);stroke-width:1.2px">${num.get(i.id)}</text>`
-      : '');
+      : '') +
+    '</g>';
   const g = (i, w, x) =>
     `<g class="it ${two && isCab(i) ? 'tone' : ''} ${isSel(i.id) ? 'sel' : ''}" data-id="${i.id}" style="cursor:pointer" transform="translate(${u(i) - w / 2} ${H - i.z - i.h})">${two && isCab(i) ? `<g ${tone(i)}>${x}</g>` : x}</g>`;
   if (P.style.splash === B.STRIP)
@@ -3080,6 +3134,12 @@ export const K = {
   barTops,
   returnSide: (i) => returnSide(i, P.items),
   knobAt: KN.knobAt,
+  /* a click on item id, or on nothing; add: with Ctrl or Shift */
+  pick(id, add) {
+    if (!add) pick(id ? [id] : []);
+    else if (id) pick(GR.toggled(selIds(), id));
+  },
+  selIds: () => selIds(),
   fallJoint,
   autoCrowns,
   splash,
@@ -3400,12 +3460,14 @@ function ribbonHTML() {
       grp(
         'Backsplash tile',
         usel('Tile', 'data-set="style.splash"', mat('splash')) +
+          tileTools('splash') +
           tb('photo', 'From photo', 'photo', { v: 'splash' }) +
           own('splash'),
       ) +
       grp(
         'Flooring',
         usel('Floor', 'data-set="style.floor"', mat('floor')) +
+          tileTools('floor') +
           tb('photo', 'From photo', 'photo', { v: 'floor' }) +
           own('floor'),
       ),
@@ -3545,7 +3607,7 @@ function renderMain() {
   if (ui.view !== '3d') K.view?.detach();
   if (ui.view === 'plan') {
     if (!$('#svg[data-k=plan]'))
-      m.innerHTML = `<svg id="svg" data-k="plan"></svg><div class="float tl" id="lay"></div><div class="float tr"><button data-act="fit" title="Or press the mouse wheel twice">${L('Sığdır', 'Fit')}</button></div><div class="float bl" id="hint"></div><div class="float bc" id="draw"></div>`;
+      m.innerHTML = `<svg id="svg" data-k="plan"></svg><div class="float tl" id="lay"></div><div class="float tr"><button data-act="fit" title="Or press the mouse wheel twice">${L('Sığdır', 'Fit')}</button></div><div class="float bl" id="hint"></div><div class="float bc" id="draw"></div><div class="float" id="key" role="group" aria-label="Colors on the plan"></div>`;
     renderDraw();
     $('#lay').innerHTML = [
       ['all', L('Hepsi', 'All')],
@@ -3583,7 +3645,10 @@ function renderMain() {
         )
         .join(
           '',
-        )}</div><div class="float tr"><button data-act="viewadd">Save this view</button><button data-act="shot">${L('Resmi indir', 'Download picture')}</button></div><div class="float bl">${L('Sol tuş: çevir. Sağ tuş: kaydır. Tekerlek: yaklaş. Dolaba tıkla: seç.', 'Left drag: orbit. Right drag: pan. Wheel: zoom. Click a cabinet: select.')}</div>`;
+        )}<button data-act="ceil" title="Show or hide the ceiling">Ceiling</button></div><div class="float tr"><button data-act="viewadd">Save this view</button><button data-act="shot">${L('Resmi indir', 'Download picture')}</button></div><div class="float bl">${L('Sol tuş: çevir. Sağ tuş: kaydır. Tekerlek: yaklaş. Dolaba tıkla: seç.', 'Left drag: orbit. Right drag: pan. Wheel: zoom. Click a cabinet: select.')}</div>`;
+    const roof = $('#main [data-act=ceil]');
+    roof.classList.toggle('on', P.opts.ceil !== false);
+    roof.setAttribute('aria-pressed', P.opts.ceil !== false);
     renderViews();
     if (K.view) K.view.attach($('#gl'));
     else
@@ -3798,6 +3863,30 @@ const tidyOutside = () => {
     if (m.kind === 'view' && !texts.some((t) => t.includes(`"u:${m.id}"`)))
       removeMaterial(m.id).catch(() => {});
 };
+/* What the colours of the plan mean: only what stands on it */
+function planKey() {
+  const kinds = new Set(
+    P.items.map((i) => {
+      const l = layerOf(i);
+      if (M.isMold(i)) return 'mold';
+      if (i.type === 'top' || i.type === 'fall') return 'top';
+      return l === 'open' || i.src !== 'app' ? l : 'app';
+    }),
+  );
+  if (P.opts.counter && P.items.some((i) => counterPoly(i))) kinds.add('top');
+  return [
+    ['base', 'Base cabinets'],
+    ['upper', 'Wall cabinets'],
+    ['tall', 'Tall cabinets'],
+    ['app', 'Appliances'],
+    ['top', 'Countertop'],
+    ['mold', 'Moldings'],
+    ['open', 'Windows and doors'],
+  ]
+    .filter(([k]) => kinds.has(k))
+    .map(([k, l]) => `<span><i class="${k}"></i>${l}</span>`)
+    .join('');
+}
 function drawPlan() {
   const s = $('#svg[data-k=plan]');
   if (!s) return;
@@ -3808,6 +3897,7 @@ function drawPlan() {
   ui.px = Math.max(v.w / (s.clientWidth || 800), v.h / (s.clientHeight || 600));
   s.classList.toggle('placing', !!ui.placing || !!ui.tool);
   s.innerHTML = planSVG();
+  $('#key').innerHTML = planKey();
   const T = ui.tool;
   $('#hint').textContent = T
     ? {
@@ -3936,17 +4026,18 @@ function renderProps() {
     .map(([k]) => {
       const o = styles(k),
         cur = styleOf(k);
-      return `<div><div style="font-size:13px;margin-bottom:5px"><span class="mut">${pair(STYLE_L[k])}:</span> ${esc(pair(cur[1]))}</div>${o[0][2] ? `<div class="sw">${o.map((x) => `<button data-act="style" data-k="${k}" data-v="${x[0]}" class="${x === cur || x[0] === cur[0] ? 'on' : ''}" style="background:${x[2]}" title="${esc(pair(x[1]))}" aria-label="${esc(pair(x[1]))}"></button>`).join('')}</div>` : `<select data-set="style.${k}" aria-label="${pair(STYLE_L[k])}">${o.map((x) => opt(x[0], pair(x[1]), cur[0])).join('')}</select>`}</div>`;
+      return `<div><div style="font-size:13px;margin-bottom:5px"><span class="mut">${pair(STYLE_L[k])}:</span> ${esc(pair(cur[1]))}</div>${o[0][2] ? `<div class="sw">${o.map((x) => `<button data-act="style" data-k="${k}" data-v="${x[0]}" class="${x === cur || x[0] === cur[0] ? 'on' : ''}" style="background:${TL.PATTERNS[k]?.[x[0]] ? tilePic(k, x[0]) : x[2]}" title="${esc(pair(x[1]))}" aria-label="${esc(pair(x[1]))}"></button>`).join('')}</div>` : `<select data-set="style.${k}" aria-label="${pair(STYLE_L[k])}">${o.map((x) => opt(x[0], pair(x[1]), cur[0])).join('')}</select>`}</div>${TL.PATTERNS[k] ? tileRows(k) : ''}`;
     })
     .join('')}</div></section>
   <section><h3>${L('Otomatik ekle', 'Add automatically')}</h3><div style="display:grid;gap:8px">${[
     ['counter', L('Tezgâh', 'Countertop')],
     ['toe', L('Süpürgelik', 'Toe kick')],
     ['crown', L('Taç profil', 'Crown molding')],
+    ['ceil', 'Ceiling in 3D'],
   ]
     .map(
       ([k, l]) =>
-        `<label class="row"><input type="checkbox" data-set="opts.${k}" data-k="bool" ${P.opts[k] ? 'checked' : ''}>${l}</label>`,
+        `<label class="row"><input type="checkbox" data-set="opts.${k}" data-k="bool" ${P.opts[k] || (k === 'ceil' && P.opts.ceil !== false) ? 'checked' : ''}>${l}</label>`,
     )
     .join('')}</div></section>`;
     /* first when there is something to do or to know */
@@ -4410,8 +4501,11 @@ const edgeText = () => {
 const counterText = (c) =>
     c.sqft.toFixed(1) + ' sq ft' + (c.low ? ', with 4" backsplash' : '') + edgeText(),
   /* a photo that is gone is drawn as plain tile */
-  tileText = (c) =>
-    `${styleOf('splash')[0] === 'none' ? 'Tile' : pair(styleOf('splash')[1])} backsplash, ${c.tileSqft.toFixed(1)} sq ft`;
+  tileText = (c) => {
+    const t = TL.tileOf(P.style, 'splash'),
+      name = styleOf('splash')[0] === 'none' ? 'Tile' : pair(styleOf('splash')[1]);
+    return `${t?.own ? `${TL.colorName(t.tile)} ${name.toLowerCase()}` : name} backsplash, ${c.tileSqft.toFixed(1)} sq ft`;
+  };
 function rowsHTML(c, pub) {
   /* a column for the door style, only when there is something to tell apart */
   const two = c.styles.length > 1,
@@ -6008,6 +6102,10 @@ const ACT = {
   cam(b) {
     K.view?.camera(b.dataset.v);
   },
+  ceil() {
+    P.opts.ceil = P.opts.ceil === false;
+    commit();
+  },
   viewadd() {
     if (ui.view !== '3d' || !K.view) return;
     const v = { id: uid(), name: nextName(P.views || []), ...K.view.getView(), quote: true };
@@ -7144,7 +7242,9 @@ document.addEventListener('pointerdown', (e) => {
     ui.wsel = ui.nsel = null;
     ui.tsel = e.target.closest('[data-top]')?.dataset.top ?? null;
     const g = e.target.closest('[data-id]');
-    ui.sel = g && !ui.tsel ? g.dataset.id : null;
+    if (g && e.button === 0 && (e.shiftKey || e.ctrlKey || e.metaKey))
+      pick(GR.toggled(selIds(), g.dataset.id));
+    else pick(g && !ui.tsel ? [g.dataset.id] : []);
     if (e.button === 2 && sel() && M.isMold(sel())) ui.grip = ui.sel;
     renderMain();
     renderProps();

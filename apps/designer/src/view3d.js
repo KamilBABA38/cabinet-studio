@@ -6,8 +6,9 @@ import { loadImage, pattern, repeat } from './materials.js';
 import * as OUT from './outside.js';
 import * as MOL from './moldings.js';
 import { knobY } from './knobs.js';
+import { chance, tileOf } from './tiles.js';
 import { returnBoards } from './returnpanel.js';
-import { edgeProfile, edgeStrips } from './edges.js';
+import { edgeProfile, edgeSides, edgeStrips } from './edges.js';
 import { BOARD, pins, reach, side } from './dovetail.js';
 import { fbm, noise } from './noise.js';
 import { cameraOf, pictureFov } from './views.js';
@@ -361,72 +362,71 @@ function THREEv() {
         };
       })(),
     );
-  /* tiles: colour, relief and gloss from one layout. nx,ny tiles per repeat, off = brick offset, gr = grout, all in repeat units */
-  function tiles(key, n, { nx, ny, off, gr, base, grout, rough, tilt, vary, wob }) {
-    return memo('tiles' + key, () => {
-      let q = 4242;
-      const r = () => (q = (q * 16807) % 2147483647) / 2147483647,
-        T2 = Array.from({ length: nx * ny }, () => [
-          (r() - 0.5) * tilt,
-          (r() - 0.5) * tilt,
-          (r() - 0.5) * vary,
-        ]),
-        b = rgb(base),
-        c = rgb(grout),
-        W = fbm(6, 2, 7),
-        W2 = fbm(6, 2, 17),
-        be = gr * 1.3;
-      const at = (u, v) => {
-        const Y = v * ny,
-          j = Math.floor(Y),
-          X = u * nx + (j % 2 ? off : 0),
-          i = Math.floor(X),
-          fx = (X - i) / nx,
-          fy = (Y - j) / ny,
-          w = 1 / nx,
-          h = 1 / ny;
-        return [
-          T2[j * nx + (((i % nx) + nx) % nx)],
-          Math.min(fx, w - fx),
-          Math.min(fy, h - fy),
-          fx < w / 2 ? -1 : 1,
-          fy < h / 2 ? -1 : 1,
-        ];
-      };
-      return {
-        map: px(n, (u, v, o) => {
-          const [t, x, y] = at(u, v),
-            k = ss(gr * 0.4, gr * 0.62, Math.min(x, y)),
-            l = 1 + t[2] + (k && W(u, v) * vary * 0.5);
-          for (let i = 0; i < 3; i++) o[i] = c[i] + (b[i] * l - c[i]) * k;
+  /* Tiles: colour, relief and gloss from one pattern of tiles.js, as tileOf() gives it. The relief of
+     every pattern is kept; of the colours only the last ones of each slot ('splash', 'floor'). */
+  const tinted = {};
+  function tiles(slot, n, p) {
+    const [w, h] = p.size,
+      o = [0, 0, 0, 0, 0],
+      /* chance values of the tile that was looked at last */
+      t = [0, 0, 0],
+      gr = p.joint,
+      at = (u, v) => {
+        const [x, y] = o;
+        p.at(u * w, v * h, o);
+        if (x !== o[0] || y !== o[1])
+          for (let k = 0; k < 3; k++) t[k] = chance(p, o[0], o[1], k) - 0.5;
+      },
+      relief = memo('tiles' + slot + p.id, () => {
+        const W = fbm(6, 2, 7),
+          W2 = fbm(6, 2, 17),
+          be = gr * 1.3;
+        return {
+          normalMap: raw(
+            px(n, (u, v, c) => {
+              at(u, v);
+              let a = 0,
+                e = 0;
+              if (o[2] > gr * 0.5) {
+                const ed = 0.75 * (1 - ss(gr * 0.5, gr * 0.5 + be, o[2]));
+                a = t[0] * p.tilt + W(u, v) * p.wob + o[3] * ed;
+                e = t[1] * p.tilt + W2(u, v) * p.wob - o[4] * ed;
+              }
+              const l = 1 / Math.hypot(a, e, 1);
+              c[0] = 127.5 + 127.5 * a * l;
+              c[1] = 127.5 + 127.5 * e * l;
+              c[2] = 127.5 + 127.5 * l;
+            }),
+          ),
+          roughnessMap: raw(
+            px(n >> 1, (u, v, c) => {
+              at(u, v);
+              c[0] = 255;
+              c[1] = 255 * (o[2] > gr * 0.5 ? p.rough : 0.92);
+              c[2] = 0;
+            }),
+          ),
+        };
+      }),
+      k = [p.id, p.tile, p.grout].join();
+    if (tinted[slot]?.k !== k) {
+      const W = fbm(6, 2, 7),
+        own = rgb(p.tile),
+        other = p.two ? rgb(p.other) : own,
+        joint = rgb(p.grout);
+      tinted[slot]?.map.dispose();
+      tinted[slot] = {
+        k,
+        map: px(n, (u, v, c) => {
+          at(u, v);
+          const s = ss(gr * 0.4, gr * 0.62, o[2]),
+            l = 1 + t[2] * p.vary + (s && W(u, v) * p.vary * 0.5),
+            b = p.two && Math.round((o[0] + o[1]) / p.two) % 2 ? other : own;
+          for (let i = 0; i < 3; i++) c[i] = joint[i] + (b[i] * l - joint[i]) * s;
         }),
-        normalMap: raw(
-          px(n, (u, v, o) => {
-            const [t, x, y, sx, sy] = at(u, v),
-              m = Math.min(x, y);
-            let a = 0,
-              e = 0;
-            if (m > gr * 0.5) {
-              const ed = 1 - ss(gr * 0.5, gr * 0.5 + be, m);
-              a = t[0] + W(u, v) * wob + (x < y ? sx * ed * 0.75 : 0);
-              e = t[1] + W2(u, v) * wob + (x < y ? 0 : -sy * ed * 0.75);
-            }
-            const l = 1 / Math.hypot(a, e, 1);
-            o[0] = 127.5 + 127.5 * a * l;
-            o[1] = 127.5 + 127.5 * e * l;
-            o[2] = 127.5 + 127.5 * l;
-          }),
-        ),
-        roughnessMap: raw(
-          px(n >> 1, (u, v, o) => {
-            const [, x, y] = at(u, v);
-            o[0] = 255;
-            o[1] = 255 * (Math.min(x, y) > gr * 0.5 ? rough : 0.92);
-            o[2] = 0;
-          }),
-        ),
       };
-    });
+    }
+    return M({ map: tinted[slot].map, ...relief, roughness: 1 }, p.size);
   }
   /* fine streaks of brushed metal, and the light texture a paint roller leaves */
   const brushed = () =>
@@ -598,25 +598,6 @@ function THREEv() {
     const FL = {
       oak: () => plank('#ab9071', 0.4, 0.8),
       dark: () => plank('#5d4230', 0.36, 0.95),
-      tile: () =>
-        M(
-          {
-            ...tiles('floor', 1536, {
-              nx: 2,
-              ny: 2,
-              off: 0,
-              gr: 0.0042,
-              base: '#d3d1cb',
-              grout: '#a9a7a1',
-              rough: 0.24,
-              tilt: 0.004,
-              vary: 0.03,
-              wob: 0.002,
-            }),
-            roughness: 1,
-          },
-          [48, 48],
-        ),
       concrete: () =>
         M(
           {
@@ -632,7 +613,8 @@ function THREEv() {
           [79, 79],
         ),
     };
-    const fl = own(st.floor, 0.4) || (FL[st.floor] || FL.oak)();
+    const ft = tileOf(st, 'floor'),
+      fl = own(st.floor, 0.4) || (ft ? tiles('floor', 1536, ft) : (FL[st.floor] || FL.oak)());
     mats = {
       k,
       more: {},
@@ -649,23 +631,10 @@ function THREEv() {
         },
         [14, 14],
       ),
-      sub: M(
-        {
-          ...tiles('subway', 1536, {
-            nx: 4,
-            ny: 8,
-            off: 0.5,
-            gr: 0.0062,
-            base: '#f1f0eb',
-            grout: '#cfcdc7',
-            rough: 0.07,
-            tilt: 0.022,
-            vary: 0.035,
-            wob: 0.012,
-          }),
-          roughness: 1,
-        },
-        [24, 24],
+      sub: tiles(
+        'splash',
+        1536,
+        tileOf(st, 'splash') || tileOf({ ...st, splash: 'subway' }, 'splash'),
       ),
       hnd: M({
         color: { black: '#141517', brass: '#b98f45', nickel: '#c3c5c7', none: '#888' }[st.handle],
@@ -1141,7 +1110,7 @@ function THREEv() {
     }
     return r;
   };
-  function slab(g, m, p, holes, yTop, th, wu, open, edge = 'eased') {
+  function slab(g, m, p, holes, yTop, th, wu, open, edge = 'eased', cut = false) {
     const ar = p.reduce((a, q, i) => {
       const n = p[(i + 1) % p.length];
       return a + q[0] * n[1] - n[0] * q[1];
@@ -1149,14 +1118,8 @@ function THREEv() {
     if (ar < 0) p = [...p].reverse();
     const shape = edge === 'eased' ? null : edgeProfile(edge, th),
       e = 0.13,
-      N = p.length,
-      E = p.map((a, i) => {
-        const b = p[(i + 1) % N],
-          l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1,
-          n = [(b[1] - a[1]) / l, (a[0] - b[0]) / l],
-          c = [(a[0] + b[0]) / 2 + n[0] * 0.5, (a[1] + b[1]) / 2 + n[1] * 0.5];
-        return { a, b, n, o: open(wu(...c)) ? e : 0 };
-      });
+      E = edgeSides(p, (x, y) => open(wu(x, y)), cut).map((q) => ({ ...q, o: q.open ? e : 0 })),
+      N = E.length;
     /* the outline with its open sides moved in by o */
     const ring = (o) =>
       E.map((f, i) => {
@@ -1201,7 +1164,7 @@ function THREEv() {
       pt(...d, n2);
     };
     cap(inn, yTop, true);
-    cap(rings ? rings.at(-1) : p, yTop - th, false);
+    cap(p, yTop - th, false);
     if (rings)
       for (const { k, n, m } of edgeStrips(shape))
         E.forEach((f, i) => {
@@ -1473,8 +1436,10 @@ function THREEv() {
         bx(g, C.toe, w, toe, a - 3, 0, toe / 2, -d / 2 + (a - 3) / 2);
         bx(g, C.toe, a - 3, toe, d - a, -w / 2 + (a - 3) / 2, toe / 2, a / 2);
       }
-      /* its two doors are one: they fold out together around the right end */
-      const f0 = { x: F, w: n - F, hinge: 'R' };
+      /* its two doors are one: they fold out together around the end with the hinges, and the handle is
+         at the other end */
+      const lh = i.hinge !== 'R',
+        f0 = { x: lh ? 0 : F, w: n - F, hinge: lh ? 'L' : 'R' };
       let f1 = face(-w / 2 + l, 0, -d / 2 + a),
         f2 = face(-w / 2 + a, 0, d / 2, Math.PI / 2);
       if (i.open) {
@@ -1485,21 +1450,21 @@ function THREEv() {
         }
         bx(f1, C.cab, STILE, H, 0.77, n - STILE / 2, y0 + H / 2, -0.37);
         bx(f2, C.cab, STILE, H, 0.77, STILE / 2, y0 + H / 2, -0.37);
-        const q = hinged(f1, f0, i.open),
+        const q = hinged(lh ? f2 : f1, f0, i.open),
           fold = new T.Group(),
           k = new T.Group();
         /* the second one folds towards the first, as far as its handle lets it */
-        fold.position.set(0, 0, F);
-        fold.rotation.y = (Math.min(55, i.open * 0.6) * Math.PI) / 180;
-        k.position.set(a - l, 0, d - a - F);
-        k.rotation.y = Math.PI / 2;
+        fold.position.set(lh ? n : 0, 0, F);
+        fold.rotation.y = ((lh ? -1 : 1) * Math.min(55, i.open * 0.6) * Math.PI) / 180;
+        k.position.set(...(lh ? [F, 0, 0] : [a - l, 0, d - a - F]));
+        k.rotation.y = ((lh ? -1 : 1) * Math.PI) / 2;
         fold.add(k);
         q.add(fold);
-        f1 = q;
-        f2 = k;
+        [f1, f2] = lh ? [k, q] : [q, k];
       }
-      front(f1, { k: 'door', x: F, y: y0, w: n - F, h: H, hinge: 'R', hp }, C);
-      front(f2, { k: 'blankx', x: 0, y: y0, w: n - F, h: H, hinge: 'L', hp }, C);
+      const leaf = { y: y0, w: n - F, h: H, hinge: f0.hinge, hp };
+      front(f1, { ...leaf, k: lh ? 'door' : 'blankx', x: F }, C);
+      front(f2, { ...leaf, k: lh ? 'blankx' : 'door', x: 0 }, C);
       return g;
     }
     if (K.DTYPE[t]) {
@@ -1993,7 +1958,11 @@ function THREEv() {
       ([X, Y]) => {
         return (
           GEO.inRoom(K.P.room, X, Y, 0.3) &&
-          !F.some((f) => f.wall && Math.abs(GEO.off(f, X, Y)) < 0.3 && onFace(f, X, Y)) &&
+          /* in a wall, or right at it */
+          !F.some((f) => {
+            const o = GEO.off(f, X, Y);
+            return f.wall && o < 0.3 && o > -f.t && onFace(f, X, Y);
+          }) &&
           ![...K.P.items, ...K.barTops()].some((q) => {
             /* the mitre with a waterfall is flat */
             if (q.type === 'fall') return K.fallJoint(q) && inPoly(fallQuad(q), X, Y);
@@ -2011,6 +1980,7 @@ function THREEv() {
         );
       },
       K.edgeOf(i),
+      true,
     );
   }
   /* A waterfall side. Where it meets a countertop both are cut at 45 degrees, and the pattern of the stone
@@ -2337,13 +2307,18 @@ function THREEv() {
         w = p.b - p.a,
         h = p.y1 - p.y0,
         mid = (p.a + p.b) / 2 - L2,
-        pg = new T.PlaneGeometry(w, h),
+        /* the stone of the countertop is as thick here as there; tile is thin */
+        deep = mt === mats.cnt ? SPL.stripThick(K.topThick()) : 0,
+        pg = deep ? new T.BoxGeometry(w, h, deep) : new T.PlaneGeometry(w, h),
         uv = pg.attributes.uv,
         ps = pg.attributes.position;
-      for (let n = 0; n < 4; n++)
-        uv.setXY(n, (ps.getX(n) + mid + 500) / S[0], (ps.getY(n) + h / 2) / S[1]);
+      /* the pattern goes on around the corners of the slab */
+      for (let n = 0; n < uv.count; n++) {
+        const back = deep / 2 - ps.getZ(n);
+        uv.setXY(n, (ps.getX(n) + mid + 500 - back) / S[0], (ps.getY(n) + h / 2 + back) / S[1]);
+      }
       const e = new T.Mesh(pg, mt);
-      e.position.set(mid, p.y0 + h / 2, 0.35);
+      e.position.set(mid, p.y0 + h / 2, deep ? deep / 2 : 0.35);
       e.receiveShadow = true;
       g.add(e);
     }
@@ -2439,10 +2414,11 @@ function THREEv() {
         o = o.parent;
       }
       const id = o ? o.userData.id : null;
-      K.ui.sel = id;
+      K.pick(id, e.ctrlKey || e.shiftKey || e.metaKey);
       window.dispatchEvent(
         new CustomEvent('kdsel', { detail: { id, front, point: h?.point.toArray() } }),
       );
+      draw();
     });
   }
   /* A flat shape in the outline of the room */
@@ -2538,6 +2514,11 @@ function THREEv() {
     cg.rotateX(Math.PI / 2);
     ceil = R.pts ? plate(mats.ceil, false) : new T.Mesh(cg, mats.ceil);
     ceil.position.set(R.pts ? 0 : R.w / 2, R.h, R.pts ? 0 : R.d / 2);
+    for (const q of floors) {
+      const e = plate(mats.ceil, false, q);
+      e.position.set(-ceil.position.x, 0, -ceil.position.z);
+      ceil.add(e);
+    }
     root.add(ceil);
     splash = K.splash();
     strips =
@@ -2611,6 +2592,8 @@ function THREEv() {
     const n = Math.hypot(x, y);
     return n < 1 ? [0.6, 0.8] : [x / n, y / n];
   }
+  /* the user can take the ceiling away */
+  const roofed = () => K.P.opts.ceil !== false;
   function sync(c0 = cam) {
     const p = c0.position,
       R = K.P.room;
@@ -2621,12 +2604,47 @@ function THREEv() {
       w.visible = inner || within || (p.x - c[0]) * n[0] + (p.z - c[1]) * n[1] > -0.5;
     }
     aim(c0);
-    ceil.visible = p.y < R.h && (R.pts ? within : walls.every((w) => w.visible));
+    /* like the walls: not when it stands between the camera and the room */
+    ceil.visible = roofed() && p.y < R.h;
   }
+  /* Outlines around the items when several are selected. Only draw() shows them, so they are never in a
+     saved picture or a photo. */
+  let marks = null,
+    markMat = null,
+    marked = '';
+  function outlines() {
+    const ids = K.selIds(),
+      key = ids.length < 2 ? '' : ids.join() + built;
+    if (marks) marks.visible = true;
+    if (key === marked) return;
+    marked = key;
+    if (marks) {
+      scene.remove(marks);
+      marks.traverse((o) => o.geometry?.dispose());
+      marks = null;
+    }
+    if (!key) return;
+    markMat ??= new T.LineBasicMaterial({ color: '#2f6bff', depthTest: false, transparent: true });
+    marks = new T.Group();
+    for (const i of K.P.items) {
+      if (!ids.includes(i.id)) continue;
+      const box = new T.BoxGeometry(i.w + 0.5, i.h + 0.5, i.d + 0.5),
+        e = new T.LineSegments(new T.EdgesGeometry(box), markMat);
+      box.dispose();
+      e.position.set(i.x, i.z + i.h / 2, i.y);
+      e.rotation.y = (-i.rot * Math.PI) / 180;
+      e.renderOrder = 9;
+      marks.add(e);
+    }
+    scene.add(marks);
+  }
+
   function draw() {
     if (!root) return;
     sync();
+    outlines();
     rnd.render(scene, cam);
+    if (marks) marks.visible = false;
   }
   function setCam(k) {
     const R = K.P.room,
@@ -3611,7 +3629,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
   /* Everything in the room for this photo: added objects, lamps and which walls are left out */
   async function setting(o, c, night) {
     cam2 = [c.position.x, c.position.z];
-    const inside = c.position.y < K.P.room.h && GEO.inRoom(K.P.room, cam2[0], cam2[1]),
+    const inside = roofed() && c.position.y < K.P.room.h && GEO.inRoom(K.P.room, cam2[0], cam2[1]),
       key = JSON.stringify([built, o.decor, o.decor && !!o.plants, o.decor && cam2]),
       hdr = skyMap();
     if (stages.key !== key) stages = { key, g: o.decor ? await props(o.plants) : null };
