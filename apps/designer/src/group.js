@@ -42,9 +42,12 @@ export function inBox(quads, a, b) {
 /* Copies with new ids. A molding that follows cabinets follows their copies; when none of its
    cabinets is copied, it is not copied either. */
 export function copies(items, newId) {
-  const ids = new Map(items.map((i) => [i.id, newId()]));
+  const ids = new Map(items.map((i) => [i.id, newId()])),
+    joins = new Map();
   return items.flatMap((i) => {
     const n = { ...i, id: ids.get(i.id) };
+    /* copies of connected countertops are connected to each other, not to the originals */
+    if (i.join) n.join = joins.get(i.join) ?? joins.set(i.join, newId()).get(i.join);
     if (!i.on) return [n];
     n.on = i.on.flatMap((key) => {
       const k = key.lastIndexOf(':'),

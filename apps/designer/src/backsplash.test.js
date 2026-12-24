@@ -118,6 +118,16 @@ describe('tile', () => {
     expect(4140 / 144).toBe(28.75);
   });
 
+  it('goes on behind the stone between two connected countertops', () => {
+    const gap = top(48, 12.75, 24, 25.5);
+    expect(area('subway', [base(0), base(60), { ...gap, fill: true }])).toBeCloseTo(
+      (96 * 18) / 144,
+    );
+    /* a separate piece over nothing has none, as before */
+    expect(area('subway', [base(0), base(60), gap])).toBeCloseTo((72 * 18) / 144);
+    expect(area('4in', [base(0), base(60), { ...gap, fill: true }])).toBeCloseTo((96 * 4) / 144);
+  });
+
   it('leaves out windows and doors with their casing', () => {
     /* a 30" window with its sill at 44": 36" wide with casing, tile up to 42.8" */
     expect(area('subway', [base(0, 60), windowAt(30, 30, 44)])).toBeCloseTo(

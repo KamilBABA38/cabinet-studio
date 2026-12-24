@@ -1,6 +1,7 @@
 import * as B from './backsplash.js';
 import { addProjects, isBackup, losesWork, makeBackup } from './backup.js';
 import * as C from './clearance.js';
+import * as CN from './connect.js';
 import * as G from './geometry.js';
 import * as GR from './group.js';
 import { box, ext, sameRot, toWorld } from './geometry.js';
@@ -806,6 +807,7 @@ function stayPut(list) {
 function commit() {
   followWalls();
   followMolds();
+  tidyJoins();
   pickLeft();
   const s = JSON.stringify(P);
   if (s !== snap0) {
@@ -1598,7 +1600,7 @@ function topEnds() {
 /* Those with room for a waterfall. skip: ids of items that do not count */
 function freeEnds(skip = []) {
   const E = topEnds(),
-    tops = [...P.items, ...barTops()].filter(
+    tops = [...P.items, ...extraTops()].filter(
       (i) => (i.type === 'top' || P.opts.counter) && counterPoly(i),
     ),
     taken = blockedAt(1, 30, skip);
@@ -1644,6 +1646,7 @@ function fallAt(i, x, y, skip) {
 /* Height of the finished work surface */
 const workTop = (i) => (i.type === 'top' ? topOf(i) : topOf(i) + topThick());
 function counterPoly(i) {
+  if (i.poly) return i.poly;
   if (i.type === 'top')
     return [
       [-i.w / 2, -i.d / 2],
@@ -1684,6 +1687,227 @@ function counterPoly(i) {
     [-w - h.l, d + o],
   ];
 }
+/* ----- Connected countertops ----- */
+/* i.join: the name of the group of countertops that the user made one piece. Which cabinets are in it,
+   and the stone in the gap between them, follow from where they stand (connect.js). */
+/* Every countertop piece as it lies on the cabinets: a corner or a piece of its own, or all cabinets
+   in line under it */
+function topRows() {
+  const out = [],
+    done = new Set();
+  for (const i of [...P.items, ...barTops()]) {
+    if (done.has(i) || !(i.type === 'top' || P.opts.counter) || !counterPoly(i)) continue;
+    const T = topRun(i),
+      items = T?.items || [i];
+    for (const q of items) done.add(q);
+    out.push({ i, T, items });
+  }
+  return out;
+}
+/* The same in the form that connect.js takes */
+function asRow({ i, items }) {
+  const own = i.type === 'top';
+  return {
+    list: items,
+    top: workTop(i),
+    th: own ? i.h : topThick(),
+    items: items.map((q) => {
+      const poly = counterPoly(q).map((v) => toWorld(q, ...v)),
+        side = (k, sure) => ({ a: poly[k], b: poly[(k + 1) % poly.length], sure });
+      return {
+        poly,
+        ends: own
+          ? [0, 1, 2, 3].map((k) => side(k, k % 2 === (q.w >= q.d ? 1 : 0)))
+          : (LTYPE[q.type] ? [1, 4] : [1, 3]).map((k) => side(k, true)),
+      };
+    }),
+  };
+}
+/* What a countertop cannot go through: the name of the first thing in these shapes, or '' */
+function inWayOfTop(shapes, top, th) {
+  const at = { z: top - th, h: th },
+    floors = [G.outline(P.room), ...G.wallFloors(P)],
+    off = shapes.some((p) => {
+      const m = [0, 1].map((k) => p.reduce((s, q) => s + q[k], 0) / p.length);
+      return !floors.some((f) => G.inside(f, ...m));
+    });
+  return off
+    ? 'A wall'
+    : CN.inTheWay(shapes, [
+        ...P.items
+          .filter((i) => !OPEN.has(i.type) && !M.isMold(i) && i.type !== 'top' && zHit(at, i))
+          .map((i) => ({
+            name:
+              i.type === 'fall' ? 'A waterfall side' : i.src === 'app' ? `The ${nm(i)}` : i.code,
+            quads: worldQuads(i),
+          })),
+        ...P.walls
+          .filter((w) => !w.h || w.h > at.z + 0.2)
+          .map((w) => ({ name: 'A wall', quads: [G.wallQuad(w, P.walls)] })),
+      ]);
+}
+/* The groups found last: { ids, why, parts: [{ items, top, th, polys, rings, area, fills }] }. why: the group is more than
+   one piece now. fills: the stone in the gaps, as countertop pieces that are never items of the project. */
+const joins = { key: '', of: null, list: [] };
+function joinGroups() {
+  if (!P.items.some((i) => i.join)) return [];
+  const key = JSON.stringify([P.items, P.walls, P.room, P.opts]);
+  /* after an undo the items are equal but not the same */
+  if (key === joins.key && joins.of === P.items) return joins.list;
+  const rows = topRows().filter((r) => !r.i.id.startsWith('cap:')),
+    groups = [];
+  for (const r of rows) {
+    const ids = new Set(r.items.map((i) => i.join).filter(Boolean));
+    if (!ids.size) continue;
+    const g = { ids, rows: [r] };
+    /* a run with cabinets of two groups makes them one */
+    for (let k = groups.length - 1; k >= 0; k--)
+      if ([...ids].some((q) => groups[k].ids.has(q))) {
+        const [o] = groups.splice(k, 1);
+        g.rows.unshift(...o.rows);
+        for (const q of o.ids) ids.add(q);
+      }
+    groups.push(g);
+  }
+  const loose = rows.filter((r) => !groups.some((g) => g.rows.includes(r)));
+  joins.key = key;
+  joins.of = P.items;
+  joins.list = groups.map((g) => {
+    const { why, parts } = CN.connect(g.rows.map(asRow), loose.map(asRow), inWayOfTop);
+    return {
+      ids: g.ids,
+      why,
+      parts: parts.map(({ rows, polys, rings, area, fills }) => {
+        const items = rows.flatMap((r) => r.list),
+          i = items.find((q) => q.join);
+        return {
+          items,
+          one: rows.length > 1,
+          top: rows[0].top,
+          th: rows[0].th,
+          polys,
+          rings,
+          area,
+          fills: fills.map((p, n) => {
+            const X = p.map((q) => q[0]),
+              Y = p.map((q) => q[1]),
+              [x0, x1, y0, y1] = [Math.min(...X), Math.max(...X), Math.min(...Y), Math.max(...Y)],
+              [x, y] = [(x0 + x1) / 2, (y0 + y1) / 2];
+            return {
+              id: `join:${i.id}:${n}`,
+              of: i.id,
+              src: 'top',
+              type: 'top',
+              x,
+              y,
+              rot: 0,
+              w: x1 - x0,
+              d: y1 - y0,
+              z: rows[0].top - rows[0].th,
+              h: rows[0].th,
+              poly: p.map((q) => [q[0] - x, q[1] - y]),
+              ...(i.cmat && { cmat: i.cmat }),
+              ...(i.edge && { edge: i.edge }),
+            };
+          }),
+        };
+      }),
+    };
+  });
+  return joins.list;
+}
+/* The connected countertops that are one piece now */
+const joined = () => joinGroups().flatMap((g) => g.parts.filter((p) => p.one));
+const joinFills = () => joined().flatMap((p) => p.fills);
+const joinedOf = (i) => joined().find((p) => p.items.includes(i));
+/* What gets the same material and edge as i */
+const matesOf = (i) => joinedOf(i)?.items ?? [i];
+/* Countertop pieces that are not items of the project: bar tops, and stone between connected ones */
+const extraTops = () => [...barTops(), ...joinFills()];
+/* The countertops of these items, also when a separate piece lies on a cabinet */
+const topsOf = (items) => [
+  ...new Set(
+    items.flatMap((i) => {
+      if (i.type !== 'top' && !P.opts.counter) return [];
+      return counterPoly(i) ? [i] : (canTop(i) && !i.ct?.off && coveredBy(i)) || [];
+    }),
+  ),
+];
+/* Those that are selected */
+const pickedTops = () => topsOf(ui.tsel ? P.items.filter((i) => i.id === ui.tsel) : selItems());
+const ONE = 'These countertops are one piece already.';
+/* Makes one piece of the selected countertops, or says why that cannot be */
+function connectTops() {
+  const picked = pickedTops();
+  if (!picked.length || (picked.length < 2 && !ui.more.length)) {
+    toast('Click a countertop, then hold Ctrl and click the one to connect it to.', 5000);
+    return;
+  }
+  const all = topRows().filter((r) => !r.i.id.startsWith('cap:')),
+    groups = joinGroups().filter((g) =>
+      g.parts.some((p) => p.items.some((i) => picked.includes(i))),
+    ),
+    has = (r) => r.items.some((i) => picked.includes(i)),
+    rows = all.filter((r) => has(r) || r.items.some((i) => groups.some((g) => g.ids.has(i.join))));
+  if (rows.length < 2 || joined().some((p) => picked.every((i) => p.items.includes(i)))) {
+    toast(picked.length < 2 ? 'Select another countertop too.' : ONE);
+    return;
+  }
+  const { why, parts } = CN.connect(
+    rows.map(asRow),
+    all.filter((r) => !rows.includes(r)).map(asRow),
+    inWayOfTop,
+  );
+  if (why) {
+    toast(CN.sentence(why, fmt), 6000);
+    return;
+  }
+  /* the largest one decides about the material and the edge */
+  const size = (r) => r.items.reduce((s, i) => s + area(counterPoly(i)), 0),
+    [{ i: main }] = rows.toSorted((a, b) => size(b) - size(a)),
+    id = uid();
+  for (const i of parts[0].rows.flatMap((r) => r.list)) {
+    i.join = id;
+    if (main.cmat) i.cmat = main.cmat;
+    else delete i.cmat;
+    setEdge(i, main.edge);
+  }
+  commit();
+  toast('The countertops are one piece now.');
+}
+function disconnectTops() {
+  const ids = new Set(pickedTops().flatMap((i) => [i.join, ...matesOf(i).map((q) => q.join)]));
+  for (const i of P.items) if (i.join && ids.has(i.join)) delete i.join;
+  commit();
+}
+/* A group needs two countertops */
+function tidyJoins() {
+  const n = new Map();
+  for (const i of P.items) if (i.join) n.set(i.join, (n.get(i.join) || 0) + 1);
+  for (const i of P.items) if (n.get(i.join) === 1) delete i.join;
+}
+/* Overall size of a connected countertop, as seen from the front of its first cabinet */
+function joinSize({ items: [i], rings }) {
+  const c = G.cosd(i.rot),
+    s = G.sind(i.rot),
+    X = rings[0].map(([x, y]) => x * c + y * s),
+    Y = rings[0].map(([x, y]) => y * c - x * s);
+  return [Math.max(...X) - Math.min(...X), Math.max(...Y) - Math.min(...Y)];
+}
+/* The buttons for the selected countertops in the panel on the right */
+function joinProps() {
+  const a = pickedTops(),
+    p = a.length && joined().find((p) => a.every((i) => p.items.includes(i))),
+    off = '<button data-act="ctsplit">Disconnect countertops</button>',
+    row = (h) => `<div class="row" style="margin-top:12px">${h}</div>`;
+  if (p)
+    return `<section><h3>Connected countertop</h3><div class="f"><span>Overall size</span><div>${joinSize(p).map(fmt).join(' × ')}</div><span>Area</span><div>${(p.area / 144).toFixed(1)} sq ft</div></div>${row(off)}</section>`;
+  const g = joinGroups().find((g) => g.why && a.some((i) => g.ids.has(i.join))),
+    rows = a.length > 1 ? topRows().filter((r) => r.items.some((i) => a.includes(i))) : [],
+    on = rows.length > 1 ? '<button data-act="ctjoin">Connect countertops</button>' : '';
+  if (!g && !on) return '';
+  return `<section><h3>Connect countertops</h3>${g ? `<div class="warn">Not one piece now. ${esc(CN.sentence(g.why, fmt))}</div>` : '<p class="mut" style="font-size:12.5px;margin:0">Makes one piece of them and fills the gap between them.</p>'}${row(on + (g ? off : ''))}</section>`;
+}
 /* The pieces of the backsplash. The price, the 3D view and the elevations all use these. */
 function splash() {
   const F = faces(),
@@ -1693,7 +1917,7 @@ function splash() {
     faces: F,
     opens: (f) => opensOn(f, F),
     thick: topThick(),
-    items: P.items.map((i) => {
+    items: [...P.items, ...joinFills()].map((i) => {
       const free = i.type === 'top',
         own = free || on ? counterPoly(i) : null,
         top = own ? i : on && !free ? coveredBy(i) : null;
@@ -1705,6 +1929,7 @@ function splash() {
         mat: i.cmat || P.style.counter,
         upper: layerOf(i) === 'upper',
         corner: isCorner(i),
+        fill: !!i.poly,
       };
     }),
   });
@@ -1950,12 +2175,18 @@ function calc() {
     low = P.style.splash === B.STRIP ? wall : 0,
     tileSqft = low || P.style.splash === 'slab' ? 0 : wall,
     tile = tileSqft * (pr.splash || 0),
+    ones = joined(),
+    inOne = new Set(ones.flatMap((p) => p.items)),
     sqft =
-      [...P.items, ...barTops()].reduce((a, i) => {
-        if (i.type === 'fall') return a + fallArea(i);
-        const p = P.opts.counter || i.type === 'top' ? counterPoly(i) : null;
-        return a + (p ? area(p) : 0);
-      }, 0) /
+      [...P.items, ...barTops()].reduce(
+        (a, i) => {
+          if (i.type === 'fall') return a + fallArea(i);
+          if (inOne.has(i)) return a;
+          const p = P.opts.counter || i.type === 'top' ? counterPoly(i) : null;
+          return a + (p ? area(p) : 0);
+        },
+        ones.reduce((a, p) => a + p.area, 0),
+      ) /
         144 +
       low,
     counter = sqft * pr.counter;
@@ -2471,17 +2702,21 @@ function wallsSVG(print, F) {
 }
 /* The places found last: they stay the same while only the view moves */
 const sizeSpots = { key: '', spots: [] };
-/* Every countertop piece: a corner or a piece of its own, or all cabinets in line under it */
+/* Every countertop piece with its size: a row of topRows(), or connected ones as one piece (`one`) */
 function topPieces() {
   const pieces = [],
     done = new Set();
-  for (const i of [...P.items, ...barTops()]) {
-    if (done.has(i) || !(i.type === 'top' || P.opts.counter) || !counterPoly(i)) continue;
-    const T = topRun(i),
-      own = !T || T.corner,
-      items = T?.items || [i],
+  for (const { i, T, items } of topRows()) {
+    if (done.has(i)) continue;
+    const one = joinedOf(i);
+    if (one) {
+      const [w, d] = joinSize(one);
+      for (const q of one.items) done.add(q);
+      pieces.push({ i: one.items[0], T: null, own: true, items: one.items, w, d, one });
+      continue;
+    }
+    const own = !T || T.corner,
       [w, d] = own ? [i.w, i.d] : [T.x1 - T.x0, T.y1 - T.y0];
-    for (const q of items) done.add(q);
     pieces.push({ i, T, own, items, w, d });
   }
   return pieces;
@@ -2489,10 +2724,10 @@ function topPieces() {
 /* Length and depth of every countertop piece, on the piece. The selected one has its large sizes. */
 function topSizesSVG(taken, warnings) {
   const pieces = [];
-  for (const { i, T, own, items, w, d } of topPieces()) {
+  for (const { i, T, own, items, w, d, one } of topPieces()) {
     if (
       ui.sel
-        ? i.type === 'top' && ui.sel === i.id && !ui.more.length
+        ? !ui.more.length && items.some((q) => q.type === 'top' && q.id === ui.sel)
         : items.some((q) => q.id === ui.tsel)
     )
       continue;
@@ -2502,14 +2737,19 @@ function topSizesSVG(taken, warnings) {
       rot: i.rot,
       off: dimmed(i),
       text: `${fmt(w)} × ${fmt(d)}`,
-      poly: own
-        ? counterPoly(i)
-        : [
-            [T.x0, T.y0],
-            [T.x1, T.y0],
-            [T.x1, T.y1],
-            [T.x0, T.y1],
-          ],
+      poly: one
+        ? one.rings[0].map(([x, y]) => {
+            const [c, s] = [G.cosd(i.rot), G.sind(i.rot)];
+            return [(x - i.x) * c + (y - i.y) * s, (y - i.y) * c - (x - i.x) * s];
+          })
+        : own
+          ? counterPoly(i)
+          : [
+              [T.x0, T.y0],
+              [T.x1, T.y0],
+              [T.x1, T.y1],
+              [T.x0, T.y1],
+            ],
     });
   }
   const p = ui.px,
@@ -2568,7 +2808,13 @@ function topSizesSVG(taken, warnings) {
           .flatMap((w) => w.zones || [])
           .map((z) => z.map((q) => [q.x ?? q[0], q.y ?? q[1]])),
       ],
-      lines: edge,
+      lines: [
+        ...edge,
+        /* a connected countertop has room for its size beside the cabinets */
+        ...joined().flatMap((p) =>
+          p.polys.flatMap((q) => q.flatMap((a, k) => dashes(a, q[(k + 1) % q.length]))),
+        ),
+      ],
       solid: [...solid.flatMap(worldQuads), ...P.walls.map((w) => G.wallQuad(w, P.walls))],
     },
     key = JSON.stringify([pieces, around]);
@@ -2841,7 +3087,20 @@ function planSVG(print) {
   /* bar tops are part of their wall: a click goes to the wall */
   for (const i of barTops())
     s += `<g class="it top cap" style="pointer-events:none" transform="translate(${i.x} ${i.y}) rotate(${i.rot})"><rect class="b" x="${-i.w / 2}" y="${-i.d / 2}" width="${i.w}" height="${i.d}"/></g>`;
+  /* connected countertops: the stone in the gaps, and one line around the whole */
+  let ones = joined()
+    .map((p) => {
+      const pick = ui.tab === 'surfaces' && !print,
+        gray = !print && dimmed(p.items[0]) ? 'off' : '';
+      return `<g class="it ${gray} one">${p.fills.map((q) => `<path class="ctp fill" ${pick ? `data-top="${q.of}"` : 'style="pointer-events:none"'} d="M${poly(q.poly.map(([x, y]) => [q.x + x, q.y + y]))}Z"/>`).join('')}<path class="around" d="${p.rings.map((r) => `M${poly(r)}Z`).join('')}"/></g>`;
+    })
+    .join('');
   for (const i of its) {
+    /* over the cabinets under them, and under the wall cabinets */
+    if (lay(i) > 1.5) {
+      s += ones;
+      ones = '';
+    }
     const l = layerOf(i),
       w = i.w / 2,
       d = i.d / 2,
@@ -2926,6 +3185,7 @@ function planSVG(print) {
       g += `<rect class="over" x="${-w}" y="${-d}" width="${i.w}" height="${i.d}"/>`;
     s += `<g class="it ${two && isCab(i) ? 'tone' : ''} ${l === 'base' ? '' : l} ${i.src === 'app' ? 'app' : ''} ${i.type === 'top' || i.type === 'fall' ? 'top' : ''} ${bad.has(i.id) ? 'bad' : ''} ${isSel(i.id) && !print ? 'sel' : ''} ${off ? 'off' : ''}" data-id="${i.id}" ${i === ui.ghost ? 'style="opacity:.6;pointer-events:none"' : ''}><g ${two && isCab(i) ? tone(i) : ''} transform="translate(${i.x} ${i.y}) rotate(${i.rot})">${g}</g>${tx}</g>`;
   }
+  s += ones;
   const up = ui.layer === 'upper' && !print,
     /* walls inside the room have their dimensions where countertops can be */
     keep = (f, segs, at) => {
@@ -3098,6 +3358,15 @@ function elevSVG(f) {
       b += `<rect class="st tp ${selTop()?.items.includes(i) && !ui.sel ? 'on' : ''}" data-top="${i.id}" x="${u(i) - w / 2 - q.l}" y="${H - topOf(i) - topThick()}" width="${w + q.l + q.r}" height="${topThick()}"/>`;
     }
   }
+  for (const i of joinFills()) {
+    const p = i.poly.map(([x, y]) => [i.x + x, i.y + y]),
+      S = p.map((q) => G.along(f, ...q)),
+      a = Math.max(0, Math.min(...S)),
+      z = Math.min(len, Math.max(...S)),
+      near = Math.min(...p.map((q) => G.off(f, ...q)));
+    if (Math.abs(near) < 1 && z > a)
+      b += `<rect class="st tp" data-top="${i.of}" x="${a}" y="${H - i.z - i.h}" width="${z - a}" height="${i.h}"/>`;
+  }
   for (const i of barTops())
     if (i.id === 'cap:' + f.wall)
       b += `<rect class="st tp" style="pointer-events:none" x="${G.along(f, i.x, i.y) - i.w / 2}" y="${H - i.z - i.h}" width="${i.w}" height="${i.h}"/>`;
@@ -3173,7 +3442,8 @@ export const K = {
   fronts,
   layerOf,
   counterPoly,
-  barTops,
+  extraTops,
+  joined,
   returnSide: (i) => returnSide(i, P.items),
   knobAt: KN.knobAt,
   /* a click on item id, or on nothing; add: with Ctrl or Shift */
@@ -3277,6 +3547,8 @@ const IC = {
   waterfall: 'M2 5h13l3 2.5M15 5v3l3 2.5M18 7.5V18l-3-2.5V8M2 5v3h13M4 8v8',
   barwall: 'M1 6h18v2.5H1zM5 8.5h10V17H5z',
   piece: 'M2 8l5-4h11l-5 4zM2 8v2.5h11V8M13 10.5l5-4V4',
+  connect: 'M2 7h6v6H2zM12 7h6v6h-6zM8 8.5h4M8 11.5h4',
+  cutapart: 'M2 7h5v6H2zM13 7h5v6h-5zM10 4v2.5M10 8.8v2.4M10 13.5V16',
   note: 'M4 4h12M10 4v12M7.5 16h5',
   arrow: 'M16 4L4 16M4 10v6h6',
   dim: 'M3 4v12M17 4v12M3 10h14M6 7l-3 3 3 3M14 7l3 3-3 3',
@@ -3493,6 +3765,16 @@ function ribbonHTML() {
         uin('Length', 'top.w', ui.top.w) +
           uin('Depth', 'top.d', ui.top.d) +
           tb('addtop', 'Add piece', 'piece', { on: ui.placing?.type === 'top' }),
+      ) +
+      grp(
+        'Several countertops',
+        tb('ctjoin', 'Connect countertops', 'connect', {
+          tip: 'Click a countertop, then hold Ctrl and click another. They become one piece',
+        }) +
+          tb('ctsplit', 'Disconnect', 'cutapart', {
+            dis: !pickedTops().some((i) => i.join || joinedOf(i)),
+            tip: 'Separate countertops again',
+          }),
       ) +
       grp(
         'Waterfall',
@@ -4060,7 +4342,7 @@ function renderProps() {
   ${isCab(i) ? `<span>Cabinet color</span>${doorSel(i, 'Same as kitchen')}` : ''}${wood ? hoodFinishes(i) : ''}
   ${OPEN.has(i.type) || i.src === 'top' ? '' : `<span>${L('Özel fiyat $', 'Price override $')}</span><input data-iset="price" data-k="price" inputmode="decimal" placeholder="${isCab(i) ? L('katalogdan', 'from catalog') : wood ? 'type your price' : '0'}" value="${i.price ?? ''}">`}
   ${isCab(i) ? `<span>${L('Not', 'Note')}</span><input data-iset="note" value="${esc(i.note)}">` : ''}</div><p class="mut" style="font-size:12.5px;margin:8px 0 0">Left and right are as you see it from the front. Type a gap to move it.</p>${doorRow(i)}
-  <div class="row" style="margin-top:14px">${centerBtn(i)}<button data-act="rot">${L('Döndür', 'Rotate')}</button><button data-act="dup">${L('Çoğalt', 'Duplicate')}</button><button class="dan" data-act="del">${L('Sil', 'Delete')}</button></div>${touchBtn(i)}</section>${viewProps(i, F)}${openProps(i)}${drawerProps(i)}${accProps(i)}${cabMolds(i)}${topProps(i)}`;
+  <div class="row" style="margin-top:14px">${centerBtn(i)}<button data-act="rot">${L('Döndür', 'Rotate')}</button><button data-act="dup">${L('Çoğalt', 'Duplicate')}</button><button class="dan" data-act="del">${L('Sil', 'Delete')}</button></div>${touchBtn(i)}</section>${viewProps(i, F)}${openProps(i)}${drawerProps(i)}${accProps(i)}${cabMolds(i)}${topProps(i)}${joinProps()}`;
   } else if (!h) {
     const R = P.room;
     h = `${bad.size ? `<div class="warn">${L(`${bad.size} parça çakışıyor ya da odaya sığmıyor. Planda kırmızı görünüyorlar.`, `${bad.size} items overlap or do not fit. They are red on the plan.`)}</div>` : ''}${warnProps()}
@@ -4125,7 +4407,7 @@ function groupProps(bad) {
     movers().length
       ? `<div class="f"><span>Distance</span><input id="by" autocomplete="off" aria-label="Distance to move" value="${esc($('#by')?.value ?? ui.by)}"></div><div class="pad" role="group" aria-label="Move the selected items">${move('back', '↑ Back')}${move('left', '← Left')}${move('right', 'Right →')}${move('forward', '↓ Forward')}</div><p class="mut" style="font-size:12.5px;margin:10px 0 0">Type a distance, such as 3, 1 1/2 or 2'6", then click a direction. The directions are as you see them on the plan.</p>`
       : ''
-  }${fixed ? `<div class="note" style="margin-top:12px">${fixed === 1 ? 'The window, door or opening stays' : `The ${fixed} windows, doors and openings stay`} where ${fixed === 1 ? 'it is' : 'they are'} in the wall.</div>` : ''}${colorRow()}${knobRow()}<div class="row" style="margin-top:14px"><button data-act="dup">Duplicate</button><button data-act="unpick">Clear selection</button><button class="dan" data-act="del">Delete all ${a.length}</button></div></section>`;
+  }${fixed ? `<div class="note" style="margin-top:12px">${fixed === 1 ? 'The window, door or opening stays' : `The ${fixed} windows, doors and openings stay`} where ${fixed === 1 ? 'it is' : 'they are'} in the wall.</div>` : ''}${colorRow()}${knobRow()}<div class="row" style="margin-top:14px"><button data-act="dup">Duplicate</button><button data-act="unpick">Clear selection</button><button class="dan" data-act="del">Delete all ${a.length}</button></div></section>${joinProps()}`;
 }
 /* The gaps of an item: to the walls (l, r, b, f), to the ceiling (t) and to what stands beside it */
 function gapsOf(i) {
@@ -4437,7 +4719,7 @@ function runProps() {
     row = (l, k, v) =>
       `<span>${l}</span><input data-tt="${k}" aria-label="${l}" value="${esc(fmt(v))}">`,
     mats = new Set(t.items.map((q) => q.cmat || ''));
-  return `<section><h3>Countertop</h3><div class="f">${
+  return `<section><h3>${joinedOf(i) ? 'This part of the countertop' : 'Countertop'}</h3><div class="f">${
     t.corner
       ? row('Front overhang', 'f', o.f)
       : row('Length', 'w', t.x1 - t.x0) +
@@ -4456,20 +4738,20 @@ function runProps() {
     t.corner
       ? ''
       : '<p class="mut" style="font-size:12.5px;margin:8px 0 0">It follows its cabinets when you move them. A free piece can be put anywhere.</p>'
-  }<div class="row" style="margin-top:12px"><button data-act="addfall">Add waterfall</button>${t.corner ? '' : '<button data-act="topfree">Make it a free piece</button>'}<button class="dan" data-act="topoff">Remove</button></div></section>`;
+  }<div class="row" style="margin-top:12px"><button data-act="addfall">Add waterfall</button>${t.corner ? '' : '<button data-act="topfree">Make it a free piece</button>'}<button class="dan" data-act="topoff">Remove</button></div></section>${joinProps()}`;
 }
 function runChange(k, el) {
   const t = selTop();
   if (!t) return;
   if (k === 'mat') {
-    for (const q of t.items)
+    for (const q of matesOf(t.i).concat(t.items))
       if (el.value) q.cmat = el.value;
       else delete q.cmat;
     commit();
     return;
   }
   if (k === 'edge') {
-    for (const q of t.items) setEdge(q, el.value);
+    for (const q of matesOf(t.i).concat(t.items)) setEdge(q, el.value);
     commit();
     return;
   }
@@ -5233,10 +5515,15 @@ function buildTopPrint() {
     num = numbers(),
     name = (q) => pair(styleOf('counter', q.cmat || P.style.counter)[1]),
     feet = (n) => (Math.round(n * 10) / 10).toFixed(1),
-    rows = topPieces().map(({ i, items, w, d }, k) => {
+    rows = topPieces().map(({ i, items, w, d, one }, k) => {
       const sinks = items.filter((q) => /sink/.test(q.type) || q.type === 'vanitycombo'),
-        sqft = items.reduce((a, q) => a + area(counterPoly(q)), 0) / 144;
-      return `<tr><td>${k + 1}</td><td><b>${esc(`${fmt(w)} × ${fmt(d)}`)}</b>${isCorner(i) ? ' corner' : ''}</td><td>${fmt(i.type === 'top' ? i.h : topThick())}</td><td>${esc([...new Set(items.map(name))].join(', '))}</td><td>${[...new Set(items.map((q) => EDGES[edgeOf(q)]))].join(', ')}</td><td>${items
+        sqft = (one?.area ?? items.reduce((a, q) => a + area(counterPoly(q)), 0)) / 144,
+        /* an L is not cut from its overall size alone */
+        shape =
+          one && (one.rings.length > 1 || one.rings[0].length !== 4)
+            ? `<br>connected, sides ${one.rings.map((r) => r.map((a, k) => fmt(Math.hypot(a[0] - r[(k + 1) % r.length][0], a[1] - r[(k + 1) % r.length][1]))).join(', ')).join('; opening ')}`
+            : '';
+      return `<tr><td>${k + 1}</td><td><b>${esc(`${fmt(w)} × ${fmt(d)}`)}</b>${shape}${isCorner(i) && !one ? ' corner' : ''}</td><td>${fmt(i.type === 'top' ? i.h : topThick())}</td><td>${esc([...new Set(items.map(name))].join(', '))}</td><td>${[...new Set(items.map((q) => EDGES[edgeOf(q)]))].join(', ')}</td><td>${items
         .filter((q) => num.has(q.id))
         .map((q) => num.get(q.id))
         .sort((a, b) => a - b)
@@ -5807,6 +6094,8 @@ const ACT = {
     delete i.cut;
     commit();
   },
+  ctjoin: connectTops,
+  ctsplit: disconnectTops,
   topoff() {
     for (const q of selTop()?.items || []) q.ct = { ...q.ct, off: true };
     ui.tsel = null;
@@ -5834,6 +6123,7 @@ const ACT = {
         ),
         ...(t.i.cmat ? { cmat: t.i.cmat } : {}),
         ...(t.i.edge ? { edge: t.i.edge } : {}),
+        ...(joinedOf(t.i) ? { join: t.items.find((q) => q.join)?.join } : {}),
       };
     P.items.push(n);
     ui.tsel = null;
@@ -6098,6 +6388,7 @@ const ACT = {
   paste() {
     if (!clip) return;
     const i = { ...JSON.parse(clip), id: uid() };
+    delete i.join;
     ui.placing = { ...i, z0: i.z, paste: i };
     ui.ghost = ui.tool = ui.sel = null;
     ui.view = 'plan';
@@ -6338,6 +6629,7 @@ const ACT = {
       return;
     }
     const n = { ...i, id: uid() };
+    delete n.join;
     setLoose(n);
     const w = toWorld(i, M.isMold(i) ? 0 : i.w, M.isMold(i) ? 6 : 0);
     n.x = w[0];
@@ -6872,7 +7164,12 @@ document.addEventListener('change', (e) => {
           ? 'Enter an overhang from 0" to 24".'
           : 'Enter a thickness from 1/4" to 6".',
       );
-    else P.opts[d.ctg] = v;
+    else {
+      /* a separate piece stays as thick as what it is connected to */
+      if (d.ctg === 'ctT')
+        for (const i of P.items) if (i.type === 'top' && i.join && i.h === P.opts.ctT) i.h = v;
+      P.opts[d.ctg] = v;
+    }
     renderRibbon.h = '';
     commit();
     return;
@@ -6908,7 +7205,7 @@ document.addEventListener('change', (e) => {
     return;
   }
   if (d.cedge != null) {
-    setEdge(sel(), t.value);
+    for (const i of matesOf(sel())) setEdge(i, t.value);
     commit();
     return;
   }
@@ -6950,9 +7247,9 @@ document.addEventListener('change', (e) => {
     return;
   }
   if (d.cmat != null) {
-    const i = sel();
-    if (t.value) i.cmat = t.value;
-    else delete i.cmat;
+    for (const i of matesOf(sel()))
+      if (t.value) i.cmat = t.value;
+      else delete i.cmat;
     commit();
     return;
   }
@@ -7340,10 +7637,12 @@ document.addEventListener('pointerdown', (e) => {
   if (s.dataset.k === 'elev') {
     if (e.button === 0 && (grabMold(e, pt(e)) || grabCut(e, pt(e)))) return;
     ui.wsel = ui.nsel = null;
-    ui.tsel = e.target.closest('[data-top]')?.dataset.top ?? null;
-    const g = e.target.closest('[data-id]');
+    const was = ui.tsel,
+      hit = e.target.closest('[data-top]')?.dataset.top;
+    ui.tsel = hit ?? null;
+    const g = e.target.closest('[data-id]') || (hit && { dataset: { id: hit } });
     if (g && e.button === 0 && (e.shiftKey || e.ctrlKey || e.metaKey))
-      pick(GR.toggled(selIds(), g.dataset.id));
+      pick(GR.toggled(was ? [was] : selIds(), g.dataset.id));
     else pick(g && !ui.tsel ? [g.dataset.id] : []);
     if (e.button === 2 && sel() && M.isMold(sel())) ui.grip = ui.sel;
     renderMain();
@@ -7367,8 +7666,10 @@ document.addEventListener('pointerdown', (e) => {
   const g = e.target.closest('[data-id]'),
     p = pt(e),
     add = e.shiftKey || e.ctrlKey || e.metaKey;
-  if (e.button === 0 && g && add) {
-    pick(GR.toggled(selIds(), g.dataset.id));
+  /* the stone between two connected countertops belongs to one of them */
+  const hit = g?.dataset.id ?? e.target.closest('[data-top]')?.dataset.top;
+  if (e.button === 0 && hit && add) {
+    pick(GR.toggled(ui.tsel ? [ui.tsel] : selIds(), hit));
     showPick();
     return;
   }

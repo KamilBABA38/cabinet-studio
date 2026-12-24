@@ -653,6 +653,175 @@ test('a countertop is resized by dragging and by typing', async ({ page }) => {
   await expect(page.locator('#svg .it.top')).toHaveCount(1);
 });
 
+interface Stand {
+  code: string;
+  type: string;
+  w: number;
+  x: number;
+  y: number;
+  rot?: number;
+  h?: number;
+  src?: string;
+  name?: string;
+}
+
+/** Opens a kitchen with a drawn wall at the back and one on the right, and these things in it. */
+async function drawnKitchen(page: Page, things: Stand[]) {
+  await newProject(page);
+  await page.evaluate((list) => {
+    const id = JSON.parse(localStorage.getItem('kd.last') ?? '""') as string,
+      all = JSON.parse(localStorage.getItem('kd.projects') ?? '{}') as Record<
+        string,
+        { room: object; walls: object[]; items: object[]; price: object }
+      >,
+      project = all[id];
+    if (!project) throw new Error('No open project');
+    const corners = [
+      [0, 0],
+      [200, 0],
+      [200, 150],
+      [0, 150],
+    ].map(([x, y]) => ({ x, y, open: true }));
+    project.room = { w: 200, d: 150, h: 96, top: 84, pts: corners, free: true };
+    project.walls = [
+      { id: 'back', ax: 0, ay: 0, bx: 200, by: 0, t: 4.5, h: null },
+      { id: 'side', ax: 200, ay: 0, bx: 200, by: 150, t: 4.5, h: null },
+    ];
+    project.items = list.map((thing, k) => ({
+      id: `t${String(k)}`,
+      src: 'cab',
+      name: thing.code,
+      h: 34.5,
+      d: 24,
+      z: 0,
+      rot: 0,
+      hinge: 'L',
+      price: null,
+      note: '',
+      ...thing,
+    }));
+    localStorage.setItem('kd.projects', JSON.stringify(all));
+  }, things);
+  await page.reload();
+  await page.getByRole('tab', { name: 'Surfaces' }).click();
+}
+
+async function withCtrl(page: Page, x: number, y: number) {
+  await page.keyboard.down('Control');
+  await clickPlan(page, x, y);
+  await page.keyboard.up('Control');
+}
+
+test('two countertops with a gap become one, follow their cabinets and come apart again', async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    window.print = () => undefined;
+  });
+  await drawnKitchen(page, [
+    { code: 'B24', type: 'base', w: 24, x: 42, y: 14.25 },
+    { code: 'SB36', type: 'sink', w: 36, x: 72, y: 14.25 },
+    { code: 'B18', type: 'base', w: 18, x: 123, y: 14.25 },
+  ]);
+  const sizes = page.locator('#svg .cts'),
+    props = page.locator('#props');
+  await expect(sizes).toHaveText(['60" × 25 1/2"', '18" × 25 1/2"']);
+  await clickPlan(page, 42, 20);
+  await withCtrl(page, 123, 20);
+  await props.getByRole('button', { name: 'Connect countertops' }).click();
+  // 30" to 132", with the 24" between them.
+  await expect(sizes).toHaveText(['102" × 25 1/2"']);
+  await expect(props).toContainText('18.1 sq ft');
+
+  // One line in the list and in the price, the same square feet in both.
+  await openView(page, 'Price list');
+  await expect(page.locator('#main .sheet').first()).toContainText('18.1 sq ft');
+  await page.evaluate(() => {
+    window.print = () => undefined;
+  });
+  await page.getByRole('button', { name: 'Print countertop list' }).click();
+  const rows = page.locator('#print tbody tr');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText('102" × 25 1/2"');
+  await expect(rows.first()).toContainText('36" sink base');
+  await openView(page, 'Plan');
+
+  // A cabinet that moves takes the countertop along, and a new edge goes all around.
+  await page.keyboard.press('Escape');
+  await clickPlan(page, 123, 20);
+  await props.getByLabel('Countertop edge').selectOption('ogee');
+  const edges = async () => (await saved(page))?.items.map(({ edge }) => edge);
+  expect(await edges()).toEqual(['ogee', 'ogee', 'ogee']);
+  await page.getByRole('tab', { name: 'Home' }).click();
+  await clickPlan(page, 123, 20);
+  await props.getByLabel('Right to wall').fill('53.75');
+  await props.getByLabel('Right to wall').press('Enter');
+  await expect(props).toContainText('114" × 25 1/2"');
+  await page.keyboard.press('Control+z');
+  await expect(props).toContainText('102" × 25 1/2"');
+
+  await props.getByRole('button', { name: 'Disconnect countertops' }).click();
+  await page.keyboard.press('Escape');
+  await expect(sizes).toHaveText(['60" × 25 1/2"', '18" × 25 1/2"']);
+  await page.keyboard.press('Control+z');
+  await expect(sizes).toHaveText(['102" × 25 1/2"']);
+});
+
+test('countertops in a corner and of an island are connected, or it says why not', async ({
+  page,
+}) => {
+  await drawnKitchen(page, [
+    { code: 'B24', type: 'base', w: 24, x: 42, y: 14.25 },
+    {
+      code: 'RANGE30',
+      type: 'range',
+      src: 'app',
+      name: 'Range 30"',
+      w: 30,
+      h: 36,
+      x: 70,
+      y: 14.25,
+    },
+    { code: 'B36', type: 'base', w: 36, x: 110, y: 14.25 },
+    { code: 'B24', type: 'base', w: 24, x: 185.75, y: 52, rot: 90 },
+    { code: 'B30', type: 'base', w: 30, x: 50, y: 92, rot: 180 },
+    { code: 'B30', type: 'base', w: 30, x: 90, y: 92, rot: 180 },
+  ]);
+  const sizes = page.locator('#svg .cts'),
+    connect = page.locator('#ribbon').getByRole('button', { name: 'Connect countertops' }),
+    toast = page.locator('#toast');
+  await connect.click();
+  await expect(toast).toContainText('hold Ctrl');
+  await clickPlan(page, 42, 20);
+  await withCtrl(page, 110, 20);
+  await connect.click();
+  await expect(toast).toHaveText('The Range 30" stands between them.');
+  await expect(sizes).toHaveCount(5);
+
+  // The corner of the room is filled: the outline has six sides.
+  await clickPlan(page, 110, 20);
+  await withCtrl(page, 185, 60);
+  await connect.click();
+  await expect(toast).toHaveText('The countertops are one piece now.');
+  const around = page.locator('#svg .around');
+  await expect(around).toHaveCount(1);
+  expect((await around.getAttribute('d'))?.match(/[\d.]+[ ,][\d.]+/g)).toHaveLength(6);
+
+  await clickPlan(page, 50, 98);
+  await withCtrl(page, 90, 98);
+  await connect.click();
+  await page.keyboard.press('Escape');
+  await expect(sizes.filter({ hasText: '70" × 25 1/2"' })).toHaveCount(1);
+  await expect(sizes.filter({ hasText: '105 3/4" × 61 3/4"' })).toHaveCount(1);
+  await expect(sizes).toHaveCount(3);
+
+  // It is still so after opening the project again, and 3D shows it.
+  await page.reload();
+  await expect(around).toHaveCount(2);
+  await openView(page, '3D');
+  await expect(page.locator('#gl canvas')).toBeVisible();
+});
+
 const RIBBON = ['Home', 'Room layout', 'Items', 'Surfaces', 'Annotations', 'Presentation'];
 
 test('countertop sizes are on the plan on every tab and cover no other text', async ({ page }) => {
