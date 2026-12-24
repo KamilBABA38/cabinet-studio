@@ -3344,6 +3344,15 @@ function planSVG(print) {
       return `<g class="it ${gray} one">${p.fills.map((q) => `<path class="ctp fill" ${pick ? `data-top="${q.of}"` : 'style="pointer-events:none"'} d="M${poly(q.poly.map(([x, y]) => [q.x + x, q.y + y]))}Z"/>`).join('')}<path class="around" d="${p.rings.map((r) => `M${poly(r)}Z`).join('')}"/></g>`;
     })
     .join('');
+  /* every other countertop: one line around it, none between its cabinets */
+  ones += topPieces()
+    .filter((p) => !p.one && p.i.type !== 'top' && !p.i.poly)
+    .map(({ i, items }) => {
+      const shapes = items.map((q) => counterPoly(q).map((v) => toWorld(q, ...v))),
+        rings = shapes.length > 1 ? CN.union(shapes) : shapes;
+      return `<path class="rim ${!print && dimmed(i) ? 'off' : ''}" d="${rings.map((r) => `M${poly(r)}Z`).join('')}"/>`;
+    })
+    .join('');
   for (const i of its) {
     /* over the cabinets under them, and under the wall cabinets */
     if (lay(i) > 1.5) {

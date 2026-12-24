@@ -1030,22 +1030,26 @@ section + section {
 .it.top.sel .b {
   stroke: var(--blue);
 }
+/* Every countertop has one line around it and none between its cabinets; connected ones a thicker line */
 .ctp {
   fill: var(--top2);
-  stroke: var(--topline);
+  stroke: none;
   stroke-width: 1.4;
   vector-effect: non-scaling-stroke;
 }
-/* Connected countertops: no line between them, one around the whole */
-.ctp.fill {
-  stroke: none;
-}
+.rim,
 .around {
   fill: none;
   stroke: var(--topline);
-  stroke-width: 3;
+  stroke-width: 1.4;
   vector-effect: non-scaling-stroke;
   pointer-events: none;
+}
+.around {
+  stroke-width: 3;
+}
+.rim.off {
+  opacity: 0.25;
 }
 .ctp,
 .tp {
@@ -1136,6 +1140,10 @@ section + section {
 }
 #svg[data-k='plan'] .ctp:not([data-top]) {
   fill: var(--kc);
+}
+/* On the Surfaces tab a countertop is one piece: the sides of its cabinets do not show through */
+#svg[data-k='plan'] .it:not(.sel, .bad):has(.ctp[data-top]) .b {
+  stroke: none;
 }
 #svg[data-k='plan'] :is(.it, .auto).sel .b,
 #svg[data-k='plan'] .it.sel .ctp {

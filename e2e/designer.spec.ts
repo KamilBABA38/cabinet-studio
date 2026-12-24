@@ -768,6 +768,29 @@ test('two countertops with a gap become one, follow their cabinets and come apar
   await expect(sizes).toHaveText(['102" × 25 1/2"']);
 });
 
+test('a countertop has one line around it and none between its cabinets', async ({ page }) => {
+  await drawnKitchen(page, [
+    { code: 'B24', type: 'base', w: 24, x: 42, y: 14.25 },
+    { code: 'SB36', type: 'sink', w: 36, x: 72, y: 14.25 },
+    { code: 'B18', type: 'base', w: 18, x: 130, y: 14.25 },
+  ]);
+  const rims = page.locator('#svg .rim'),
+    width = (k: number) =>
+      rims.nth(k).evaluate((path) => (path as unknown as SVGPathElement).getBBox().width);
+  await expect(rims).toHaveCount(2);
+  expect(await width(0)).toBeCloseTo(60, 1);
+  expect(await width(1)).toBeCloseTo(18, 1);
+  for (const tab of ['Surfaces', 'Home']) {
+    await page.getByRole('tab', { name: tab }).click();
+    await expect(page.locator('#svg .ctp').first()).toHaveCSS('stroke', 'none');
+  }
+  // The sides of the cabinets show through on all tabs but Surfaces.
+  const side = page.locator('#svg .it .b').first();
+  await expect(side).not.toHaveCSS('stroke', 'none');
+  await page.getByRole('tab', { name: 'Surfaces' }).click();
+  await expect(side).toHaveCSS('stroke', 'none');
+});
+
 test('a click on the front of a countertop picks it, not the toe kick below it', async ({
   page,
 }) => {
