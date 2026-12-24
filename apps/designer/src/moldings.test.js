@@ -13,7 +13,9 @@ import {
   moldingRuns,
   nearestRun,
   pieces,
+  outward,
   profile,
+  section,
   pullAround,
   pullEnd,
   sameSpot,
@@ -337,6 +339,52 @@ describe('moldings along cabinets', () => {
       expect(Math.max(...p.map((q) => q[0]))).toBeCloseTo(m.d, 9);
       expect(Math.max(...p.map((q) => q[1]))).toBeCloseTo(w, 9);
     }
+  });
+  it('have a crown like the real one: a thin lip on top of a deep cove', () => {
+    const p = profile('CM', 3.75, 2.5),
+      out = p.map((q) => q[0]),
+      lip = p.filter((q) => q[0] > 2.45).map((q) => q[1]);
+    expect(Math.max(...lip) - Math.min(...lip)).toBeLessThan(0.4);
+    /* it only comes further out on the way up */
+    for (let k = 2; k < p.length - 2; k++) expect(out[k]).toBeGreaterThanOrEqual(out[k - 1] - 1e-9);
+  });
+  it('stand upright in their real size, a corner piece as an L that opens to its side', () => {
+    for (const [code, m] of Object.entries(MOLDS))
+      if (m.up)
+        for (const side of ['a', 'b']) {
+          const p = section(code, m.w, m.d, side);
+          for (const [k, size] of [m.w, m.d].entries()) {
+            const v = p.map((q) => q[k]);
+            expect(Math.max(...v)).toBeCloseTo(size / 2, 6);
+            expect(Math.min(...v)).toBeCloseTo(-size / 2, 6);
+          }
+        }
+    const thick = (side) =>
+      section('OCM8', 0.75, 0.75, side)
+        .filter((q) => q[1] < -0.2)
+        .map((q) => Math.sign(q[0]));
+    expect(new Set(thick('b'))).toEqual(new Set([1]));
+    expect(new Set(thick('as'))).toEqual(new Set([-1]));
+  });
+  it('face outwards, and curves are smooth', () => {
+    const square = [
+      [0, 0],
+      [2, 0],
+      [2, 1],
+      [0, 1],
+    ];
+    for (const p of [square, [...square].reverse()])
+      for (const [k, [a, b]] of outward(p).entries()) {
+        const q = p[(k + 1) % 4],
+          m = [(p[k][0] + q[0]) / 2 - 1, (p[k][1] + q[1]) / 2 - 0.5];
+        expect(a).toEqual(b);
+        expect(a[0] * m[0] + a[1] * m[1]).toBeGreaterThan(0);
+      }
+    const cove = profile('CM', 3.75, 2.5),
+      way = outward(cove);
+    /* in the middle of the cove the end of a strip faces the same way as the start of the next */
+    for (let k = 16; k < 24; k++)
+      for (const c of [0, 1]) expect(way[k][1][c]).toBeCloseTo(way[k + 1][0][c], 9);
   });
   it('are ordered in 8 ft pieces with 10% for cuts', () => {
     expect([1, 7.2, 7.3, 14.5, 14.6].map(pieces)).toEqual([1, 1, 2, 2, 3]);

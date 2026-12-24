@@ -1498,7 +1498,7 @@ function THREEv() {
       }
       front(f1, { k: 'door', x: F, y: y0, w: n - F, h: H, hinge: 'R', hp }, C);
       front(f2, { k: 'blankx', x: 0, y: y0, w: n - F, h: H, hinge: 'L', hp }, C);
-      return crown(g, i, C);
+      return g;
     }
     if (K.DTYPE[t]) {
       const l = K.DTYPE[t],
@@ -1543,7 +1543,7 @@ function THREEv() {
           C,
           i.open,
         );
-      return crown(g, i, C);
+      return g;
     }
     if (t === 'panel' || (t === 'filler' && w <= 6.1)) {
       bx(g, m, w, h, t === 'panel' ? d : 0.75, 0, h / 2, t === 'panel' ? 0 : d / 2 - F - 0.375);
@@ -1585,7 +1585,7 @@ function THREEv() {
         );
         if (e) e.rotation.z = -Math.atan2(q[3] - q[1], q[2] - q[0]);
       }
-      return crown(g, i, C);
+      return g;
     }
     const D = d - F,
       z = -F / 2,
@@ -1649,7 +1649,7 @@ function THREEv() {
       hollow(q, C, w, H, D, y0, true, t === 'tall' ? 3 : 0);
     } else bx(g, m, w, H, D, 0, y0 + H / 2, z);
     if (!up) bx(g, C.toe, w, toe, d - 3.5, 0, toe / 2, -1.75);
-    if (i.show) return crown(g, i, C);
+    if (i.show) return g;
     const f = face(-w / 2, 0, d / 2 - F),
       list = K.fronts(i);
     if (inside || (i.open && t === 'wallglass'))
@@ -1669,86 +1669,120 @@ function THREEv() {
         { deep: D, low: y0, high: h },
       ),
     );
-    return crown(g, i, C);
+    return g;
   }
-  /* A molding: its profile drawn out along the cabinets and around exposed ends */
+  /* A molding: its profile drawn out along the cabinets and around exposed ends, or an upright piece */
   function molding(i) {
     const g = new T.Group(),
       C = doorMats(K.doorOf(i)),
-      m = i.code.startsWith('TK') ? C.toe : C.cab;
-    g.position.set(i.x, i.z, i.y);
-    g.rotation.y = (-i.rot * Math.PI) / 180;
-    g.userData.id = i.id;
-    /* around the corner of a cabinet: a thin piece on its front and one on its side */
-    if (i.side && MOL.MOLDS[i.code]?.slot === 'outside') {
-      const t = MOL.WRAP,
-        s = i.side[0] === 'a' ? -1 : 1;
-      bx(g, m, i.w, i.h, t, 0, i.h / 2, i.d / 2 - t / 2);
-      bx(g, m, t, i.h, i.d - t, s * (i.w / 2 - t / 2), i.h / 2, -t / 2);
-      return g;
-    }
-    const p = MOL.profile(i.code, i.h, i.d),
-      lines = p.map(([o]) => MOL.sweep(i, o)),
+      m = i.code.startsWith('TK') ? C.toe : C.cab,
       V = [],
+      N = [],
       U = [],
       S = m.userData.s || [48, 48],
+      /* corners as [place, direction, picture]; their order follows the direction */
       tri = (...q) => {
-        for (const [a, uv] of q) {
-          V.push(...a);
+        const [a, b, c] = q.map((v) => v[0]),
+          e = [0, 1, 2].map((k) => b[k] - a[k]),
+          f = [0, 1, 2].map((k) => c[k] - a[k]),
+          n = q[0][1],
+          turned =
+            (e[1] * f[2] - e[2] * f[1]) * n[0] +
+              (e[2] * f[0] - e[0] * f[2]) * n[1] +
+              (e[0] * f[1] - e[1] * f[0]) * n[2] <
+            0;
+        for (const [at, to, uv] of turned ? [q[0], q[2], q[1]] : q) {
+          V.push(...at);
+          N.push(...to);
           U.push(...uv);
         }
+      },
+      caps = (p, at, n) => {
+        for (const t of T.ShapeUtils.triangulateShape(
+          p.map((q) => new T.Vector2(...q)),
+          [],
+        ))
+          tri(...t.map((k) => [at(k), n, [p[k][0] / S[0], p[k][1] / S[1]]]));
       };
+    g.position.set(i.x, i.z, i.y);
+    g.rotation.y = (-i.rot * Math.PI) / 180;
+    if (i.id) g.userData.id = i.id;
     let run = 0;
-    for (let k = 0; k < p.length; k++) {
-      const n = (k + 1) % p.length,
-        step = Math.hypot(p[n][0] - p[k][0], p[n][1] - p[k][1]);
-      let s = 0;
-      for (let j = 0; j + 1 < lines[k].length; j++) {
-        const [A, B] = [lines[k][j], lines[k][j + 1]],
-          [C, E] = [lines[n][j], lines[n][j + 1]],
-          l = Math.hypot(B[0] - A[0], B[1] - A[1]),
+    if (MOL.MOLDS[i.code]?.up) {
+      const p = MOL.section(i.code, i.w, i.d, i.side);
+      MOL.outward(p).forEach(([n0, n1], k) => {
+        const a = p[k],
+          b = p[(k + 1) % p.length],
+          l = Math.hypot(b[0] - a[0], b[1] - a[1]),
           /* wood grain runs along the piece */
-          a = [
-            [A[0], p[k][1], A[1]],
-            [run / S[0], s / S[1]],
-          ],
-          b = [
-            [B[0], p[k][1], B[1]],
-            [run / S[0], (s + l) / S[1]],
+          at = (q, n, y, u) => [
+            [q[0], y, q[1]],
+            [n[0], 0, n[1]],
+            [u / S[0], y / S[1]],
           ],
           c = [
-            [C[0], p[n][1], C[1]],
-            [(run + step) / S[0], s / S[1]],
-          ],
-          e = [
-            [E[0], p[n][1], E[1]],
-            [(run + step) / S[0], (s + l) / S[1]],
+            at(a, n0, 0, run),
+            at(b, n1, 0, run + l),
+            at(b, n1, i.h, run + l),
+            at(a, n0, i.h, run),
           ];
-        tri(a, b, c, c, b, e);
-        s += l;
-      }
-      run += step;
+        tri(c[0], c[1], c[2]);
+        tri(c[0], c[2], c[3]);
+        run += l;
+      });
+      caps(p, (k) => [p[k][0], 0, p[k][1]], [0, -1, 0]);
+      caps(p, (k) => [p[k][0], i.h, p[k][1]], [0, 1, 0]);
+    } else {
+      const /* the back of a crown rests on the frame, behind the doors: nothing shows between them */
+        back = MOL.MOLDS[i.code]?.slot === 'crown' ? -1 : 0,
+        p = MOL.profile(i.code, i.h, i.d).map(([x, y]) => [x || back, y]),
+        lines = p.map(([o]) => MOL.sweep(i, o)),
+        way = MOL.outward(p),
+        last = lines[0].length - 1,
+        /* the line at the very back shows how each part of the piece runs */
+        side = Array.from({ length: last }, (_, j) => {
+          const far = lines.reduce((a, b) =>
+              Math.hypot(b[j + 1][0] - b[j][0], b[j + 1][1] - b[j][1]) >
+              Math.hypot(a[j + 1][0] - a[j][0], a[j + 1][1] - a[j][1])
+                ? b
+                : a,
+            ),
+            x = far[j + 1][0] - far[j][0],
+            z = far[j + 1][1] - far[j][1],
+            l = Math.hypot(x, z) || 1;
+          return [x / l, z / l];
+        });
+      way.forEach(([n0, n1], k) => {
+        const n = (k + 1) % p.length,
+          step = Math.hypot(p[n][0] - p[k][0], p[n][1] - p[k][1]);
+        for (let j = 0; j < last; j++) {
+          const [ux, uz] = side[j],
+            at = (r, e, to, u) => {
+              const [x, z] = lines[r][e];
+              return [
+                [x, p[r][1], z],
+                [-uz * to[0], to[1], ux * to[0]],
+                [u / S[0], (x * ux + z * uz) / S[1]],
+              ];
+            },
+            a = at(k, j, n0, run),
+            b = at(k, j + 1, n0, run),
+            c = at(n, j, n1, run + step),
+            e = at(n, j + 1, n1, run + step);
+          tri(a, b, c);
+          tri(c, b, e);
+        }
+        run += step;
+      });
+      const end = (at, [x, z]) =>
+        caps(p, (k) => [lines[k].at(at)[0], p[k][1], lines[k].at(at)[1]], [x, 0, z]);
+      end(0, [-side[0][0], -side[0][1]]);
+      end(-1, side[last - 1]);
     }
-    /* both ends */
-    const f = T.ShapeUtils.triangulateShape(
-      p.map((q) => new T.Vector2(...q)),
-      [],
-    );
-    for (const at of [0, -1])
-      for (const t of f)
-        tri(
-          ...(at ? [...t].reverse() : t).map((k) => {
-            const [x, z] = lines[k].at(at);
-            return [
-              [x, p[k][1], z],
-              [p[k][0] / S[0], p[k][1] / S[1]],
-            ];
-          }),
-        );
     const q = new T.BufferGeometry();
     q.setAttribute('position', new T.Float32BufferAttribute(V, 3));
+    q.setAttribute('normal', new T.Float32BufferAttribute(N, 3));
     q.setAttribute('uv', new T.Float32BufferAttribute(U, 2));
-    q.computeVertexNormals();
     const e = new T.Mesh(q, m);
     e.castShadow = e.receiveShadow = true;
     g.add(e);
@@ -1798,43 +1832,6 @@ function THREEv() {
         else drawerBox(g, w, a.h, deep, 0, y, front);
       }
     }
-    return g;
-  }
-  function crown(g, i, C) {
-    if (
-      !K.P.opts.crown ||
-      !K.crowned(i) ||
-      K.molded(i, 'crown') ||
-      i.z + i.h + 3 > K.P.room.h + 0.01
-    )
-      return g;
-    const { w, h, d } = i,
-      l = K.legOf(i);
-    if (l) {
-      for (const [q, y, th] of [
-        [l + 0.6, h + 1.4, 1.4],
-        [l + 1.6, h + 3, 1.6],
-      ]) {
-        const A = [
-          [-w / 2, -d / 2],
-          [w / 2, -d / 2],
-          [w / 2, -d / 2 + q],
-        ];
-        poly(
-          g,
-          C.cab,
-          K.LTYPE[i.type]
-            ? [...A, [-w / 2 + q, -d / 2 + q], [-w / 2 + q, d / 2], [-w / 2, d / 2]]
-            : [...A, [-w / 2 + q, d / 2], [-w / 2, d / 2]],
-          null,
-          y,
-          th,
-        );
-      }
-      return g;
-    }
-    bx(g, C.cab, w, 1.4, d + 0.8, 0, h + 0.7, 0.4, 1);
-    bx(g, C.cab, w, 1.6, d + 2, 0, h + 2.2, 1, 1);
     return g;
   }
   /* Sink bowl and faucet, in a group whose +z points to the front */
@@ -2558,6 +2555,7 @@ function THREEv() {
     }
     for (const i of K.P.items) if (i.type === 'top') counter(i);
     for (const i of K.barTops()) counter(i);
+    for (const i of K.autoCrowns()) root.add(molding(i));
   }
   /* The same kitchen with the details that only a photo shows. The 3D view never uses it. */
   let fine = false,

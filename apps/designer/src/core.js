@@ -822,6 +822,17 @@ function moldRuns(slot) {
   }
   return M.moldingRuns(E);
 }
+/* The crown that goes on by itself (P.opts.crown), as moldings that are only drawn and never saved */
+function autoCrowns() {
+  if (!P.opts.crown) return [];
+  return moldRuns('crown').flatMap((r) => {
+    const on = r.keys.map((k) => P.items.find((i) => i.id === k.split(':')[0])),
+      own = on.find((i) => !TRIM.has(i.type));
+    if (r.z + 3 > P.room.h + 0.01 || !on.some(crowned) || on.some((i) => molded(i, 'crown')))
+      return [];
+    return [{ type: 'molding', code: 'CM', color: doorOf(own), ...alongRun('CM', r) }];
+  });
+}
 /* A place next to a cabinet that something covers, at heights from z to z + h */
 function blockedAt(z, h, skip = []) {
   const at = { z, h },
@@ -2891,6 +2902,7 @@ export const K = {
   counterPoly,
   barTops,
   fallJoint,
+  autoCrowns,
   splash,
   toWorld,
   box,

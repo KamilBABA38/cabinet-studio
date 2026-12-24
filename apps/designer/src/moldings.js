@@ -407,32 +407,152 @@ export function follow(items, find, place, copy, upright = () => null) {
 }
 
 /* ----- Profiles, seen from the left end: [distance from the back, height] ----- */
-export function profile(code, h, d) {
-  const slot = MOLDS[code]?.slot,
-    out = [[0, 0]];
-  if (slot === 'crown') {
-    /* a cove between two small steps */
-    const a = d * 0.2,
-      b = d * 0.84,
-      lo = h * 0.13,
-      hi = h * 0.84;
-    out.push([a, 0], [a, lo]);
-    for (let k = 1; k <= 8; k++) {
-      const t = (k / 8) * (Math.PI / 2);
-      out.push([a + (b - a) * (1 - Math.cos(t)), lo + (hi - lo) * Math.sin(t)]);
-    }
-    out.push([d, hi], [d, h]);
-  } else if (slot === 'rail') out.push([d, 0], [d, h * 0.7], [d * 0.6, h * 0.85], [d * 0.6, h]);
-  else if (slot === 'base') out.push([d, 0], [d, h * 0.8], [d * 0.55, h * 0.88], [d * 0.4, h]);
-  else if (slot === 'round') {
-    for (let k = 0; k <= 6; k++) {
-      const t = (k / 6) * (Math.PI / 2);
-      out.push([d * Math.cos(t), h * Math.sin(t)]);
-    }
-    return out;
-  } else out.push([d, 0], [d, h]);
-  out.push([0, h]);
+/* Part of a circle or ellipse from p to q in n steps. hollow: it bends inwards, as in a cove; it leaves p
+   upwards then, and a round one arrives at q upwards. to: how much of the quarter is used. */
+function bend(p, q, n, hollow, to = 90) {
+  const all = (to * Math.PI) / 180,
+    out = [];
+  for (let k = 1; k <= n; k++) {
+    const t = (k / n) * all,
+      a = (1 - Math.cos(t)) / (1 - Math.cos(all)),
+      b = Math.sin(t) / Math.sin(all);
+    out.push(
+      hollow
+        ? [p[0] + (q[0] - p[0]) * a, p[1] + (q[1] - p[1]) * b]
+        : [p[0] + (q[0] - p[0]) * b, p[1] + (q[1] - p[1]) * a],
+    );
+  }
   return out;
+}
+/* The front of each molding from the bottom to the top, in inches at its real size */
+const FACE = {
+  /* a small step and a bead, a deep cove, and a thin lip on top */
+  crown: [
+    [0.3, 0],
+    [0.35, 0.04],
+    [0.35, 0.28],
+    [0.43, 0.28],
+    ...bend([0.43, 0.28], [0.64, 0.52], 6, false),
+    [0.64, 0.58],
+    [0.72, 0.58],
+    ...bend([0.72, 0.58], [2.34, 3.34], 18, true, 80),
+    [2.34, 3.44],
+    [2.46, 3.44],
+    [2.5, 3.48],
+    [2.5, 3.71],
+    [2.46, 3.75],
+  ],
+  /* flat below, and a hollow that goes back to the cabinet above it */
+  rail: [
+    [0.7325, 0],
+    ...bend([0.7325, 0], [0.8125, 0.08], 3, false),
+    [0.8125, 0.92],
+    ...bend([0.8125, 0.92], [0.7125, 1.02], 3, true),
+    [0.68, 1.02],
+    ...bend([0.68, 1.02], [0.42, 1.52], 8, false),
+    [0.42, 1.6],
+    [0.5, 1.64],
+    [0.5, 2],
+  ],
+  /* a tall flat board with a step, a hollow and a small round on top */
+  base: [
+    [0.71, 0],
+    [0.75, 0.04],
+    [0.75, 3.36],
+    ...bend([0.75, 3.36], [0.67, 3.44], 3, true),
+    [0.62, 3.44],
+    ...bend([0.62, 3.44], [0.36, 3.94], 8, false),
+    [0.36, 4.02],
+    [0.42, 4.02],
+    [0.42, 4.3],
+    ...bend([0.42, 4.3], [0.24, 4.5], 5, true),
+  ],
+  round: [[0.75, 0], ...bend([0.75, 0], [0, 0.75], 14, true).slice(0, -1)],
+};
+export function profile(code, h, d) {
+  const m = MOLDS[code],
+    face = FACE[m?.slot];
+  if (face) {
+    const x = d / Math.max(...face.map((q) => q[0])),
+      y = h / Math.max(...face.map((q) => q[1]));
+    return [[0, 0], ...face.map((q) => [q[0] * x, q[1] * y]), [0, h]];
+  }
+  const e = Math.min(0.04, d / 4);
+  return [
+    [0, 0],
+    [d - e, 0],
+    [d, e],
+    [d, h - e],
+    [d - e, h],
+    [0, h],
+  ];
+}
+/* Rounds the corners of an outline: a point with a third number has that radius */
+function rounded(p, n = 5) {
+  return p.flatMap(([x, y, r], k) => {
+    if (!r) return [[x, y]];
+    const to = (q) => {
+        const l = Math.hypot(q[0] - x, q[1] - y),
+          s = Math.min(r, l * 0.49) / l;
+        return [x + (q[0] - x) * s, y + (q[1] - y) * s];
+      },
+      a = to(p.at(k - 1)),
+      b = to(p[(k + 1) % p.length]);
+    return Array.from({ length: n + 1 }, (_, j) => {
+      const t = j / n,
+        s = 1 - t;
+      return [0, 1].map((c) => s * s * a[c] + 2 * s * t * [x, y][c] + t * t * b[c]);
+    });
+  });
+}
+/* An upright piece seen from above: [x, towards the front], around its middle */
+export function section(code, w, d, side = 'b') {
+  const { slot } = MOLDS[code],
+    x = w / 2,
+    y = d / 2,
+    s = side[0] === 'a' ? -1 : 1;
+  if (slot === 'outside') {
+    const t = WRAP;
+    return rounded([
+      [-x, y - t],
+      [x - t, y - t],
+      [x - t, -y],
+      [x, -y, 0.06],
+      [x, y, 0.13],
+      [-x, y, 0.06],
+    ]).map((q) => [q[0] * s, q[1]]);
+  }
+  if (slot === 'inside') {
+    /* a hollow between the two fronts, with a thin edge on each */
+    const e = 0.1;
+    return [[-x, -y], [x, -y], [x, e - y], ...bend([x, e - y], [e - x, y], 10, false), [-x, y]].map(
+      (q) => [q[0] * -s, q[1]],
+    );
+  }
+  const r = Math.min(d * 0.45, 0.17);
+  return rounded([
+    [-x, -y],
+    [x, -y],
+    [x, y, r],
+    [-x, y, r],
+  ]);
+}
+/* Which way a closed outline faces: for every side the direction at its start and at its end. They are
+   the same where two sides meet smoothly, so that a curve is not drawn as flat strips. */
+export function outward(p) {
+  const at = (k) => p[(k + p.length) % p.length],
+    turn = Math.sign(p.reduce((s, a, k) => s + a[0] * at(k + 1)[1] - at(k + 1)[0] * a[1], 0)),
+    face = p.map((a, k) => {
+      const b = at(k + 1),
+        l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      return [(turn * (b[1] - a[1])) / l, (turn * (a[0] - b[0])) / l];
+    }),
+    meet = (a, b) => {
+      if (a[0] * b[0] + a[1] * b[1] < 0.82) return null;
+      const l = Math.hypot(a[0] + b[0], a[1] + b[1]);
+      return [(a[0] + b[0]) / l, (a[1] + b[1]) / l];
+    };
+  return face.map((f, k) => [meet(face.at(k - 1), f) ?? f, meet(f, face[(k + 1) % p.length]) ?? f]);
 }
 /* Outline of the molding at distance o from its back, seen from above: around exposed ends and with
    mitred corners. Local coordinates of the item. */
