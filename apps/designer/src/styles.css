@@ -273,6 +273,17 @@ header {
   gap: 1px;
   font-size: 11.5px;
 }
+/* the edge of a countertop seen from the side */
+.edge {
+  width: 51px;
+  height: 30px;
+  flex: none;
+}
+.edge path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+}
 .ui > span {
   color: var(--mut);
 }

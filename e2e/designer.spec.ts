@@ -1512,6 +1512,102 @@ async function dragBy(page: Page, handle: Locator, dx: number, dy: number) {
   await page.mouse.up();
 }
 
+test('scribe, corner and other moldings go on a cabinet with a check mark and follow it', async ({
+  page,
+}) => {
+  await newProject(page);
+  await placeAt(page, 'B24', 60, 60);
+  const props = page.locator('#props'),
+    mold = page.locator('#svg .mold'),
+    box = props.locator('section').filter({ has: page.getByRole('heading', { name: 'Moldings' }) });
+  await box.getByLabel('Outside corner').check();
+  await expect(mold).toHaveCount(2);
+  await box.getByLabel('Toe kick').check();
+  await box.getByLabel('Furniture base').check();
+  await expect(mold).toHaveCount(4);
+  // Crown and light rail are for other cabinets.
+  await expect(box.getByLabel('Light rail')).toHaveCount(0);
+
+  const left = async () =>
+    Math.min(...(await mold.evaluateAll((a) => a.map((q) => q.getBoundingClientRect().left))));
+  const before = await left();
+  for (let k = 0; k < 4; k++) await page.keyboard.press('ArrowRight');
+  await expect(mold).toHaveCount(4);
+  expect(await left()).toBeGreaterThan(before + 1);
+
+  await box.getByLabel('Outside corner').uncheck();
+  await expect(mold).toHaveCount(2);
+  await page.keyboard.press('Delete');
+  await expect(mold).toHaveCount(0);
+});
+
+/** The project on the screen, as it is saved. */
+function saved(page: Page) {
+  return page.evaluate(() => {
+    const id = JSON.parse(localStorage.getItem('kd.last') ?? '""') as string;
+    return (
+      JSON.parse(localStorage.getItem('kd.projects') ?? '{}') as Record<
+        string,
+        {
+          opts: { edge?: string };
+          items: { code: string; open?: number; pull?: number; edge?: string }[];
+        }
+      >
+    )[id];
+  });
+}
+
+test('doors open to an angle, and roll-out trays come out', async ({ page }) => {
+  await newProject(page);
+  await placeCabinet(page, 'B24');
+  const props = page.locator('#props'),
+    cabinet = async () => (await saved(page))?.items.find(({ code }) => code === 'B24');
+  await props.getByRole('button', { name: 'Add roll-out tray' }).click();
+  await props.getByRole('button', { name: 'One more ROT24' }).click();
+  await expect(props.getByLabel('Pull out the trays')).toHaveCount(0);
+  await props.getByLabel('Door angle').fill('95');
+  await props.getByLabel('Door angle').press('Enter');
+  await props.getByLabel('Pull out the trays').fill('12');
+  await props.getByLabel('Pull out the trays').press('Enter');
+  expect(await cabinet()).toMatchObject({ open: 95, pull: 12 });
+
+  // A door that is nearly closed has no room for a tray, and nothing opens too far.
+  await props.getByLabel('Door angle').fill('30');
+  await props.getByLabel('Door angle').press('Enter');
+  expect(await cabinet()).toMatchObject({ open: 30 });
+  expect(await cabinet()).not.toHaveProperty('pull');
+  await props.getByLabel('Door angle').fill('400');
+  await props.getByLabel('Door angle').press('Enter');
+  await expect(props.getByLabel('Door angle')).toHaveValue(/^30/);
+
+  // All at once.
+  await page.getByRole('tab', { name: 'Presentation' }).click();
+  const ribbon = page.locator('#ribbon');
+  await ribbon.getByRole('button', { name: 'Close doors' }).click();
+  expect(await cabinet()).not.toHaveProperty('open');
+  await ribbon.getByLabel('Open to angle').fill('110');
+  await ribbon.getByLabel('Open to angle').press('Enter');
+  await ribbon.getByRole('button', { name: 'Open doors' }).click();
+  expect(await cabinet()).toMatchObject({ open: 110 });
+  await openView(page, '3D');
+  await expect(page.locator('#gl canvas')).toBeVisible();
+});
+
+test('a countertop gets another edge, in the whole kitchen or on one cabinet', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Surfaces' }).click();
+  await page.locator('#ribbon').getByLabel('Countertop edge').selectOption('Ogee');
+  expect((await saved(page))?.opts.edge).toBe('ogee');
+  await openView(page, 'Price list');
+  await expect(page.locator('#main')).toContainText('ogee edge');
+  await openView(page, 'Plan');
+  await page.getByRole('tab', { name: 'Home' }).click();
+  await clickPlan(page, 45, 16);
+  await page.locator('#props').getByLabel('Countertop edge').selectOption('Full bullnose');
+  expect((await saved(page))?.items.filter(({ edge }) => edge === 'full')).toHaveLength(1);
+  await openView(page, 'Price list');
+  await expect(page.locator('#main')).toContainText(/bullnose/);
+});
+
 test('a right-click on a molding lets its ends be dragged', async ({ page }) => {
   const length = page.locator('#props').getByLabel('Length');
   const end = (k: string) => page.locator(`#svg .vx[data-mz="${k}"]`);

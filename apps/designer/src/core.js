@@ -8,6 +8,7 @@ import * as D from './doorstyles.js';
 import { LC_DATE, LC_REV, lineCraftItems } from './linecraft.js';
 import * as GAP from './gaps.js';
 import * as M from './moldings.js';
+import { EDGES, edgeProfile } from './edges.js';
 import * as W from './wallmove.js';
 import * as O from './outside.js';
 import { accessoryText, orderList } from './orderlist.js';
@@ -658,6 +659,8 @@ const ui = {
   /* the selected molding while its ends can be dragged */
   grip: null,
   crown: 'CM',
+  /* how far the button opens doors */
+  angle: 90,
   px: 0.2,
   step: 15,
   shape: { w: 144, d: 120 },
@@ -684,6 +687,7 @@ function followMolds() {
       moldRuns,
       (code, r) => alongRun(code, r),
       (m) => ({ ...m, id: uid() }),
+      uprightOf,
     );
 }
 /* The outside walls were deleted: the room is the floor between the walls that were drawn */
@@ -809,7 +813,8 @@ function moldRuns(slot) {
     const foot = i.z === 0 && !soft ? 4.5 : 0,
       /* an upright piece also belongs on the joint between two styles */
       style = slot === 'up' ? null : doorOf(i);
-    for (const e of edgesOf(i)) E.push({ ...e, z, soft, style, foot: i.z + foot, top: topOf(i) });
+    for (const e of edgesOf(i))
+      E.push({ ...e, z, soft, style, low: i.z, foot: i.z + foot, top: topOf(i) });
   }
   return M.moldingRuns(E);
 }
@@ -835,13 +840,30 @@ function alongRun(code, r) {
     blocked: blockedAt(m.slot === 'crown' ? r.z - 3 : r.z + 1, 2),
   });
 }
+/* What stands around the cabinets, for upright pieces. taken: next to the front e, near its top or bottom */
+function around() {
+  const at = new Map(),
+    look = (z) => at.get(z) ?? at.set(z, blockedAt(z, 2)).get(z),
+    walls = P.walls.map((w) => G.wallQuad(w, P.walls).map(([x, y]) => ({ x, y }))),
+    floors = [G.outline(P.room), ...G.wallFloors(P)];
+  return {
+    taken: (x, y, e) => look(e.foot + 1)(x, y) || look(e.top - 3)(x, y),
+    wall: (x, y) => !floors.some((p) => G.inside(p, x, y)) || walls.some((q) => G.inside(q, x, y)),
+  };
+}
+const samePlace = (m, u) => m.side === u.side && m.on?.[0] === u.on[0];
+/* Where the upright piece m stands on its cabinet now; null when that place is gone */
+function uprightOf(m) {
+  const u = M.uprightPlaces(m.code, moldRuns('up'), around()).find((q) => samePlace(m, q));
+  return u ? M.standing(u) : null;
+}
 /* Where molding m goes when it is held at (x, y): along the cabinets there, or free */
 function moldAt(m, x, y) {
   const k = M.MOLDS[m.code];
   if (!k) return { x, y };
   if (k.up) {
-    const u = M.uprightAt(m.code, moldRuns('up'), x, y);
-    if (u) return u;
+    const u = M.uprightAt(m.code, moldRuns('up'), x, y, 14, around());
+    if (u) return M.tallTo(u, samePlace(m, u) ? m.cut : undefined);
   } else {
     const r = M.nearestRun(moldRuns(k.slot), x, y);
     if (r) return M.cutTo(alongRun(m.code, r), m.on?.join() === r.keys.join() ? m.cut : undefined);
@@ -850,6 +872,7 @@ function moldAt(m, x, y) {
     x: Math.round(x * 4) / 4,
     y: Math.round(y * 4) / 4,
     on: undefined,
+    side: undefined,
     cut: undefined,
     rl: 0,
     rr: 0,
@@ -860,10 +883,12 @@ function moldAt(m, x, y) {
 /* From now on it no longer follows cabinets */
 function setLoose(i) {
   delete i.on;
+  delete i.side;
   delete i.cut;
 }
 /* The molding along its whole row, without what the user cut off; null when it follows no cabinets */
 function wholeMold(i) {
+  if (i.on && M.MOLDS[i.code]?.up) return uprightOf(i);
   const r = i.on && moldRuns(M.MOLDS[i.code]?.slot).find((q) => q.keys.join() === i.on.join());
   return r ? alongRun(i.code, r) : null;
 }
@@ -1272,6 +1297,75 @@ function moveTop(t, side, v) {
 /* The countertop that is selected */
 const selTop = () => (ui.tsel ? topRun(P.items.find((i) => i.id === ui.tsel)) : null);
 const topThick = () => P.opts.ctT;
+/* The edge of the countertop over i: its own, or the one of the kitchen */
+const edgeOf = (i) => (EDGES[i.edge] ? i.edge : EDGES[P.opts.edge] ? P.opts.edge : 'eased');
+const setEdge = (i, v) => {
+  if (v) i.edge = v;
+  else delete i.edge;
+};
+/* The edges in the design other than the standard one, by name */
+const edgeNames = () => {
+  const s = new Set(topPieces().flatMap((t) => t.items.map(edgeOf)));
+  return s.size > 1 || !s.has('eased') ? [...s].map((k) => EDGES[k]) : [];
+};
+/* The edge seen from the side, drawn small */
+function edgePic(kind, th) {
+  const p = edgeProfile(kind, th),
+    k = Math.min(16 / th, 12);
+  return `<svg class="edge" viewBox="0 0 34 20" role="img" aria-label="${EDGES[kind]} edge"><path d="M1 2H${p
+    .map(([x, y]) => `${(31 - x * k).toFixed(2)} ${(2 + y * k).toFixed(2)}`)
+    .join('L')
+    .replace(' ', 'V')}H1"/></svg>`;
+}
+const edgeSel = (attr, v, same) =>
+  `<select ${attr} aria-label="Countertop edge">${same ? opt('', same, v) : ''}${Object.entries(
+    EDGES,
+  )
+    .map(([k, l]) => opt(k, l, v))
+    .join('')}</select>`;
+/* ----- Doors that stand open in 3D and in photos ----- */
+/* i.open: how far the doors of a cabinet are open, in degrees. i.pull: how far its roll-out trays and
+   trash cans are pulled out, in inches. */
+const hasDoors = (i) =>
+  isCab(i) && (isCorner(i) || fronts(i).some((f) => f.k === 'door' || f.k === 'glass'));
+const MAXOPEN = 170;
+/* A tray only comes out past a door that is out of its way */
+const CLEAR = 80;
+function setOpen(i, v) {
+  const n = Math.round(Math.max(0, Math.min(MAXOPEN, v)));
+  if (n) i.open = n;
+  else delete i.open;
+  if (!i.show && n < CLEAR) delete i.pull;
+}
+const pulls = (i) => (i.show || i.open >= CLEAR) && accBoxes(i).some((a) => a.kind !== 'rack');
+/* The doors that the button opens: of the selected cabinets, or else of all */
+const doorCabs = () => {
+  const a = selItems().filter(hasDoors);
+  return a.length ? a : P.items.filter(hasDoors);
+};
+function openProps(i) {
+  if (!hasDoors(i)) return '';
+  const v = i.open || 0;
+  return `<section><h3>Doors in 3D</h3><div class="f"><span>Open</span><input type="range" data-open="slide" aria-label="Slide to open the doors" min="0" max="${MAXOPEN}" step="5" value="${v}"><span>Angle</span><input data-open="type" aria-label="Door angle" inputmode="decimal" value="${v}\u00b0">${
+    pulls(i)
+      ? `<span>Pull out</span><input data-open="pull" aria-label="Pull out the trays" value="${esc(fmt(i.pull || 0))}">`
+      : ''
+  }</div>${ui.view === '3d' ? '' : '<p class="mut" style="font-size:12.5px;margin:8px 0 0">You see it in 3D and in photos.</p>'}</section>`;
+}
+function openChange(k, t) {
+  const i = sel();
+  if (!i) return;
+  const v = k === 'pull' ? parseLen(t.value) : parseFloat(t.value);
+  if (!(v >= 0 && v <= (k === 'pull' ? 20 : MAXOPEN))) {
+    toast(k === 'pull' ? 'Enter 0" to 20".' : `Enter an angle from 0 to ${MAXOPEN}.`);
+    renderProps();
+    return;
+  }
+  if (k !== 'pull') setOpen(i, v);
+  else if (v) i.pull = v;
+  else delete i.pull;
+  commit();
+}
 /* Height of the finished work surface */
 const workTop = (i) => (i.type === 'top' ? topOf(i) : topOf(i) + topThick());
 function counterPoly(i) {
@@ -2629,6 +2723,7 @@ export const K = {
   coveredBy,
   molded,
   accBoxes,
+  edgeOf,
   workTop,
   topThick,
   ext,
@@ -2696,6 +2791,11 @@ const IC = {
   rail: 'M4 2v9h12V2M6 11v5h8v-5',
   toe: 'M3 3h14v9H3zM5 12v5h12v-5',
   fbase: 'M3 3h14v7H3zM2 10h16v7H2z',
+  scribe: 'M3 2v16M6 3h11v14H6zM6 3h2.5v14H6z',
+  ocorner: 'M4 3h9v10H4zM16 6v10H7',
+  dooropen: 'M3 3h14v14H3zM3 3l7 3v14l-7-3',
+  doorshut: 'M3 3h14v14H3zM10 3v14M8 9v2M12 9v2',
+  batten: 'M2 4h16v12H2zM8.5 4v12M11.5 4v12',
   round: 'M4 3v14h12q0-12-12-14z',
   app: 'M3 4h14v13H3zM3 8h14M5.5 11h9v4h-9zM6 6h.5M9 6h.5M12 6h.5',
   photo: 'M3 5h3l1.5-2h5L14 5h3v11H3zM10 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
@@ -2734,6 +2834,18 @@ const CATI = {
   acc: ['Moldings', 'acc'],
   app: ['Appliances', 'app'],
   open: ['Openings', 'window'],
+};
+const CROWNS = { CM: 'Cove 3-3/4"', CM4R: 'Crown 4-3/4"' };
+/* The moldings that go on a cabinet with one click */
+const CABMOLDS = {
+  ...CROWNS,
+  LRM8: 'Light rail',
+  TK8: 'Toe kick',
+  FBM8: 'Furniture base',
+  QR8: 'Quarter round',
+  SM8: 'Scribe',
+  OCM8: 'Outside corner',
+  BM8: 'Batten',
 };
 function ribbonHTML() {
   const i = sel(),
@@ -2838,7 +2950,9 @@ function ribbonHTML() {
         usel(
           'Crown',
           'data-ui="crown" data-k="text"',
-          ['CM', 'CM4R'].map((q) => opt(q, q, ui.crown)).join(''),
+          Object.entries(CROWNS)
+            .map(([q, text]) => opt(q, text, ui.crown))
+            .join(''),
         ) +
           [
             [ui.crown, 'Crown', 'crown'],
@@ -2856,6 +2970,23 @@ function ribbonHTML() {
               }),
             )
             .join(''),
+      ) +
+      grp(
+        'Add at ends and joints',
+        [
+          ['SM8', 'Scribe', 'scribe', 'where cabinets end at a wall'],
+          ['OCM8', 'Outside corner', 'ocorner', 'on every open end of the cabinets'],
+          ['BM8', 'Batten', 'batten', 'on the joint of cabinets back to back, or click a joint'],
+        ]
+          .filter(([q]) => activeCat().items.some((i) => i.code === q))
+          .map(([q, text, icon, tip]) =>
+            tb('moldall', text, icon, {
+              v: q,
+              on: moldedAll(q),
+              tip: moldedAll(q) ? 'Take it off all cabinets' : q + ' ' + tip,
+            }),
+          )
+          .join(''),
       ),
     surfaces: () =>
       grp(
@@ -2863,7 +2994,7 @@ function ribbonHTML() {
         usel('Material', 'data-set="style.counter"', mat('counter')) +
           tb('photo', 'From photo', 'photo', { v: 'counter' }) +
           own('counter') +
-          `<label class="ui"><span>Overhang</span><input data-ctg="ctO" value="${esc(fmt(P.opts.ctO))}"></label><label class="ui"><span>Thickness</span><input data-ctg="ctT" value="${esc(fmt(P.opts.ctT))}"></label>`,
+          `<label class="ui"><span>Edge</span>${edgeSel('data-set="opts.edge"', EDGES[P.opts.edge] ? P.opts.edge : 'eased')}</label>${edgePic(EDGES[P.opts.edge] ? P.opts.edge : 'eased', P.opts.ctT)}<label class="ui"><span>Overhang</span><input data-ctg="ctO" value="${esc(fmt(P.opts.ctO))}"></label><label class="ui"><span>Thickness</span><input data-ctg="ctT" value="${esc(fmt(P.opts.ctT))}"></label>`,
       ) +
       grp(
         'Own countertop piece',
@@ -2904,6 +3035,12 @@ function ribbonHTML() {
           tb('viewadd', 'Save this view', 'keep', { dis: ui.view !== '3d' }),
       ) +
       grp(
+        selItems().some(hasDoors) ? 'Doors of the selected cabinets' : 'Doors of all cabinets',
+        `<label class="ui lim"><span>Open to</span><input data-angle aria-label="Open to angle" inputmode="decimal" value="${ui.angle}\u00b0"></label>` +
+          tb('doors', 'Open doors', 'dooropen', { v: 'open', dis: !doorCabs().length }) +
+          tb('doors', 'Close doors', 'doorshut', { v: '', dis: !doorCabs().some((i) => i.open) }),
+      ) +
+      grp(
         'Photo',
         tb('render', 'Realistic photo', 'render') +
           (P.renders && ui.view !== '3d' ? tb('rnshow', 'Saved renders', 'photo') : ''),
@@ -2917,7 +3054,29 @@ function ribbonHTML() {
 }
 /* Rows that get this molding with one click: no light rail high up, over a refrigerator */
 const moldRows = (s) => moldRuns(s).filter((r) => s !== 'rail' || r.z < 66);
+/* What molding `code` needs: [{ at, has }], at: its place, has: the one that is already there. On all
+   cabinets, or only on the row of cabinet i. */
+function moldPlaces(code, i) {
+  const { up, slot } = M.MOLDS[code],
+    mine = (r) => !i || r.keys.some((k) => k.startsWith(i.id + ':')),
+    there = (f) => P.items.find((m) => M.isMold(m) && m.code === code && f(m));
+  if (!up)
+    return moldRows(slot)
+      .filter(mine)
+      .map((r) => ({ at: alongRun(code, r), has: there((m) => M.covers(m, r.edges, slot)) }));
+  const runs = moldRuns('up'),
+    keys = new Set(runs.filter(mine).flatMap((r) => r.keys)),
+    ends = i ? edgesOf(i).flatMap((e) => [e.a, e.b]) : [],
+    beside = (q) => ends.some((e) => Math.hypot(e[0] - q.p[0], e[1] - q.p[1]) < 0.4);
+  return M.uprightPlaces(code, runs, around())
+    .filter((q) => (q.auto && keys.has(q.on[0])) || (slot === 'seam' && q.joint && beside(q)))
+    .map((q) => ({ at: M.standing(q), has: there((m) => M.sameSpot(m, { ...q, code })) }));
+}
 const moldedAll = (code) => {
+  if (M.MOLDS[code].up) {
+    const a = moldPlaces(code);
+    return a.length > 0 && a.every((q) => q.has);
+  }
   const s = M.MOLDS[code].slot,
     R = moldRows(s);
   return (
@@ -3254,7 +3413,9 @@ function drawPlan() {
       ? 'Drag a wall to move it. Drag a corner to change the size, or click a wall and type it. Right drag: move the view.'
       : ui.placing?.type === 'accessory'
         ? M.MOLDS[ui.placing.code]
-          ? `${ui.placing.code}: point at a row of cabinets and click. It takes the length of the whole row. Esc to cancel.`
+          ? M.MOLDS[ui.placing.code].up
+            ? `${ui.placing.code}: click the end or the joint of a cabinet. It stays on that cabinet. Esc to cancel.`
+            : `${ui.placing.code}: point at a row of cabinets and click. It takes the length of the whole row. Esc to cancel.`
           : `${ui.placing.code}: click the cabinet that gets it. Esc to cancel.`
         : ui.tab === 'surfaces' && !ui.placing
           ? selTop()
@@ -3347,7 +3508,7 @@ function renderProps() {
   ${isCab(i) ? `<span>Door style</span>${doorSel(i, 'Same as kitchen')}` : ''}
   ${OPEN.has(i.type) || i.type === 'top' ? '' : `<span>${L('Özel fiyat $', 'Price override $')}</span><input data-iset="price" data-k="price" inputmode="decimal" placeholder="${isCab(i) ? L('katalogdan', 'from catalog') : '0'}" value="${i.price ?? ''}">`}
   ${isCab(i) ? `<span>${L('Not', 'Note')}</span><input data-iset="note" value="${esc(i.note)}">` : ''}</div><p class="mut" style="font-size:12.5px;margin:8px 0 0">Left and right are as you see it from the front. Type a gap to move it.</p>${doorRow(i)}
-  <div class="row" style="margin-top:14px">${centerBtn(i)}<button data-act="rot">${L('Döndür', 'Rotate')}</button><button data-act="dup">${L('Çoğalt', 'Duplicate')}</button><button class="dan" data-act="del">${L('Sil', 'Delete')}</button></div>${touchBtn(i)}</section>${viewProps(i, on, F)}${accProps(i)}${topProps(i)}`;
+  <div class="row" style="margin-top:14px">${centerBtn(i)}<button data-act="rot">${L('Döndür', 'Rotate')}</button><button data-act="dup">${L('Çoğalt', 'Duplicate')}</button><button class="dan" data-act="del">${L('Sil', 'Delete')}</button></div>${touchBtn(i)}</section>${viewProps(i, on, F)}${openProps(i)}${accProps(i)}${cabMolds(i)}${topProps(i)}`;
   } else if (!h) {
     const R = P.room;
     h = `${bad.size ? `<div class="warn">${L(`${bad.size} parça çakışıyor ya da odaya sığmıyor. Planda kırmızı görünüyorlar.`, `${bad.size} items overlap or do not fit. They are red on the plan.`)}</div>` : ''}${warnProps()}
@@ -3465,6 +3626,57 @@ function doorRow(i) {
     ? `<div class="row" style="margin-top:10px"><button data-act="doorrow">Use this door style for all ${row.length} connected cabinets</button></div>`
     : '';
 }
+/* Upright pieces on all cabinets, or off again */
+function endsAll(code) {
+  const c = activeCat().items.find((i) => i.code === code),
+    a = moldPlaces(code);
+  if (!a.length) {
+    if (code === 'BM8') {
+      startPlacing(c);
+      toast('Click the joint between two cabinets that gets the batten.');
+    } else
+      toast(
+        code === 'SM8'
+          ? 'No cabinets end at a wall here. Pick SM8 in the list to place one by hand.'
+          : 'There is no open cabinet end here.',
+      );
+    return;
+  }
+  if (a.every((q) => q.has)) P.items = P.items.filter((m) => !(M.isMold(m) && m.code === code));
+  else {
+    const fresh = a.filter((q) => !q.has);
+    for (const { at } of fresh) addMold({ ...newMold(c), ...at });
+    toast(`${code} added in ${fresh.length === 1 ? 'one place' : fresh.length + ' places'}.`);
+  }
+  commit();
+}
+/* One molding on or off the row of cabinet i */
+function moldOn(i, code, on) {
+  const c = activeCat().items.find((q) => q.code === code),
+    a = moldPlaces(code, i);
+  if (on) for (const { at, has } of a) has || addMold({ ...newMold(c), ...at });
+  else {
+    const gone = new Set(a.map((q) => q.has));
+    P.items = P.items.filter((m) => !gone.has(m));
+  }
+  commit();
+}
+/* The moldings that fit the selected cabinet, each with a check mark */
+function cabMolds(i) {
+  if (!isCab(i) || TRIM.has(i.type)) return '';
+  const h = Object.entries(CABMOLDS)
+    .filter(([q]) => activeCat().items.some((c) => c.code === q))
+    .map(([q, text]) => [q, text, moldPlaces(q, i)])
+    .filter((q) => q[2].length)
+    .map(
+      ([q, text, a]) =>
+        `<label class="row"><input type="checkbox" data-mold="${q}" ${a.every((k) => k.has) ? 'checked' : ''}>${text}</label>`,
+    )
+    .join('');
+  return h
+    ? `<section><h3>Moldings</h3><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${h}</div><p class="mut" style="font-size:12.5px;margin:8px 0 0">They go along the whole row and follow the cabinets when you move them.</p></section>`
+    : '';
+}
 /* While a molding or accessory is on the pointer it can also go to the price list alone */
 function placeProps() {
   const c = ui.placing;
@@ -3567,7 +3779,8 @@ function accProps(i) {
     has = i.acc || [];
   if (!fit.length && !has.length) return '';
   const more = fit.filter((c) => !accCount(i, c.code)),
-    inside = accBoxes(i).some((a) => a.kind !== 'rack');
+    inside = accBoxes(i).some((a) => a.kind !== 'rack'),
+    tray = more.find((c) => M.accessoryKind(c.code).kind === 'tray');
   return `<section><h3>Accessories</h3>${has
     .map(
       (a) =>
@@ -3575,7 +3788,7 @@ function accProps(i) {
     )
     .join(
       '',
-    )}${more.length ? `<select data-accadd aria-label="Add accessory">${opt('', 'Add accessory', '')}${more.map((c) => opt(c.code, c.code + ' ' + nm(c), '')).join('')}</select>` : ''}${inside ? `<label class="row" style="margin-top:8px"><input type="checkbox" data-show ${i.show ? 'checked' : ''}>Show it open in 3D</label>` : ''}</section>`;
+    )}${tray ? `<div class="row" style="margin-bottom:8px"><button data-act="acc" data-v="${esc(tray.code)}" data-n="1">Add roll-out tray</button></div>` : ''}${more.length ? `<select data-accadd aria-label="Add accessory">${opt('', 'Add accessory', '')}${more.map((c) => opt(c.code, c.code + ' ' + nm(c), '')).join('')}</select>` : ''}${inside ? `<label class="row" style="margin-top:8px"><input type="checkbox" data-show ${i.show ? 'checked' : ''}>Show it without doors in 3D</label>` : ''}</section>`;
 }
 /* Countertop over the selected cabinet, or the selected countertop piece */
 function topProps(i) {
@@ -3590,7 +3803,7 @@ function topProps(i) {
     .map((x) => opt(x[0], pair(x[1]), i.cmat || ''))
     .join(
       '',
-    )}</select></div>${top ? '' : `<label class="row" style="margin-top:8px"><input type="checkbox" data-ct="off" ${i.ct?.off ? 'checked' : ''}>No countertop on this cabinet</label>${i.ct?.off || isCorner(i) ? '' : '<div class="row" style="margin-top:10px"><button data-act="toprun">Resize by dragging</button></div>'}`}</section>`;
+    )}</select><span>Edge</span><div class="row">${edgeSel('data-cedge', i.edge || '', 'Same as kitchen')}${edgePic(edgeOf(i), top ? i.h : topThick())}</div></div>${top ? '' : `<label class="row" style="margin-top:8px"><input type="checkbox" data-ct="off" ${i.ct?.off ? 'checked' : ''}>No countertop on this cabinet</label>${i.ct?.off || isCorner(i) ? '' : '<div class="row" style="margin-top:10px"><button data-act="toprun">Resize by dragging</button></div>'}`}</section>`;
 }
 /* The countertop selected on the plan or an elevation: one size for the whole piece */
 function runProps() {
@@ -3614,7 +3827,9 @@ function runProps() {
     'counter',
   )
     .map((x) => opt(x[0], pair(x[1]), mats.size === 1 ? [...mats][0] : ''))
-    .join('')}</select></div>${
+    .join(
+      '',
+    )}</select><span>Edge</span><div class="row">${edgeSel('data-tt="edge"', new Set(t.items.map((q) => q.edge || '')).size === 1 ? i.edge || '' : '', 'Same as kitchen')}${edgePic(edgeOf(i), topThick())}</div></div>${
     t.corner
       ? ''
       : '<p class="mut" style="font-size:12.5px;margin:8px 0 0">It follows its cabinets when you move them. A free piece can be put anywhere.</p>'
@@ -3627,6 +3842,11 @@ function runChange(k, el) {
     for (const q of t.items)
       if (el.value) q.cmat = el.value;
       else delete q.cmat;
+    commit();
+    return;
+  }
+  if (k === 'edge') {
+    for (const q of t.items) setEdge(q, el.value);
     commit();
     return;
   }
@@ -3696,8 +3916,13 @@ function wallProps() {
 }
 /* The door styles in the price list, by name */
 const doorNames = (c) => c.styles.map(doorName).join(', ');
+const edgeText = () => {
+  const a = edgeNames();
+  return a.length ? `, ${a.join(' and ').toLowerCase()} edge` : '';
+};
 /* What the countertop and tile lines say in the price list, the quote and the file for Excel */
-const counterText = (c) => c.sqft.toFixed(1) + ' sq ft' + (c.low ? ', with 4" backsplash' : ''),
+const counterText = (c) =>
+    c.sqft.toFixed(1) + ' sq ft' + (c.low ? ', with 4" backsplash' : '') + edgeText(),
   /* a photo that is gone is drawn as plain tile */
   tileText = (c) =>
     `${styleOf('splash')[0] === 'none' ? 'Tile' : pair(styleOf('splash')[1])} backsplash, ${c.tileSqft.toFixed(1)} sq ft`;
@@ -4325,7 +4550,7 @@ function buildTopPrint() {
     rows = topPieces().map(({ i, items, w, d }, k) => {
       const sinks = items.filter((q) => /sink/.test(q.type) || q.type === 'vanitycombo'),
         sqft = items.reduce((a, q) => a + area(counterPoly(q)), 0) / 144;
-      return `<tr><td>${k + 1}</td><td><b>${esc(`${fmt(w)} × ${fmt(d)}`)}</b>${isCorner(i) ? ' corner' : ''}</td><td>${fmt(i.type === 'top' ? i.h : topThick())}</td><td>${esc([...new Set(items.map(name))].join(', '))}</td><td>${items
+      return `<tr><td>${k + 1}</td><td><b>${esc(`${fmt(w)} × ${fmt(d)}`)}</b>${isCorner(i) ? ' corner' : ''}</td><td>${fmt(i.type === 'top' ? i.h : topThick())}</td><td>${esc([...new Set(items.map(name))].join(', '))}</td><td>${[...new Set(items.map((q) => EDGES[edgeOf(q)]))].join(', ')}</td><td>${items
         .filter((q) => num.has(q.id))
         .map((q) => num.get(q.id))
         .sort((a, b) => a - b)
@@ -4335,11 +4560,11 @@ function buildTopPrint() {
     });
   if (!rows.length) return false;
   $('#print').innerHTML =
-    `${printHead('Countertop list')}<h2>Countertops</h2><table><thead><tr>${['Piece', 'Length × depth', 'Thickness', 'Material', 'On cabinets', 'Sink'].map((h) => `<th>${h}</th>`).join('')}<th class="num">Sq ft</th></tr></thead><tbody>${rows.join('')}${
+    `${printHead('Countertop list')}<h2>Countertops</h2><table><thead><tr>${['Piece', 'Length × depth', 'Thickness', 'Material', 'Edge', 'On cabinets', 'Sink'].map((h) => `<th>${h}</th>`).join('')}<th class="num">Sq ft</th></tr></thead><tbody>${rows.join('')}${
       c.low
-        ? `<tr><td></td><td><b>4" backsplash</b></td><td></td><td>${esc(name({}))}</td><td></td><td>${feet((c.low * 144) / 4 / 12)} ft long in total</td><td class="num">${feet(c.low)}</td></tr>`
+        ? `<tr><td></td><td><b>4" backsplash</b></td><td></td><td>${esc(name({}))}</td><td></td><td></td><td>${feet((c.low * 144) / 4 / 12)} ft long in total</td><td class="num">${feet(c.low)}</td></tr>`
         : ''
-    }<tr><td></td><td><b>Total</b></td><td></td><td></td><td></td><td></td><td class="num"><b>${feet(c.sqft)}</b></td></tr></tbody></table><p>The cabinet numbers are the ones on the plan. These sizes come from the design: measure on site before cutting.</p><div class="nb"><h2>Plan</h2>${planPrint()}</div>`;
+    }<tr><td></td><td><b>Total</b></td><td></td><td></td><td></td><td></td><td></td><td class="num"><b>${feet(c.sqft)}</b></td></tr></tbody></table><p>The cabinet numbers are the ones on the plan. These sizes come from the design: measure on site before cutting.</p><div class="nb"><h2>Plan</h2>${planPrint()}</div>`;
   return true;
 }
 /* The plan and every wall with something on it. full: the plan gets most of a page */
@@ -4892,6 +5117,7 @@ const ACT = {
           topOf(t.i),
         ),
         ...(t.i.cmat ? { cmat: t.i.cmat } : {}),
+        ...(t.i.edge ? { edge: t.i.edge } : {}),
       };
     P.items.push(n);
     ui.tsel = null;
@@ -4899,6 +5125,10 @@ const ACT = {
     commit();
   },
   moldall(b) {
+    if (M.MOLDS[b.dataset.v].up) {
+      endsAll(b.dataset.v);
+      return;
+    }
     const code = b.dataset.v,
       s = M.MOLDS[code].slot,
       R = moldRows(s),
@@ -4935,6 +5165,11 @@ const ACT = {
     for (const q of row) setDoor(q, i.color);
     commit();
     toast(`${doorName(doorOf(i))} is now on ${row.length} cabinets.`);
+  },
+  doors(b) {
+    for (const i of doorCabs()) setOpen(i, b.dataset.v ? ui.angle : 0);
+    commit();
+    if (b.dataset.v && ui.view !== '3d') toast('The doors are open in 3D and in photos.');
   },
   acc(b) {
     const i = sel(),
@@ -5257,7 +5492,7 @@ const ACT = {
     }
   },
   mirror() {
-    P = mirrored(P, isCorner);
+    P = mirrored(P, isCorner, (id) => !!LTYPE[P.items.find((i) => i.id === id)?.type]);
     ui.wsel = ui.nsel = ui.tool = ui.placing = null;
     commit();
     toast('Mirrored: left is now right. Undo brings it back.');
@@ -5884,6 +6119,27 @@ document.addEventListener('change', (e) => {
     commit();
     return;
   }
+  if (d.open) {
+    openChange(d.open, t);
+    return;
+  }
+  if (d.angle != null) {
+    const v = parseFloat(t.value);
+    if (v >= 5 && v <= MAXOPEN) ui.angle = Math.round(v);
+    else toast(`Enter an angle from 5 to ${MAXOPEN}.`);
+    renderRibbon.h = '';
+    renderRibbon();
+    return;
+  }
+  if (d.cedge != null) {
+    setEdge(sel(), t.value);
+    commit();
+    return;
+  }
+  if (d.mold) {
+    moldOn(sel(), d.mold, t.checked);
+    return;
+  }
   if (d.show != null) {
     if (t.checked) sel().show = true;
     else delete sel().show;
@@ -6376,6 +6632,7 @@ function moveMold({ mz, i, i0, full, stops, elev }, dx, dy) {
       i.z = Math.min(q, topOf(i0) - 3);
       i.h = topOf(i0) - i.z;
     }
+    if (full) i.cut = M.pullTall(full, i.z, i.h);
     return;
   }
   if (mz === 'al' || mz === 'ar') {

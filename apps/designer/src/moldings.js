@@ -6,7 +6,8 @@
    of the pieces that turn the corner at an exposed left or right end, tl and tr the angles to the
    next molding at a corner. `on` lists the cabinet fronts it runs along; as long as it is there, the
    molding follows those cabinets. `cut` is what the user changed on such a molding by dragging: l and r
-   are the inches added at that end (below 0: taken off), rl and rr the length around that end. */
+   are the inches added at that end (below 0: taken off), rl and rr the length around that end. An
+   upright piece has one front in `on` and `side`, its place there (see uprightPlaces). */
 import { cosd, degrees, sameRot, sind, toWorld } from './geometry.js';
 
 /* How far a toe kick stands back from the front of a cabinet */
@@ -209,38 +210,126 @@ export function nearestRun(runs, x, y, reach = 18) {
   }
   return best;
 }
-/* A piece that stands upright: on the joint, the end or the inside corner nearest to (x, y).
-   Edges also carry foot and top, the heights of the visible front. */
-export function uprightAt(code, runs, x, y, reach = 14) {
-  const m = MOLDS[code];
-  let best = null,
-    bd = reach;
+/* How far the outside corner molding stands out from the corner it goes around */
+export const WRAP = 0.1875;
+/* Every place where the upright piece `code` can stand. Edges also carry foot and top, the heights of the
+   visible front, and low, the bottom of the side.
+   Each place has `side`: 'a' or 'b' is that end of the front, 'as' or 'bs' the side of the cabinet at that
+   end, along its back. p: the corner it belongs to. auto: it gets one when the molding goes everywhere.
+   joint: between two fronts next to each other.
+   taken(x, y, edge): something stands there. wall(x, y): that is in or behind a wall. */
+export function uprightPlaces(code, runs, { taken = () => true, wall = () => false } = {}) {
+  const m = MOLDS[code],
+    { slot } = m,
+    all = runs.flatMap((r) => r.edges),
+    behind = (e, p, n) => [p[0] + sind(e.rot) * n, p[1] - cosd(e.rot) * n],
+    out = [];
   for (const r of runs)
     r.edges.forEach((e, n) => {
       const u = [cosd(e.rot), sind(e.rot)];
       for (const end of ['a', 'b']) {
         const p = e[end],
+          s = end === 'a' ? -1 : 1,
           outer = end === 'a' ? n === 0 : n === r.edges.length - 1,
           corner = outer && (end === 'a' ? r.tl : r.tr) > 1,
-          f = Math.hypot(x - p[0], y - p[1]);
-        if (f >= bd - 1e-6 || (m.slot === 'inside') !== corner) continue;
-        if ((m.slot === 'scribe' || m.slot === 'outside') && !outer) continue;
-        bd = f;
-        /* pieces at an end or in a corner stay within the front */
-        const s = m.slot === 'seam' && !outer ? 0 : (end === 'a' ? 1 : -1) * (m.w / 2),
-          o = m.at + m.d / 2;
-        best = {
+          alone = outer && !(end === 'a' ? r.jl : r.jr),
+          open =
+            alone &&
+            returnLength(r, end === 'a' ? 'l' : 'r', (x, y) => taken(x, y, e)) >= e.depth - 0.01,
+          near = (k) => wall(...behind(e, [p[0] + u[0] * s * k, p[1] + u[1] * s * k], 1));
+        if (
+          (slot === 'inside') === corner &&
+          (outer || (slot !== 'scribe' && slot !== 'outside'))
+        ) {
+          const over = slot === 'outside' ? WRAP : 0,
+            /* pieces at an end or in a corner stay within the front */
+            x = slot === 'seam' && !outer ? 0 : -s * (m.w / 2 - over),
+            o = over ? over - m.d / 2 : m.at + m.d / 2;
+          out.push({
+            p,
+            side: end,
+            on: [e.key],
+            joint: !outer && end === 'b',
+            auto:
+              slot === 'inside' ||
+              (slot === 'outside' && open) ||
+              (slot === 'scribe' && alone && !open && (near(0.6) || near(1.5))),
+            w: m.w,
+            d: m.d,
+            h: e.top - e.foot,
+            z: e.foot,
+            x: p[0] + u[0] * x - u[1] * o,
+            y: p[1] + u[1] * x + u[0] * o,
+            rot: e.rot,
+          });
+        }
+        if (!open || (slot !== 'scribe' && slot !== 'seam')) continue;
+        const back = behind(e, p, e.depth),
+          /* the cabinet that stands back to back with this one */
+          twin =
+            slot === 'seam' &&
+            all.find(
+              (q) =>
+                sameRot(q.rot, e.rot + 180) &&
+                Math.abs(q.z - e.z) < 0.1 &&
+                far(behind(q, q[end === 'a' ? 'b' : 'a'], q.depth), back) < 0.6,
+            );
+        if (slot === 'seam' ? !twin : !wall(...behind(e, back, 1.5))) continue;
+        const [x, y] = behind(e, p, e.depth - (twin ? 0 : m.w / 2)),
+          z = e.low ?? e.foot;
+        out.push({
+          p: back,
+          side: end + 's',
+          on: [e.key],
+          joint: false,
+          auto: !twin || e.key < twin.key,
           w: m.w,
           d: m.d,
-          h: e.top - e.foot,
-          z: e.foot,
-          x: p[0] + u[0] * s - u[1] * o,
-          y: p[1] + u[1] * s + u[0] * o,
-          rot: e.rot,
-        };
+          h: e.top - z,
+          z,
+          x: x + (u[0] * s * m.d) / 2,
+          y: y + (u[1] * s * m.d) / 2,
+          rot: (((e.rot - s * 90) % 360) + 360) % 360,
+        });
       }
     });
-  return best;
+  return out;
+}
+/* A place as the fields of a molding */
+export const standing = ({ on, side, w, d, h, z, x, y, rot }) => ({
+  on,
+  side,
+  w,
+  d,
+  h,
+  z,
+  x,
+  y,
+  rot,
+});
+/* The place nearest to (x, y) */
+export function uprightAt(code, runs, x, y, reach = 14, opt = {}) {
+  let best = null,
+    bd = reach;
+  for (const q of uprightPlaces(code, runs, opt)) {
+    const f = Math.hypot(x - q.p[0], y - q.p[1]);
+    if (f >= bd - 1e-6) continue;
+    bd = f;
+    best = q;
+  }
+  return best && standing(best);
+}
+/* An upright piece with the inches that the user added at its top (t) and bottom (b); below 0: taken off */
+export function tallTo(at, cut) {
+  const { t = 0, b = 0 } = cut || {},
+    h = at.h + t + b;
+  return h < LEAST - 1e-6 ? { ...at, cut } : { ...at, cut, z: at.z - b, h };
+}
+/* The cut of an upright piece that stands at `at` and now goes from z to z + h */
+export function pullTall(at, z, h) {
+  const c = { t: z + h - at.z - at.h, b: at.z - z };
+  for (const k of ['t', 'b']) if (same(c[k], 0)) delete c[k];
+  return tidy(c);
 }
 /* Two moldings of the same kind on the same place */
 export function sameSpot(a, b) {
@@ -266,12 +355,21 @@ export function covers(m, edges, slot) {
 }
 /* Keeps moldings on their cabinets after a change. find(slot) gives the runs for that kind.
    Moldings whose cabinets are gone disappear, and two that end up on one run become one. When some of
-   the cabinets get another door style, the molding becomes one piece per style; copy(m) makes them. */
-export function follow(items, find, place, copy) {
+   the cabinets get another door style, the molding becomes one piece per style; copy(m) makes them.
+   upright(m) is the place of an upright piece now, or null when it is gone. */
+export function follow(items, find, place, copy, upright = () => null) {
   const seen = new Set(),
     more = [],
     kept = items.filter((m) => {
       if (!isMold(m) || !m.on) return true;
+      if (MOLDS[m.code]?.up) {
+        const at = upright(m),
+          id = [m.code, m.on, m.side].join('|');
+        if (!at || seen.has(id)) return false;
+        seen.add(id);
+        Object.assign(m, tallTo(at, m.cut));
+        return true;
+      }
       const slot = MOLDS[m.code]?.slot,
         name = (r) => slot + '|' + r.keys.join(),
         hits = [];

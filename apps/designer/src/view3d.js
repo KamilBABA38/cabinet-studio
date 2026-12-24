@@ -5,6 +5,7 @@ import * as GEO from './geometry.js';
 import { loadImage, pattern, repeat } from './materials.js';
 import * as OUT from './outside.js';
 import * as MOL from './moldings.js';
+import { edgeProfile, edgeStrips } from './edges.js';
 import { fbm, noise } from './noise.js';
 import { cameraOf, pictureFov } from './views.js';
 import * as EXTRA from './photo/extras.js';
@@ -654,6 +655,8 @@ function THREEv() {
         0.16,
       ),
       dark: M({ color: '#0b0c0e', roughness: 0.06 }, 0, 0.1),
+      /* the natural wood inside a cabinet whose doors are open */
+      box: M({ color: '#dcc6a1', roughness: 0.5 }, 0, 0.03),
       trim: M({ color: '#f3f2ee', roughness: 0.38 }, 0, 0.12),
       por: M({ color: '#f5f5f3', roughness: 0.05 }, 0, 0.3),
       iron: M({ color: '#17181a', roughness: 0.52 }, 0, 0.07),
@@ -723,7 +726,8 @@ function THREEv() {
       cyl(g, m, 0.15, 1.1, x + (h ? s * l * 0.36 : 0), y + (h ? 0 : s * l * 0.36), z + 0.6, 'z');
   }
   /* Ön kapak: g'nin yerel düzleminde, z=0 gövde yüzeyi, +z dışarı */
-  function front(g, f, C) {
+  function front(g, f, C, open = 0) {
+    if (open && (f.k === 'door' || f.k === 'glass')) g = hinged(g, f, open);
     const e = 0.125,
       w = f.w - 2 * e,
       h = f.h - 2 * e,
@@ -771,6 +775,53 @@ function THREEv() {
       l,
     );
   }
+  /* A group for a door that turns on its hinge side. It turns around its front corner, so that it stays
+     clear of the door next to it. */
+  function hinged(g, f, open) {
+    const p = new T.Group(),
+      q = new T.Group(),
+      left = f.hinge === 'L',
+      x = left ? f.x + 0.125 : f.x + f.w - 0.125;
+    p.position.set(x, 0, 0.75);
+    p.rotation.y = ((left ? -1 : 1) * open * Math.PI) / 180;
+    q.position.set(-x, 0, -0.75);
+    p.add(q);
+    g.add(p);
+    return q;
+  }
+  /* The box of a cabinet whose doors are open: its style outside, natural wood inside */
+  function openBox(g, C, w, h, d, y0, { top = true, shelves = [] } = {}) {
+    const t = 0.7,
+      s = 0.08,
+      m = mats.box,
+      y = y0 + h / 2;
+    for (const k of [-1, 1]) {
+      bx(g, C.cab, s, h, d, k * (w / 2 - s / 2), y, 0);
+      bx(g, m, t - s, h, d - 0.02, k * (w / 2 - s - (t - s) / 2), y, 0);
+    }
+    bx(g, m, w - 2 * t, h, 0.4, 0, y, -d / 2 + 0.2);
+    bx(g, m, w - 2 * t, t, d, 0, y0 + t / 2, 0);
+    if (top) bx(g, m, w - 2 * t, t, d, 0, y0 + h - t / 2, 0);
+    for (const v of shelves) bx(g, m, w - 2 * t, t, d - 1, 0, v, -0.4);
+  }
+  /* The same for a corner cabinet. p: its outline, whose first corner is the one in the corner of the
+     room; a: how deep its two ends are */
+  function openCorner(g, C, p, a, w, d, y0, y1, shelf) {
+    const t = 0.7,
+      s = 0.08,
+      m = mats.box,
+      h = y1 - y0,
+      y = y0 + h / 2;
+    bx(g, m, w, h, 0.4, 0, y, -d / 2 + 0.2);
+    bx(g, m, 0.4, h, d, -w / 2 + 0.2, y, 0);
+    bx(g, C.cab, s, h, a, w / 2 - s / 2, y, -d / 2 + a / 2);
+    bx(g, m, t - s, h, a - 0.02, w / 2 - s - (t - s) / 2, y, -d / 2 + a / 2);
+    bx(g, C.cab, a, h, s, -w / 2 + a / 2, y, d / 2 - s / 2);
+    bx(g, m, a - 0.02, h, t - s, -w / 2 + a / 2, y, d / 2 - s - (t - s) / 2);
+    /* the boards stay between the two ends */
+    const board = p.map(([x, z]) => [Math.min(x, w / 2 - t), Math.min(z, d / 2 - t)]);
+    for (const v of [y0 + t, y1, ...(shelf ? [y0 + h / 2] : [])]) poly(g, m, board, null, v, t);
+  }
   function hollow(g, C, w, h, d, y0, top = true, shelves = 0) {
     const t = 0.7,
       m = C.inn,
@@ -792,13 +843,14 @@ function THREEv() {
     }
     return r;
   };
-  function slab(g, m, p, holes, yTop, th, wu, open) {
+  function slab(g, m, p, holes, yTop, th, wu, open, edge = 'eased') {
     const ar = p.reduce((a, q, i) => {
       const n = p[(i + 1) % p.length];
       return a + q[0] * n[1] - n[0] * q[1];
     }, 0);
     if (ar < 0) p = [...p].reverse();
-    const e = 0.13,
+    const shape = edge === 'eased' ? null : edgeProfile(edge, th),
+      e = 0.13,
       N = p.length,
       E = p.map((a, i) => {
         const b = p[(i + 1) % N],
@@ -807,15 +859,21 @@ function THREEv() {
           c = [(a[0] + b[0]) / 2 + n[0] * 0.5, (a[1] + b[1]) / 2 + n[1] * 0.5];
         return { a, b, n, o: open(wu(...c)) ? e : 0 };
       });
-    const inn = E.map((f, i) => {
-      const q = E[(i + N - 1) % N],
-        D = q.n[0] * f.n[1] - q.n[1] * f.n[0],
-        c1 = q.n[0] * f.a[0] + q.n[1] * f.a[1] - q.o,
-        c2 = f.n[0] * f.a[0] + f.n[1] * f.a[1] - f.o;
-      return Math.abs(D) < 1e-4
-        ? [f.a[0] - f.n[0] * f.o, f.a[1] - f.n[1] * f.o]
-        : [(c1 * f.n[1] - c2 * q.n[1]) / D, (q.n[0] * c2 - f.n[0] * c1) / D];
-    });
+    /* the outline with its open sides moved in by o */
+    const ring = (o) =>
+      E.map((f, i) => {
+        const q = E[(i + N - 1) % N],
+          qo = q.o && o,
+          fo = f.o && o,
+          D = q.n[0] * f.n[1] - q.n[1] * f.n[0],
+          c1 = q.n[0] * f.a[0] + q.n[1] * f.a[1] - qo,
+          c2 = f.n[0] * f.a[0] + f.n[1] * f.a[1] - fo;
+        return Math.abs(D) < 1e-4
+          ? [f.a[0] - f.n[0] * fo, f.a[1] - f.n[1] * fo]
+          : [(c1 * f.n[1] - c2 * q.n[1]) / D, (q.n[0] * c2 - f.n[0] * c1) / D];
+      });
+    const rings = shape?.map((q) => ring(q[0])),
+      inn = rings ? rings[0] : ring(e);
     const V = [],
       NN = [],
       UV = [],
@@ -845,37 +903,47 @@ function THREEv() {
       pt(...d, n2);
     };
     cap(inn, yTop, true);
-    cap(p, yTop - th, false);
-    E.forEach((f, i) => {
-      const A = inn[i],
-        B = inn[(i + 1) % N],
-        n = [f.n[0], 0, f.n[1]],
-        y1 = yTop - f.o;
-      if (f.o) {
-        const k = [f.n[0] * 0.707, 0.707, f.n[1] * 0.707],
-          a = [A[0], yTop, A[1]],
-          b = [B[0], yTop, B[1]],
-          c = [f.a[0], y1, f.a[1]],
-          d = [f.b[0], y1, f.b[1]],
-          mid = (p, q) => [
-            p[0] * 0.29 + q[0] * 0.71 + 0,
-            p[1] * 0.71 + q[1] * 0.29,
-            p[2] * 0.29 + q[2] * 0.71,
-          ],
-          mA = mid(a, c),
-          mB = mid(b, d);
-        quad(a, b, mA, mB, [0, 1, 0], k);
-        quad(mA, mB, c, d, k, n);
-      }
-      quad(
-        [f.a[0], y1, f.a[1]],
-        [f.b[0], y1, f.b[1]],
-        [f.a[0], yTop - th, f.a[1]],
-        [f.b[0], yTop - th, f.b[1]],
-        n,
-        n,
-      );
-    });
+    cap(rings ? rings.at(-1) : p, yTop - th, false);
+    if (rings)
+      for (const { k, n, m } of edgeStrips(shape))
+        E.forEach((f, i) => {
+          const j = (i + 1) % N,
+            at = (r, i) => [rings[r][i][0], yTop - shape[r][1], rings[r][i][1]],
+            /* a side against a wall or another countertop is flat */
+            to = (v) => (f.o ? [f.n[0] * v[0], v[1], f.n[1] * v[0]] : [f.n[0], 0, f.n[1]]);
+          quad(at(k, i), at(k, j), at(k + 1, i), at(k + 1, j), to(n), to(m));
+        });
+    else
+      E.forEach((f, i) => {
+        const A = inn[i],
+          B = inn[(i + 1) % N],
+          n = [f.n[0], 0, f.n[1]],
+          y1 = yTop - f.o;
+        if (f.o) {
+          const k = [f.n[0] * 0.707, 0.707, f.n[1] * 0.707],
+            a = [A[0], yTop, A[1]],
+            b = [B[0], yTop, B[1]],
+            c = [f.a[0], y1, f.a[1]],
+            d = [f.b[0], y1, f.b[1]],
+            mid = (p, q) => [
+              p[0] * 0.29 + q[0] * 0.71 + 0,
+              p[1] * 0.71 + q[1] * 0.29,
+              p[2] * 0.29 + q[2] * 0.71,
+            ],
+            mA = mid(a, c),
+            mB = mid(b, d);
+          quad(a, b, mA, mB, [0, 1, 0], k);
+          quad(mA, mB, c, d, k, n);
+        }
+        quad(
+          [f.a[0], y1, f.a[1]],
+          [f.b[0], y1, f.b[1]],
+          [f.a[0], yTop - th, f.a[1]],
+          [f.b[0], yTop - th, f.b[1]],
+          n,
+          n,
+        );
+      });
     for (const hole of holes)
       for (let i = 0; i < hole.length; i++) {
         const a = hole[i],
@@ -1080,14 +1148,51 @@ function THREEv() {
         a = l - F,
         n = w - l,
         hp = up ? 'bot' : 'top';
-      bx(g, m, w, H, a, 0, y0 + H / 2, -d / 2 + a / 2);
-      bx(g, m, a, H, d - a, -w / 2 + a / 2, y0 + H / 2, -d / 2 + a + (d - a) / 2);
+      if (i.open)
+        openCorner(
+          g,
+          C,
+          [
+            [-w / 2, -d / 2],
+            [w / 2, -d / 2],
+            [w / 2, -d / 2 + a],
+            [-w / 2 + a, -d / 2 + a],
+            [-w / 2 + a, d / 2],
+            [-w / 2, d / 2],
+          ],
+          a,
+          w,
+          d,
+          y0,
+          h,
+          true,
+        );
+      else {
+        bx(g, m, w, H, a, 0, y0 + H / 2, -d / 2 + a / 2);
+        bx(g, m, a, H, d - a, -w / 2 + a / 2, y0 + H / 2, -d / 2 + a + (d - a) / 2);
+      }
       if (!up) {
         bx(g, C.toe, w, toe, a - 3, 0, toe / 2, -d / 2 + (a - 3) / 2);
         bx(g, C.toe, a - 3, toe, d - a, -w / 2 + (a - 3) / 2, toe / 2, a / 2);
       }
-      const f1 = face(-w / 2 + l, 0, -d / 2 + a),
+      /* its two doors are one: they fold out together around the right end */
+      const f0 = { x: F, w: n - F, hinge: 'R' };
+      let f1 = face(-w / 2 + l, 0, -d / 2 + a),
         f2 = face(-w / 2 + a, 0, d / 2, Math.PI / 2);
+      if (i.open) {
+        const q = hinged(f1, f0, i.open),
+          fold = new T.Group(),
+          k = new T.Group();
+        /* the second one folds towards the first, as far as its handle lets it */
+        fold.position.set(0, 0, F);
+        fold.rotation.y = (Math.min(55, i.open * 0.6) * Math.PI) / 180;
+        k.position.set(a - l, 0, d - a - F);
+        k.rotation.y = Math.PI / 2;
+        fold.add(k);
+        q.add(fold);
+        f1 = q;
+        f2 = k;
+      }
       front(f1, { k: 'door', x: F, y: y0, w: n - F, h: H, hinge: 'R', hp }, C);
       front(f2, { k: 'blankx', x: 0, y: y0, w: n - F, h: H, hinge: 'L', hp }, C);
       return crown(g, i, C);
@@ -1104,7 +1209,8 @@ function THREEv() {
         ],
         snk = t === 'cornersink',
         bt = snk ? h - 10 : h;
-      poly(g, t === 'wallcornerglass' ? C.inn : m, shape(k), null, bt, bt - y0);
+      if (i.open) openCorner(g, C, shape(k), k, w, d, y0, bt, !snk);
+      else poly(g, t === 'wallcornerglass' ? C.inn : m, shape(k), null, bt, bt - y0);
       if (!up) poly(g, C.toe, shape(k - 3), null, toe, toe);
       if (snk) {
         bx(g, m, F, 10, k, w / 2 - F / 2, h - 5, -d / 2 + k / 2);
@@ -1118,7 +1224,7 @@ function THREEv() {
         hinge = i.hinge || 'L';
       if (snk) {
         front(f, { k: 'false', x, y: h - 6.75, w: fw, h: 6.75 }, C);
-        front(f, { k: 'door', x, y: y0, w: fw, h: H - 6.75, hinge, hp: 'top' }, C);
+        front(f, { k: 'door', x, y: y0, w: fw, h: H - 6.75, hinge, hp: 'top' }, C, i.open);
       } else
         front(
           f,
@@ -1132,6 +1238,7 @@ function THREEv() {
             hp: 'bot',
           },
           C,
+          i.open,
         );
       return crown(g, i, C);
     }
@@ -1185,6 +1292,38 @@ function THREEv() {
       q.position.z = z;
       g.add(q);
       hollow(q, C, w, h, D, 0, true, 2);
+    } else if (i.open && !i.show && K.fronts(i).some((f) => f.k === 'door')) {
+      const q = new T.Group(),
+        list = K.fronts(i),
+        wet = ['sink', 'farmsink', 'vanitycombo'].includes(t),
+        doors = list.filter((f) => f.k === 'door'),
+        /* the part above an oven; everything below it is closed */
+        from = t === 'oven' ? doors[0].y : y0,
+        trays = K.accBoxes(i).some((a) => a.kind !== 'rack'),
+        high = Math.max(...doors.map((f) => f.y + f.h)),
+        top = t === 'tall' ? doors.at(-1).y : 0,
+        shelves = wet
+          ? []
+          : top
+            ? [
+                ...(trays ? [] : [y0 + (top - y0) / 3, y0 + ((top - y0) * 2) / 3]),
+                top,
+                (top + h) / 2,
+              ]
+            : up || h - from > 60
+              ? [from + (h - from) / 3, from + ((h - from) * 2) / 3]
+              : trays || t === 'oven'
+                ? []
+                : [from + (high - from) / 2];
+      q.position.z = z;
+      g.add(q);
+      openBox(q, C, w, h - from, D, from, { top: !wet, shelves });
+      if (from > y0) bx(q, m, w, from - y0, D, 0, y0 + (from - y0) / 2, 0);
+      /* behind the drawers: nobody looks through the top of the door opening */
+      if (!wet && high < h - 1)
+        bx(q, mats.box, w - 1.4, h - high - 0.8, D - 1, 0, (h + high) / 2, 0.4);
+      if (t === 'farmsink')
+        for (const s of [-1, 1]) bx(q, m, 1.5, H, 1.2, s * (w / 2 - 0.75), y0 + H / 2, D / 2);
     } else if (['sink', 'farmsink', 'vanitycombo'].includes(t)) {
       const q = new T.Group(),
         fh = t === 'farmsink' ? H - 9.4 : H;
@@ -1203,7 +1342,7 @@ function THREEv() {
     if (!up) bx(g, C.toe, w, toe, d - 3.5, 0, toe / 2, -1.75);
     if (i.show) return crown(g, i, C);
     const f = face(-w / 2, 0, d / 2 - F);
-    for (const q of K.fronts(i)) front(f, q, C);
+    for (const q of K.fronts(i)) front(f, q, C, i.open);
     return crown(g, i, C);
   }
   /* A molding: its profile drawn out along the cabinets and around exposed ends */
@@ -1214,6 +1353,14 @@ function THREEv() {
     g.position.set(i.x, i.z, i.y);
     g.rotation.y = (-i.rot * Math.PI) / 180;
     g.userData.id = i.id;
+    /* around the corner of a cabinet: a thin piece on its front and one on its side */
+    if (i.side && MOL.MOLDS[i.code]?.slot === 'outside') {
+      const t = MOL.WRAP,
+        s = i.side[0] === 'a' ? -1 : 1;
+      bx(g, m, i.w, i.h, t, 0, i.h / 2, i.d / 2 - t / 2);
+      bx(g, m, t, i.h, i.d - t, s * (i.w / 2 - t / 2), i.h / 2, -t / 2);
+      return g;
+    }
     const p = MOL.profile(i.code, i.h, i.d),
       lines = p.map(([o]) => MOL.sweep(i, o)),
       V = [],
@@ -1285,7 +1432,7 @@ function THREEv() {
   function accessories(g, i) {
     const C = doorMats(K.doorOf(i));
     for (const a of K.accBoxes(i)) {
-      const z = i.d / 2 - 1.2 - a.d / 2;
+      const z = i.d / 2 - 1.2 - a.d / 2 + (a.kind === 'rack' ? 0 : i.pull || 0);
       if (a.kind === 'rack') {
         const n = Math.max(3, Math.round(a.w / 4.5));
         for (let k = 0; k <= n; k++) {
@@ -1293,10 +1440,23 @@ function THREEv() {
           bx(g, C.cab, 0.5, a.h - 0.35, a.d - 0.5, x, a.y + 0.35 + (a.h - 0.35) / 2, 0);
           bx(g, C.cab, k % n ? 1.6 : 1.2, 0.35, a.d - 0.5, x, a.y + 0.18, 0);
         }
-      } else if (i.show) {
+      } else if (i.show || i.open) {
+        /* the runners on the sides of the cabinet */
+        const gap = (i.w - 1.4 - a.w) / 2;
+        for (const s of [-1, 1])
+          bx(
+            g,
+            mats.steel,
+            gap,
+            1.1,
+            a.d,
+            s * (a.w / 2 + gap / 2),
+            a.y + 1,
+            i.d / 2 - 1.2 - a.d / 2,
+          );
         const t = 0.6,
           h = a.kind === 'tray' ? a.h : a.h * 0.45,
-          m = C.inn;
+          m = i.show ? C.inn : mats.box;
         for (const s of [-1, 1]) {
           bx(g, m, t, h, a.d, s * (a.w / 2 - t / 2), a.y + h / 2, z);
           bx(g, m, a.w, h, t, 0, a.y + h / 2, z + s * (a.d / 2 - t / 2));
@@ -1491,24 +1651,34 @@ function THREEv() {
           ]),
         );
     }
-    slab(g, cntOf(i), p, holes, y + th, th, wu, ([X, Y]) => {
-      return (
-        GEO.inRoom(K.P.room, X, Y, 0.3) &&
-        !F.some((f) => f.wall && Math.abs(GEO.off(f, X, Y)) < 0.3 && onFace(f, X, Y)) &&
-        !K.P.items.some((q) => {
-          if (q.id === i.id || Math.abs(K.topOf(q) - y) > 0.2) return false;
-          const c = K.counterPoly(q);
-          return (
-            c &&
-            inPoly(
-              c.map((v) => K.toWorld(q, ...v)),
-              X,
-              Y,
-            )
-          );
-        })
-      );
-    });
+    slab(
+      g,
+      cntOf(i),
+      p,
+      holes,
+      y + th,
+      th,
+      wu,
+      ([X, Y]) => {
+        return (
+          GEO.inRoom(K.P.room, X, Y, 0.3) &&
+          !F.some((f) => f.wall && Math.abs(GEO.off(f, X, Y)) < 0.3 && onFace(f, X, Y)) &&
+          !K.P.items.some((q) => {
+            if (q.id === i.id || Math.abs(K.topOf(q) - y) > 0.2) return false;
+            const c = K.counterPoly(q);
+            return (
+              c &&
+              inPoly(
+                c.map((v) => K.toWorld(q, ...v)),
+                X,
+                Y,
+              )
+            );
+          })
+        );
+      },
+      K.edgeOf(i),
+    );
   }
   /* The picture outside, on a pane at the back of the opening. For the 3D view and the older photo
      engine aim() moves it for the camera; the newer engine does so itself for every ray. */

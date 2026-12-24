@@ -53,6 +53,27 @@ describe('a design in the mirror', () => {
     expect([m[1].tl, m[1].tr]).toEqual([0, 45]);
     expect([m[2].rl, m[2].rr, m[2].cut]).toEqual([0, 12, { l: -5, rr: 4 }]);
   });
+  it('keeps an upright molding on its cabinet, at the other end', () => {
+    const m = {
+        id: 'm',
+        type: 'molding',
+        code: 'SM8',
+        x: 9,
+        y: 4,
+        rot: 90,
+        on: ['c:0'],
+        side: 'as',
+      },
+      turn = (two) =>
+        mirrored(
+          project({ items: [m] }),
+          () => false,
+          () => two,
+        ).items[0];
+    expect(turn(false)).toMatchObject({ on: ['c:0'], side: 'bs' });
+    /* the fronts of an L-shaped corner cabinet change places */
+    expect(turn(true).on).toEqual(['c:1']);
+  });
   it('keeps a dimension line on the same side of what it measures', () => {
     const n = { k: 'dim', x: 10, y: 20, x2: 50, y2: 20, o: 8 };
     expect(mirrored(project({ notes: [n] }), isCorner).notes[0]).toEqual({

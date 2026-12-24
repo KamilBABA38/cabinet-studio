@@ -19,13 +19,22 @@ const sides = (o) => swap(swap(o, 'tl', 'tr'), 'rl', 'rr');
 
 /* Corner cabinets are the same in the mirror, only a quarter turn further: their corner is at the back
    left of the item. All others keep their back at the wall and change sides. */
-function item(i, flip, isCorner) {
+function item(i, flip, isCorner, twoFronts) {
   const corner = isCorner(i),
     n = sides({ ...i, x: flip(i.x), rot: turned((corner ? 90 : 0) - i.rot) });
   /* a cabinet or a door without a side is hinged on the left */
   if (i.hinge || i.src === 'cab' || i.type === 'door') n.hinge = i.hinge === 'R' ? 'L' : 'R';
   if (i.ct && !corner) n.ct = swap(i.ct, 'l', 'r');
   if (i.cut) n.cut = sides(swap(i.cut, 'l', 'r'));
+  /* an L-shaped corner cabinet has two fronts, which change places */
+  if (i.on)
+    n.on = i.on
+      .map((k) => {
+        const [id, at] = k.split(':');
+        return twoFronts(id) ? id + ':' + (1 - at) : k;
+      })
+      .reverse();
+  if (i.side) n.side = (i.side[0] === 'a' ? 'b' : 'a') + i.side.slice(1);
   if (corner && i.w !== i.d) [n.w, n.d] = [i.d, i.w];
   return n;
 }
@@ -52,12 +61,13 @@ function corners(pts, flip) {
 /**
  * @param {object} P the project
  * @param {(item: object) => boolean} isCorner
+ * @param {(id: string) => boolean} twoFronts the item with this id is an L-shaped corner cabinet
  */
-export function mirrored(P, isCorner) {
+export function mirrored(P, isCorner, twoFronts = () => false) {
   const flip = (x) => round(P.room.w - x),
     n = {
       ...P,
-      items: P.items.map((i) => item(i, flip, isCorner)),
+      items: P.items.map((i) => item(i, flip, isCorner, twoFronts)),
       walls: P.walls.map((w) => ({ ...w, ax: flip(w.bx), ay: w.by, bx: flip(w.ax), by: w.ay })),
       notes: P.notes.map((q) => note(q, flip)),
     };

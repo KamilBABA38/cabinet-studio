@@ -18,7 +18,11 @@ import {
   pullEnd,
   sameSpot,
   sweep,
+  pullTall,
+  standing,
+  tallTo,
   uprightAt,
+  uprightPlaces,
 } from './moldings.js';
 import { toWorld } from './geometry.js';
 
@@ -280,6 +284,51 @@ describe('moldings along cabinets', () => {
     expect(uprightAt('SM8', R, 44, 9)).toMatchObject({ x: 44.625, y: 6.125 });
     expect(uprightAt('ICM8', R, 16, 9)).toBeNull();
     expect(uprightAt('ICM8', moldingRuns(corner().E), 24, 13)).not.toBeNull();
+  });
+  /* A room whose back wall is at y = 0 and left wall at x = 0; nothing else stands there */
+  const room = { taken: (x, y) => x < 0 || y < 0, wall: (x, y) => x < 0 || y < 0 },
+    auto = (code, R, o = room) => uprightPlaces(code, R, o).filter((q) => q.auto);
+  it('go where cabinets end: scribe at walls, outside corners at open ends', () => {
+    const R = moldingRuns(edges([cab({ x: 15, y: 6 })], [cab({ x: 45, y: 6 })])),
+      scribe = auto('SM8', R);
+    /* at the wall on the left, and along the wall behind the open side on the right */
+    expect(scribe.map((q) => q.side)).toEqual(['a', 'bs']);
+    expect(scribe[1]).toMatchObject({ y: 0.375, rot: 270, h: 30, z: 54 });
+    expect(scribe[1].x).toBeCloseTo(60.125, 9);
+    expect(auto('OCM8', R).map((q) => q.side)).toEqual(['b']);
+    expect(auto('BM8', R)).toHaveLength(0);
+  });
+  it('put one batten on each end of cabinets that stand back to back', () => {
+    const R = moldingRuns(edges([cab({ x: 60, y: 60 })], [cab({ x: 60, y: 48, rot: 180 })])),
+      seams = auto('BM8', R);
+    expect(seams.map((q) => q.x).sort((a, b) => a - b)).toEqual([44.8125, 75.1875]);
+    for (const q of seams) expect(q.y).toBeCloseTo(54, 9);
+  });
+  it('follow the cabinet they stand on, with the length the user gave them', () => {
+    const a = cab({ x: 60, y: 6 }),
+      at = (m) => {
+        const q = uprightPlaces('OCM8', moldingRuns(edges([a])), room).find(
+          (q) => q.side === m.side && q.on[0] === m.on[0],
+        );
+        return q ? standing(q) : null;
+      },
+      m = { type: 'molding', code: 'OCM8', ...standing(auto('OCM8', moldingRuns(edges([a])))[0]) },
+      x = m.x;
+    m.cut = pullTall(at(m), m.z - 4, m.h + 10);
+    expect(m.cut).toEqual({ t: 6, b: 4 });
+    a.x += 20;
+    expect(follow([a, m], () => [], null, null, at)).toHaveLength(2);
+    expect(m).toMatchObject({ x: x + 20, z: 50, h: 40 });
+    expect(tallTo(at(m), undefined)).toMatchObject({ z: 54, h: 30 });
+    expect(
+      follow(
+        [m],
+        () => [],
+        null,
+        null,
+        () => null,
+      ),
+    ).toHaveLength(0);
   });
   it('have a closed profile of their real size', () => {
     for (const [code, m] of Object.entries(MOLDS)) {
