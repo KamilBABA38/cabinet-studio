@@ -11,6 +11,7 @@ import {
   test,
 } from './fixtures';
 import { MARKS, NOTE, SERVICE, choosePlan, linesPdf, planPdf, sendAnswer } from './plan';
+import { readPresentation } from './pptx';
 
 test.beforeEach(async ({ page }) => {
   await servePhotos(page);
@@ -4001,4 +4002,160 @@ test('a wood hood follows the color of the kitchen in 3D, and a steel hood stays
   expect(await hoodOf(page)).not.toHaveProperty('hood');
   await expect(page.locator('#props').getByLabel('Swap to').locator('option')).toHaveCount(3);
   await expect(page.locator('#props').getByLabel('Hood style')).toHaveCount(0);
+});
+
+/** A small invented kitchen between walls that the user drew, without the built-in room. */
+async function slidesKitchen(page: Page) {
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await page.locator('#svg').hover();
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 200);
+  await pickShape(page, 'Box', '150', '125');
+  await clickPlan(page, 300, 70);
+  await expect.poll(async () => (await roomOf(page)).walls.length).toBe(4);
+  await page.keyboard.press('Escape');
+  page.once('dialog', (dialog) => void dialog.accept());
+  await page.getByRole('button', { name: 'Delete this room' }).click();
+  const { walls } = await roomOf(page);
+  const left = Math.min(...walls.flatMap((wall) => [wall.ax, wall.bx]));
+  const top = Math.min(...walls.flatMap((wall) => [wall.ay, wall.by]));
+  await placeAt(page, 'B24', left + 60, top + 15);
+  await placeAt(page, 'SB36', left + 92, top + 15);
+  await placeAt(page, 'B18', left + 15, top + 90);
+  await page.keyboard.press('Escape');
+  expect((await roomOf(page)).items).toBe(3);
+}
+
+/** Saves the presentation from the open window and reads it. */
+async function savePresentation(page: Page) {
+  const download = page.waitForEvent('download', { timeout: 60_000 });
+  await page.getByRole('button', { name: 'Save PowerPoint' }).click();
+  const file = await download;
+  await expect(page.locator('#modal')).not.toHaveClass(/on/);
+  return { name: file.suggestedFilename(), ...(await readPresentation(file)) };
+}
+
+test('PowerPoint saves the pictures, drawings and finishes, and prices only when ticked', async ({
+  page,
+}) => {
+  test.slow(); // GitHub's computers have no graphics card.
+  await fakeRenders(page);
+  await page.evaluate(() => {
+    localStorage.setItem(
+      'kd.settings',
+      JSON.stringify({ theme: 'dark', company: 'Oak & Stone', phone: '555-0199' }),
+    );
+  });
+  await page.reload();
+  await newProject(page);
+  await setPrices(page, { B24: 1234.56, B18: 1234.56, SB36: 1234.56 });
+  await openView(page, 'Price list');
+  // Beside the button that prints the quote, and it looks the same.
+  const button = page.locator('#main').getByRole('button', { name: 'PowerPoint' });
+  const print = page.locator('#main').getByRole('button', { name: 'Print quote / PDF' });
+  const [a, b] = [await print.boundingBox(), await button.boundingBox()];
+  if (!a || !b) throw new Error('A button is not on the page');
+  expect([b.y, b.height]).toEqual([a.y, a.height]);
+  expect(b.x - a.x - a.width).toBeGreaterThan(0);
+  expect(b.x - a.x - a.width).toBeLessThan(20);
+  await expect(button).toHaveClass((await print.getAttribute('class')) ?? '');
+  await button.click();
+  await expect(page.locator('#toast')).toContainText('Put cabinets in the kitchen first');
+
+  // The walls are drawn beside the sample kitchen, whose room is then deleted.
+  await page.getByRole('button', { name: 'Projects' }).click();
+  await page.getByRole('button', { name: 'Open sample kitchen' }).click();
+  await slidesKitchen(page);
+  await page.getByLabel('Project name').fill('Kitchen <1> & bar');
+  await page.getByLabel('Project name').press('Enter');
+  await openView(page, 'Price list');
+  await page.locator('[data-set="customer"]').fill('Maria Example');
+  await page.locator('[data-set="customer"]').press('Enter');
+  await saveRender(page);
+  await page.locator('#main').getByRole('button', { name: 'Save this view' }).click();
+
+  const open = async () => {
+    await openView(page, 'Price list');
+    await button.click();
+    await expect(page.locator('#modal h2')).toHaveText('PowerPoint');
+  };
+  const tick = (name: string) =>
+    page.locator('#modal').getByRole('checkbox', { name: new RegExp(`^${name}`) });
+  await open();
+  await expect(page.locator('#modal img[src^="data:"]')).toHaveCount(2, { timeout: 20_000 });
+  await expect(tick('Price')).not.toBeChecked();
+  await tick('Cabinet list').check();
+  const { name, slides, xml } = await savePresentation(page);
+  expect(name).toBe('Kitchen -1- & bar.pptx');
+  expect(slides.map(({ title }) => title)).toEqual([
+    'Kitchen <1> & bar',
+    'Render 1',
+    'View 1',
+    'Floor plan',
+    'Wall A and Wall D',
+    'Finishes',
+    'Cabinet list',
+  ]);
+  const [first, render, view, plan, walls, finishes, list] = slides;
+  expect(first?.texts).toEqual(
+    expect.arrayContaining(['Maria Example', 'Oak & Stone', '555-0199']),
+  );
+  // The first slide has the render, which is better than a view.
+  expect(first?.pictures['Kitchen <1> & bar']?.equals(render?.pictures['Render 1'] ?? PIXEL)).toBe(
+    true,
+  );
+  expect(view?.pictures['View 1']?.length).toBeGreaterThan(5000);
+  expect(Object.keys(walls?.pictures ?? {})).toHaveLength(2);
+  expect(finishes?.tables).toBe(1);
+  expect(finishes?.texts).toEqual(
+    expect.arrayContaining(['Shaker Evergreen (SE)', 'Marble', 'Subway tile', 'Oak', 'Brass']),
+  );
+  expect(list?.tables).toBe(1);
+  expect(list?.texts).toEqual(expect.arrayContaining(['B24', 'SB36', 'B18']));
+  // The LineCraft prices of the cabinets, or any other money.
+  expect(xml).not.toMatch(/\$|1,?234|3,?703/);
+
+  // The drawing is on white paper although the app is dark, and there is something on it.
+  const planPicture = plan?.pictures['The floor plan from above, with sizes'] ?? PIXEL;
+  const shades = await page.evaluate(
+    async (src) => {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      [canvas.width, canvas.height] = [image.naturalWidth, image.naturalHeight];
+      const paint = canvas.getContext('2d');
+      paint?.drawImage(image, 0, 0);
+      const data = paint?.getImageData(0, 0, canvas.width, canvas.height).data ?? [];
+      let white = 0;
+      let dark = 0;
+      for (let n = 0; n < data.length; n += 4) {
+        if ((data[n] ?? 0) > 235) white++;
+        if ((data[n] ?? 0) < 130) dark++;
+      }
+      return {
+        width: canvas.width,
+        white: (4 * white) / data.length,
+        dark: (4 * dark) / data.length,
+      };
+    },
+    `data:image/png;base64,${planPicture.toString('base64')}`,
+  );
+  expect(shades.width).toBeGreaterThan(1200);
+  expect(shades.white).toBeGreaterThan(0.6);
+  expect(shades.dark).toBeGreaterThan(0.01);
+
+  // Only the price, which has to be ticked again every time. The other ticks are remembered.
+  await open();
+  await expect(tick('Cabinet list')).toBeChecked();
+  for (const part of ['Render 1', 'View 1', 'Floor plan', 'Walls', 'Finishes', 'Cabinet list'])
+    await tick(part).uncheck();
+  await tick('Price').check();
+  const priced = await savePresentation(page);
+  expect(priced.slides.map(({ title }) => title)).toEqual(['Kitchen <1> & bar', 'Price']);
+  await openView(page, 'Price list');
+  const total = await page.locator('#main .tot tr.g .num').first().textContent();
+  expect(priced.slides[1]?.texts.slice(-2)).toEqual(['Total', total]);
+  await open();
+  await expect(tick('Price')).not.toBeChecked();
+  await expect(tick('Floor plan')).not.toBeChecked();
 });

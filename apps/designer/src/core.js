@@ -542,22 +542,24 @@ const tilePics = new Map();
 function tilePic(kind, id) {
   const p = TL.tileOf({ ...P.style, [kind]: id }, kind),
     key = [kind, id, p.tile, p.grout].join();
-  if (!tilePics.has(key)) {
-    const c = document.createElement('canvas'),
-      g = c.getContext('2d'),
-      o = [];
-    c.width = c.height = 56;
-    for (let y = 0; y < 56; y++)
-      for (let x = 0; x < 56; x++) {
-        const k = (kind === 'floor' ? 40 : 12) / 56;
-        p.at(x * k, y * k, o);
-        const two = p.two && Math.round((o[0] + o[1]) / p.two) % 2;
-        g.fillStyle = o[2] < k * 0.7 ? p.grout : two ? p.other : p.tile;
-        g.fillRect(x, y, 1, 1);
-      }
-    tilePics.set(key, `center/cover url(${c.toDataURL()})`);
-  }
+  if (!tilePics.has(key)) tilePics.set(key, tileArea(p, 56, 56, (kind === 'floor' ? 40 : 12) / 56));
   return tilePics.get(key);
+}
+/* An area of w x h pixels covered with tile p; k: inches in a pixel */
+function tileArea(p, w, h, k) {
+  const c = document.createElement('canvas'),
+    g = c.getContext('2d'),
+    o = [];
+  c.width = w;
+  c.height = h;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      p.at(x * k, y * k, o);
+      const two = p.two && Math.round((o[0] + o[1]) / p.two) % 2;
+      g.fillStyle = o[2] < k * 0.7 ? p.grout : two ? p.other : p.tile;
+      g.fillRect(x, y, 1, 1);
+    }
+  return `center/cover url(${c.toDataURL()})`;
 }
 const groutOpts = (kind) => {
   const v = P.style[TL.KEYS[kind].grout] || '';
@@ -5008,15 +5010,29 @@ function rowsHTML(c, pub) {
    .join('')}</tbody></table>`;
 }
 const discText = () => `Discount ${Math.min(100, P.price.disc)}%`;
-const costRows = (a) =>
-  a.map((q) => `<tr><td>${esc(q.text)}</td><td class="num">${usd(q.amt)}</td></tr>`).join('');
+/* The lines under the item list of the quote; the last one is the total */
+const totRows = (c) => [
+  [L('Ürünler', 'Products'), usd(c.goods)],
+  ...(c.disc ? [[discText(), '−' + usd(c.disc)]] : []),
+  ...c.costs.taxed.map((q) => [q.text, usd(q.amt)]),
+  ...(P.price.tax ? [[`${L('Vergi', 'Tax')} ${P.price.tax}%`, usd(c.tax)]] : []),
+  ...(P.price.delivery ? [[L('Teslimat', 'Delivery'), usd(P.price.delivery)]] : []),
+  ...(P.price.install ? [[L('Montaj', 'Installation'), usd(P.price.install)]] : []),
+  ...c.costs.free.map((q) => [q.text, usd(q.amt)]),
+  [L('Toplam', 'Total'), usd(c.total)],
+];
 const totHTML = (c) =>
-  `<table class="tot"><tr><td>${L('Ürünler', 'Products')}</td><td class="num">${usd(c.goods)}</td></tr>${c.disc ? `<tr><td>${discText()}</td><td class="num">−${usd(c.disc)}</td></tr>` : ''}${costRows(c.costs.taxed)}${P.price.tax ? `<tr><td>${L('Vergi', 'Tax')} ${P.price.tax}%</td><td class="num">${usd(c.tax)}</td></tr>` : ''}${P.price.delivery ? `<tr><td>${L('Teslimat', 'Delivery')}</td><td class="num">${usd(P.price.delivery)}</td></tr>` : ''}${P.price.install ? `<tr><td>${L('Montaj', 'Installation')}</td><td class="num">${usd(P.price.install)}</td></tr>` : ''}${costRows(c.costs.free)}<tr class="g"><td>${L('Toplam', 'Total')}</td><td class="num">${usd(c.total)}</td></tr></table>`;
+  `<table class="tot">${totRows(c)
+    .map(
+      ([text, amount], n, a) =>
+        `<tr${n === a.length - 1 ? ' class="g"' : ''}><td>${esc(text)}</td><td class="num">${amount}</td></tr>`,
+    )
+    .join('')}</table>`;
 function listHTML() {
   const c = calc(),
     p = P.price,
     cat = activeCat();
-  return `<div class="page"><div class="row" style="justify-content:space-between;margin-bottom:14px"><h2 style="margin:0;font-size:21px">${L('Fiyat listesi', 'Price list')}</h2><div class="row"><button data-act="csv">${L('Excel için indir (CSV)', 'Download for Excel (CSV)')}</button><button class="pri" data-act="print">${L('Teklifi yazdır / PDF', 'Print quote / PDF')}</button></div></div>
+  return `<div class="page"><div class="row" style="justify-content:space-between;margin-bottom:14px"><h2 style="margin:0;font-size:21px">${L('Fiyat listesi', 'Price list')}</h2><div class="row"><button data-act="csv">${L('Excel için indir (CSV)', 'Download for Excel (CSV)')}</button><button class="pri" data-act="print">${L('Teklifi yazdır / PDF', 'Print quote / PDF')}</button><button class="pri" data-act="slides" title="A presentation with your pictures and drawings">PowerPoint</button></div></div>
  <p style="margin:0 0 12px">Cabinet color: <b>${esc(doorNames(c))}</b>${cat.items.some((i) => i.asm) ? `, <b>${P.opts.asm ? 'assembled' : 'flat pack'}</b>` : ''}</p>
  ${!hasPrices(cat) ? `<div class="note" style="margin-bottom:14px">No prices loaded yet, so this list shows codes, sizes and quantities only. LineCraft shows prices to partners after login. Paste your price list on the Catalog tab and it fills in here.</div>` : c.missing ? `<div class="warn">${c.missing} items have no price for ${esc(doorNames(c))}. The total is incomplete.</div>` : ''}${c.apps.some((a) => WH.isWoodHood(a) && !a.price) ? '<div class="warn">A wood hood has no price yet, so the total is without it. Select it on the plan and type its price.</div>' : ''}${[...short.values()].map((q) => `<div class="warn">${esc(shortText(q))}</div>`).join('')}
  <div class="sheet">${rowsHTML(c)}</div><div class="two"><div class="sheet"><h3>${L('Müşteri ve firma', 'Customer and company')}</h3><div class="f"><span>${L('Müşteri', 'Customer')}</span><input data-set="customer" value="${esc(P.customer)}"><span>${L('Adres', 'Address')}</span><input data-set="address" value="${esc(P.address)}"><span>${L('Firma adın', 'Your company')}</span><input data-sset="company" value="${esc(S.company)}"><span>${L('Telefonun', 'Your phone')}</span><input data-sset="phone" value="${esc(S.phone)}"><span>Logo</span><div class="logo">${logoHTML()}<button data-act="logo">${logoHTML() ? 'Change' : 'Choose a logo'}</button>${logoHTML() ? '<button class="dan" data-act="unlogo">Remove logo</button>' : ''}</div><span>Text on the quote</span><textarea data-sset="terms" aria-label="Text on the quote" rows="3" maxlength="3000" placeholder="Under the total, for example payment terms">${esc(S.terms)}</textarea></div>
@@ -5024,6 +5040,146 @@ function listHTML() {
  <p class="mut" style="font-size:12.5px;margin:10px 0 0">${L('Alış çarpanı: liste fiyatının yüzde kaçını ödediğin. Yarı fiyata alıyorsan 0.5 yaz. Vergi, teslimat ve montaja uygulanmaz.', 'Cost multiplier: what you pay relative to list. At half price, enter 0.5. Tax is not applied to delivery or installation.')}${cat.id === 'linecraft' ? ' LineCraft prices here are already your partner prices, so keep it at 1.' : ''}</p>
  <h3 style="margin-top:20px">Other costs</h3>${costsHTML()}</div>
  <div class="sheet">${totHTML(c)}<div style="border-top:1px solid var(--line);margin-top:12px;padding-top:10px" class="mut"><small>${L('Sadece sen görürsün, teklifte çıkmaz', 'Only you see this; not on the quote')}</small><table class="tot"><tr><td>${L('Kabinet alış maliyeti', 'Cabinet cost')}</td><td class="num">${usd(c.cost)}</td></tr><tr><td>${L('Kabinet kârı', 'Cabinet profit')}</td><td class="num">${usd(c.cab - c.cost)}</td></tr>${c.disc ? `<tr><td>Discount you give</td><td class="num">−${usd(c.disc)}</td></tr>` : ''}</table></div></div></div>${c.rows.length ? `<div class="two">${compareHTML()}${orderHTML()}</div>` : ''}</div>`;
+}
+/* ========== The PowerPoint presentation ========== */
+/* slides/window.js makes it and is loaded on the first click; this tells it what is in the design. Of
+   the prices it only knows the lines that a customer sees on the quote. */
+let slidesWin = null;
+const openSlides = async (what) => {
+  try {
+    slidesWin ??= (await import('./slides/window.js')).slidesWindow({
+      modal,
+      close: closeModal,
+      toast,
+      esc,
+      download,
+      get: (k) => store.get(k, null),
+      set: (k, v) => store.set(k, v),
+      ready: () => K.ready,
+      view: () => K.view,
+      load: loadPictures,
+      about: () => ({
+        file: fileName(P.name),
+        name: P.name,
+        customer: P.customer,
+        company: S.company,
+        phone: S.phone,
+        logo: isPicture(S.logo) ? S.logo : null,
+        missing: calc().missing,
+      }),
+      pictures: slidePictures,
+      drawings: slideDrawings,
+      finishes: finishList,
+      cabinets: slideCabinets,
+      totals: () => totRows(calc()),
+    });
+  } catch (e) {
+    console.warn('slides', e);
+    toast('This window could not be opened. Please try again.');
+    return;
+  }
+  return slidesWin(what);
+};
+/* Saved renders and views, as they stand in the strip under the 3D view */
+function slidePictures() {
+  const now = P.renders && lookNow();
+  return [
+    ...(P.renders || []).map((r) => ({
+      id: r.id,
+      name: r.name,
+      render: true,
+      on: r.quote,
+      old: r.look !== now,
+    })),
+    ...(P.views || []).map(({ id, name, quote, ...camera }) => ({ id, name, on: quote, camera })),
+  ];
+}
+const slideDrawings = () =>
+  unselected(() => {
+    const v = planBox(true),
+      F = solid();
+    return {
+      plan: { svg: planSVG(true), box: [v.x, v.y, v.w, v.h] },
+      walls: usedWalls(F).map((f) => ({
+        name: wallName(f, F) + (f.plain ? ' wall' : ''),
+        svg: elevSVG(f),
+        box: [-22, -20, f.len + 34, f.h + 46],
+      })),
+    };
+  });
+/* The rows of the quote without what they cost */
+function slideCabinets() {
+  const c = calc(),
+    two = c.styles.length > 1;
+  return c.rows.map((r) => ({
+    nums: r.nums.join(', '),
+    code: r.code,
+    name: nm(r),
+    style: two && r.style ? doorName(r.style) : '',
+    size: r.size ? r.size.map(fmt).join(' × ') : '',
+    qty: r.qty,
+  }));
+}
+/* What the kitchen is made of. look: how it looks, as a CSS background */
+function finishList() {
+  const out = [],
+    cabs = P.items.filter(isCab),
+    look = (k, v) => {
+      const x = styleOf(k, v),
+        p = TL.PATTERNS[k] && TL.tileOf({ ...P.style, [k]: x[0] }, k),
+        m = x[0].startsWith('u:') && MATS.get(x[0].slice(2));
+      if (m) return `center/cover url(${m.src})`;
+      return p ? tileArea(p, 340, 144, (k === 'floor' ? 64 : 24) / 340) : x[2];
+    },
+    /* the colours of a tile; a grout that is worked out from the tile has no name */
+    tile = (k) => {
+      const p = TL.tileOf(P.style, k),
+        grout = p && TL.GROUTS.find((g) => g[0] === p.grout);
+      return p ? TL.colorName(p.tile) + (grout ? `, ${grout[1].toLowerCase()} grout` : '') : '';
+    },
+    add = (part, k, v, detail) =>
+      out.push({ part, name: pair(styleOf(k, v)[1]), detail, look: look(k, v) });
+  const doors = [...new Set(cabs.map(doorOf))].sort(
+    (a, b) => (b === P.style.color) - (a === P.style.color),
+  );
+  for (const v of doors)
+    add(
+      STYLE_L.color,
+      'color',
+      v,
+      doors.length > 1 ? count(cabs.filter((i) => doorOf(i) === v).length, 'cabinet') : '',
+    );
+  /* every countertop material with its thickness and edges */
+  const tops = new Map(),
+    top = (i, thick, edge) => {
+      const v = styleOf('counter', i.cmat || P.style.counter)[0],
+        t = tops.get(v) ?? { thick: new Set(), edges: new Set() };
+      t.thick.add(fmt(thick));
+      if (edge) t.edges.add(EDGES[edge].toLowerCase());
+      tops.set(v, t);
+    };
+  for (const { i, items } of topPieces())
+    for (const q of items) top(q, i.type === 'top' ? i.h : topThick(), edgeOf(q));
+  for (const i of P.items) if (i.type === 'fall') top(i, i.w);
+  for (const [v, { thick, edges }] of tops)
+    add(
+      pair(STYLE_L.counter),
+      'counter',
+      v,
+      `${[...thick].join(' and ')} thick${edges.size ? `, ${[...edges].join(' and ')} edge` : ''}`,
+    );
+  const s = P.style.splash,
+    part = pair(STYLE_L.splash);
+  if (splash().length)
+    if (s === 'slab') add(part, 'counter', P.style.counter, 'Same as the countertop');
+    else if (s === B.STRIP)
+      add(part, 'counter', P.style.counter, '4" high, same as the countertop');
+    else add(part, 'splash', s, tile('splash'));
+  add(pair(STYLE_L.floor), 'floor', P.style.floor, tile('floor'));
+  add(pair(STYLE_L.paint), 'paint', P.style.paint, '');
+  if (cabs.length && P.style.handle !== 'none')
+    add(pair(STYLE_L.handle), 'handle', P.style.handle, '');
+  return out;
 }
 /* The user's own lines on the quote */
 const costsHTML = () =>
@@ -5623,15 +5779,25 @@ function buildOrderPrint() {
         : ''
     }`;
 }
-/* The plan as on paper, with nothing selected */
-function planPrint() {
-  const v = planBox(true),
-    { sel, more } = ui;
-  ui.sel = null;
-  const s = `<svg class="dw" viewBox="${v.x} ${v.y} ${v.w} ${v.h}">${planSVG(true)}</svg>`;
-  Object.assign(ui, { sel, more });
-  return s;
+/* What `draw` gives when nothing is selected, as on paper */
+function unselected(draw) {
+  const { sel, more, tsel, nsel, wsel } = ui;
+  Object.assign(ui, { sel: null, more: [], tsel: null, nsel: null, wsel: null });
+  try {
+    return draw();
+  } finally {
+    Object.assign(ui, { sel, more, tsel, nsel, wsel });
+  }
 }
+function planPrint() {
+  const v = planBox(true);
+  return unselected(
+    () => `<svg class="dw" viewBox="${v.x} ${v.y} ${v.w} ${v.h}">${planSVG(true)}</svg>`,
+  );
+}
+/* The walls with something on them, for drawings on paper */
+const usedWalls = (F) =>
+  F.filter((f) => P.items.some((i) => sameRot(i.rot, f.rot) && !OPEN.has(i.type) && touches(i, f)));
 /* For the countertop shop: every piece with its size, material and sink, without any price */
 function buildTopPrint() {
   const c = calc(),
@@ -5673,9 +5839,7 @@ function buildPrint(pictures = [], part = 'all') {
     full = part === 'layout',
     v = planBox(true),
     F = solid(),
-    walls = F.filter((f) =>
-      P.items.some((i) => sameRot(i.rot, f.rot) && !OPEN.has(i.type) && touches(i, f)),
-    );
+    walls = usedWalls(F);
   const { sel, more } = ui;
   ui.sel = null;
   const list = () =>
@@ -6149,6 +6313,13 @@ const ACT = {
       return;
     }
     linkWin(b.dataset.v);
+  },
+  slides(b) {
+    if (!P.items.some((i) => isCab(i) || i.src === 'app')) {
+      toast('Put cabinets in the kitchen first.');
+      return;
+    }
+    return openSlides(b.dataset.v);
   },
   view(b) {
     ui.view = b.dataset.v;

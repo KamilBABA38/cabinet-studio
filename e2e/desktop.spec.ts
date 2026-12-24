@@ -10,6 +10,7 @@ import {
   test,
 } from './fixtures';
 import { APP_SERVICE, MARKS, choosePlan, scannedPdf, sendAnswer } from './plan';
+import { readPresentation } from './pptx';
 
 /** The rules the Windows app sends with its page, so a blocked feature fails here first. */
 async function contentSecurityPolicy(): Promise<string> {
@@ -104,6 +105,21 @@ test('a saved render reaches the paper under the rules of the Windows app', asyn
   await page.getByRole('tab', { name: 'Presentation' }).click();
   await page.getByRole('button', { name: 'Print quote' }).click();
   await expect(page.locator('body')).toHaveAttribute('data-printed', '1600');
+});
+
+test('a PowerPoint presentation is saved under the rules of the Windows app', async ({ page }) => {
+  await openApp(page);
+  await page.locator('[data-act="style"][data-k="counter"][data-v="marble"]').click();
+  await page.getByRole('navigation').getByRole('button', { name: 'Price list' }).click();
+  await page.getByRole('button', { name: 'PowerPoint' }).click();
+  const download = page.waitForEvent('download', { timeout: 60_000 });
+  await page.getByRole('button', { name: 'Save PowerPoint' }).click();
+  const { slides, xml } = await readPresentation(await download);
+  expect(slides.map(({ title }) => title).slice(0, 2)).toEqual(['Sample kitchen', 'Floor plan']);
+  // Without a saved picture the first slide gets one from 3D, which was never opened here.
+  expect(slides[0]?.pictures['Sample kitchen']?.length).toBeGreaterThan(5000);
+  expect(slides.at(-1)?.texts).toContain('Marble');
+  expect(xml).not.toContain('$');
 });
 
 test('the prices are built in, and private files are taken over after the first start', async ({
