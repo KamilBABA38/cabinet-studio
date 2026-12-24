@@ -103,6 +103,39 @@ describe('moldings along cabinets', () => {
     const r = moldingRuns([...soft, ...edges([cab()], [cab({ x: 33 })])]);
     expect(r.map((q) => q.len)).toEqual([63]);
   });
+  it('start again where the door style changes, and fillers go along', () => {
+    const inStyle = (style, ...c) => edges(...c).map((e) => ({ ...e, style })),
+      a = cab(),
+      b = cab({ x: 33 }),
+      filler = inStyle('SW', [cab({ x: 16.5, w: 3 })]).map((e) => ({ ...e, soft: true })),
+      runs = moldingRuns([...filler, ...inStyle('SW', [a]), ...inStyle('SE', [b])]);
+    expect(runs.map((r) => r.len).sort()).toEqual([30, 33]);
+    expect(new Set(runs.map((r) => r.row)).size).toBe(1);
+    /* no return and no mitre at the joint */
+    const parts = runs.map((r) => alongRun('CM', r, { blocked: () => false }));
+    expect(parts.map((m) => [m.rl, m.rr].filter((v) => v).length)).toEqual([1, 1]);
+    expect(parts.reduce((s, m) => s + m.w, 0)).toBeCloseTo(63, 6);
+  });
+  it('become one piece per style, and one again when the styles are the same', () => {
+    const list = [cab(), cab({ x: 30 }), cab({ x: 60 })],
+      styles = ['SW', 'SW', 'SW'],
+      find = () =>
+        moldingRuns(list.flatMap((c, k) => edges([c]).map((e) => ({ ...e, style: styles[k] })))),
+      place = (code, r) => alongRun(code, r),
+      go = (items) => follow(items, find, place, (m) => ({ ...m, id: 'm' + n++ })),
+      crown = { id: 'm', type: 'molding', code: 'CM', ...place('CM', find()[0]) },
+      widths = (items) => items.map((m) => m.w).sort((p, q) => p - q);
+    expect(widths(go([{ ...crown }]))).toEqual([90]);
+    styles[1] = 'SE';
+    const three = go([{ ...crown }]);
+    expect(widths(three)).toEqual([30, 30, 30]);
+    expect(new Set(three.map((m) => m.id)).size).toBe(3);
+    expect(widths(go(three))).toEqual([30, 30, 30]);
+    /* a part that was removed does not come back */
+    expect(go(three.slice(0, 2))).toHaveLength(2);
+    styles[1] = 'SW';
+    expect(widths(go(three))).toEqual([90]);
+  });
   it('turn the corner only where the side is open to view', () => {
     const [r] = moldingRuns(edges([cab()])),
       m = alongRun('CM', r, { blocked: (x, y) => x < 0 || y < 0 });

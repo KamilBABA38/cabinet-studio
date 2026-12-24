@@ -21,6 +21,9 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
   print, publish or upload it, or a `pnpm build` result, which contains it.
 - `src/moldings.js`: which fronts a molding runs along, its profile and mitres, and which cabinets
   hold an accessory; pure and unit-tested. A molding with `on` follows its cabinets.
+- `src/doorstyles.js`: prices per door style and which cabinets stand in one piece; pure and
+  unit-tested. An item with its own style has `color`; without it, it follows `P.style.color`. Ask
+  `doorOf(item)` in `core.js`, never `P.style.color`, for the style of a cabinet or molding.
 - `src/geometry.js`: walls at any angle and snapping, pure and unit-tested. `src/materials.js`: the
   user's countertops, tiles and floors made from photos (IndexedDB, shared by all projects).
 - Colours in `styles.css` and in drawings are CSS variables with a light and a dark value; print is
