@@ -104,6 +104,11 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
   ([decision 9](docs/decisions/0009-customer-links.md)). `share.js` names every field that leaves this
   computer: never add prices, names, notes or codes. `node links/publish.mjs` puts the page on the
   internet: only when the owner asks.
+- The customer page has its own picture ([decision 12](docs/decisions/0012-light-of-customer-links.md)):
+  `src/viewer/light.js` calculates the light on the customer's device into a light map, `lit.js` draws with
+  it and `still.js` makes a photo when they stand still; `charts.js` and `effort.js` are pure and unit-tested.
+  All shapes and materials come from `view3d.js` (`CUSTOMER`, `own`): never copy them. `links/media.mjs` makes
+  the small textures and models of the page; `bench/link.mjs` measures it.
 - The owner never uses the built-in room, only walls they draw. Build and test every feature with drawn
   walls (`f.wall`, `P.room.free`); `roomSide` in `geometry.js` tells which of them are outside walls.
 - The plan on the screen has one colour for each kind of thing (`--kb`, `--ku`, ...; `planKey`); quotes keep

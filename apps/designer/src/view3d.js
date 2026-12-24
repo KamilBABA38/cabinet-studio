@@ -26,7 +26,7 @@ import { QUALITY } from './photo/plan.js';
 import { collect } from './photo/scene.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-/* The page of a customer: only to look at, without photos (viewer/main.js) */
+/* The page of a customer: only to look at, in a light of its own (viewer/light.js) */
 const CUSTOMER = import.meta.env.MODE === 'viewer';
 const V = THREEv();
 K.view = V;
@@ -216,6 +216,10 @@ function THREEv() {
   const PH = 'https://dl.polyhaven.org/file/ph-assets/',
     TC = new Map(),
     pend = new Set();
+  /* The page of a customer has small copies of its own (viewer/media); of what is missing there it takes
+     half the size from Poly Haven. */
+  const FINE_PX = CUSTOMER ? 1024 : 2048;
+  let media = () => undefined;
   const memo = (k, f) => {
     if (!TC.has(k)) TC.set(k, f());
     return TC.get(k);
@@ -248,20 +252,23 @@ function THREEv() {
         i.crossOrigin = 'anonymous';
         i.onload = () => ok(i);
         i.onerror = no;
-        i.src = `${PH}Textures/jpg/2k/${slug}/${slug}_${map}_2k.jpg`;
+        const k = FINE_PX / 1024;
+        i.src =
+          media(`${slug}_${map}.webp`) ??
+          `${PH}Textures/jpg/${k}k/${slug}/${slug}_${map}_${k}k.jpg`;
       })
         .then((i) => {
           const c = document.createElement('canvas');
-          c.width = c.height = 2048;
+          c.width = c.height = FINE_PX;
           const g = c.getContext('2d', { willReadFrequently: true });
-          g.drawImage(i, 0, 0, 2048, 2048);
+          g.drawImage(i, 0, 0, FINE_PX, FINE_PX);
           if (map !== 'nor_gl') {
             const q = document.createElement('canvas');
             q.width = q.height = 1;
             const qg = q.getContext('2d');
             qg.imageSmoothingQuality = 'high';
             let a = c;
-            for (let n = 1024; n >= 1; n /= 4) {
+            for (let n = FINE_PX / 2; n >= 1; n /= 4) {
               const z = document.createElement('canvas');
               z.width = z.height = Math.max(1, n | 0);
               z.getContext('2d').drawImage(a, 0, 0, z.width, z.height);
@@ -277,7 +284,7 @@ function THREEv() {
                     : T3[k] * (1 + amp * (v / Math.max(1, m[k]) - 1)),
                 ),
               );
-            const d = g.getImageData(0, 0, 2048, 2048),
+            const d = g.getImageData(0, 0, FINE_PX, FINE_PX),
               b = d.data;
             for (let k = 0; k < b.length; k += 4) {
               b[k] = lut[0][b[k]];
@@ -297,8 +304,10 @@ function THREEv() {
       return t;
     });
   }
+  /* the phone of a customer draws its textures smaller, to be ready sooner */
+  const COARSE = !CUSTOMER ? 1 : matchMedia('(pointer: coarse)').matches ? 0.5 : 0.75;
   const px = (n, f) =>
-    cv(n, n, (g, w) => {
+    cv(n * COARSE, n * COARSE, (g, w) => {
       const d = g.createImageData(w, w),
         b = d.data,
         o = [0, 0, 0];
@@ -2245,7 +2254,7 @@ function THREEv() {
     };
     g.add(q);
     look(q);
-    if (!fine) panes.push(q);
+    if (!fine || CUSTOMER) panes.push(q);
   }
   function look(q, c) {
     const { f, o, r } = q.userData.view,
@@ -2574,8 +2583,10 @@ function THREEv() {
       Y = [0, R.d, ...floors.flat().map((q) => q.y)];
     return { x0: Math.min(...X), x1: Math.max(...X), y0: Math.min(...Y), y1: Math.max(...Y) };
   };
+  const design = () =>
+    JSON.stringify([K.P.items, K.P.room, K.P.walls, K.P.style, K.P.opts, K.matRev]);
   function build() {
-    const k = JSON.stringify([K.P.items, K.P.room, K.P.walls, K.P.style, K.P.opts, K.matRev]);
+    const k = design();
     if (k === built) return;
     built = k;
     buildMats();
@@ -2607,7 +2618,7 @@ function THREEv() {
   /* Walls, floor, ceiling and everything in the plan, into `root` */
   function assemble() {
     walls = [];
-    if (!fine) panes = [];
+    if (!fine || CUSTOMER) panes = [];
     seed = 9;
     const R = K.P.room;
     F = K.faces().filter((f) => !f.open);
@@ -2658,7 +2669,10 @@ function THREEv() {
         root.add(molding(i));
         continue;
       }
-      root.add(accessories(item(i), i));
+      const g = accessories(item(i), i);
+      /* its countertop has the same id */
+      if (CUSTOMER) g.userData.moves = true;
+      root.add(g);
       if (!K.P.opts.counter) continue;
       const cut = counter(i);
       if (cut) {
@@ -2672,9 +2686,10 @@ function THREEv() {
     for (const i of K.autoMolds()) root.add(molding(i));
   }
   /* The same kitchen with the details that only a photo shows. The 3D view never uses it. */
-  let fine = false,
+  let fine = CUSTOMER,
     closeUp = { key: '' };
   function detailed() {
+    if (CUSTOMER) return { root, walls, ceil };
     if (closeUp.key === built) return closeUp;
     closeUp.root?.traverse((o) => o.geometry?.dispose());
     const plain = [root, walls, ceil];
@@ -2688,6 +2703,35 @@ function THREEv() {
       [root, walls, ceil] = plain;
     }
     return closeUp;
+  }
+  /* ----- Only for the page of a customer ----- */
+  /* paint(camera) draws instead of the 3D view, see viewer/lit.js */
+  let paint = null;
+  /* Builds these items again after their doors moved. Gives [old, new] for each. */
+  function renew(ids) {
+    built = design();
+    return ids.map((id) => {
+      const i = K.P.items.find((q) => q.id === id),
+        old = root.children.find((g) => g.userData.moves && g.userData.id === id),
+        g = accessories(item(i), i);
+      g.userData.moves = true;
+      root.add(g);
+      root.remove(old);
+      g.updateMatrixWorld(true);
+      old.traverse((o) => o.geometry?.dispose());
+      return [old, g];
+    });
+  }
+  /* What stands in the kitchen besides the design, and its lamps and sun, for every place to stand */
+  async function furnish() {
+    const c = shot('best', 1.6);
+    cam2 = [c.position.x, c.position.z];
+    root.updateMatrixWorld(true);
+    const stage = await props(false);
+    await Promise.allSettled([...pend]);
+    const light = lighting(false, stage.userData.lamps, c);
+    for (const g of [stage, light.g]) g.updateMatrixWorld(true);
+    return { stage, light, view: c };
   }
   /* stands with its back against a wall */
   const backed = (i) => F.some((f) => GEO.sameRot(f.rot, i.rot) && K.touches(i, f));
@@ -2763,7 +2807,8 @@ function THREEv() {
     if (!root) return;
     sync();
     outlines();
-    rnd.render(scene, cam);
+    if (paint) paint(cam);
+    else rnd.render(scene, cam);
     if (marks) marks.visible = false;
   }
   function setCam(k) {
@@ -2847,13 +2892,16 @@ function THREEv() {
           const m = new T.LoadingManager();
           m.setURLModifier((u) => {
             const f = u.split('/').pop();
+            if (media(f)) return media(f);
             return /\.bin$/.test(f)
               ? `${PH}Models/gltf/${BIN[n] || 8}k/${n}/${f}`
               : /\.jpg$/.test(f)
                 ? `${PH}Models/jpg/1k/${n}/${f}`
                 : u;
           });
-          return new GLTFLoader(m).loadAsync(`${PH}Models/gltf/1k/${n}/${n}_1k.gltf`);
+          return new GLTFLoader(m).loadAsync(
+            media(`${n}.gltf`) ?? `${PH}Models/gltf/1k/${n}/${n}_1k.gltf`,
+          );
         })
         .then((g) => {
           const o = g.scene;
@@ -3178,9 +3226,13 @@ function THREEv() {
     root.updateMatrixWorld();
     c.updateMatrixWorld();
     root.traverse((o) => {
-      if (o.isMesh && o.material !== mats.gls && !o.userData.view) ms.push(o);
+      if (!o.isMesh || o.material === mats.gls || o.userData.view) return;
+      /* handles and the like do not decide where the sun stands, but take a phone long to try */
+      if (CUSTOMER) o.geometry.computeBoundingSphere();
+      if (!CUSTOMER || o.geometry.boundingSphere.radius > 9) ms.push(o);
     });
-    const rc = new T.Raycaster(),
+    const [NA, NB] = CUSTOMER ? [3, 2] : [5, 4],
+      rc = new T.Raycaster(),
       eye = c.position,
       first = (p, d, far) => {
         rc.set(p, d);
@@ -3194,10 +3246,10 @@ function THREEv() {
         for (const k of [-1.1, -0.7, -0.35, 0.35, 0.7, 1.1]) {
           const d = new T.Vector3(n[0] - n[1] * k, -sl, n[1] + n[0] * k).normalize();
           let v = 0;
-          for (let a = 0; a < 5; a++)
-            for (let b = 0; b < 4; b++) {
-              const u = (a / 4 - 0.5) * (w.w - 8),
-                z = w.z + 5 + (b / 3) * (w.h - 10),
+          for (let a = 0; a < NA; a++)
+            for (let b = 0; b < NB; b++) {
+              const u = (a / (NA - 1) - 0.5) * (w.w - 8),
+                z = w.z + 5 + (b / (NB - 1)) * (w.h - 10),
                 [wx, wy] = pane(w),
                 x = wx + GEO.cosd(w.rot) * u + n[0] * 6,
                 y = wy + GEO.sind(w.rot) * u + n[1] * 6,
@@ -3773,23 +3825,13 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
           : m.userData.photo?.view
             ? { ...m.userData.photo, emit: night ? [0.03, 0.04, 0.065] : [1.25, 1.25, 1.25] }
             : m.userData.photo;
-  async function shootFast(t, el, o, cb, my) {
-    /* the browser tests ask for a very small photo */
-    const q = o.plan || (losses && o.q === 'best' ? QUALITY.good : QUALITY[o.q] || QUALITY.good),
-      night = o.time === 'night',
-      gone = () => job !== my,
-      c = shot(o.view, q.w / q.h),
-      canvas = document.createElement('canvas');
-    canvas.width = q.w;
-    canvas.height = q.h;
-    sketch(c, canvas);
-    el.replaceChildren(canvas);
-    my.canvas = canvas;
-    t.filter();
-    const { inside, hdr, stage, light } = await setting(o, c, night);
-    if (gone()) return;
-    performance.mark('photo:loaded');
-    cb('light', 0);
+  /* One photo with the engine t: camera c, on this canvas, in the quality q. ev: a fixed exposure. */
+  async function expose(
+    t,
+    { c, canvas, q, night, inside, hdr, stage, light, key, turn, ev },
+    cb,
+    live,
+  ) {
     const D = detailed(),
       p = c.position;
     D.ceil.visible = inside;
@@ -3804,11 +3846,13 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
     const roots = [D.root, light.g, ...(stage ? [stage] : [])],
       seen = [D.ceil, ...D.walls].map((w) => +w.visible).join('');
     for (const g of roots) g.updateMatrixWorld(true);
-    const { meshes, mats: list, textures } = collect(roots, { describe: describe(night) });
     await t.ready;
-    await t.setScene({ key: stages.key + seen + light.lights.length, meshes: () => meshes });
+    /* every ray aims the picture outside by itself */
+    if (CUSTOMER) aim();
+    const { meshes, mats: list, textures } = collect(roots, { describe: describe(night) });
+    await t.setScene({ key: key + seen + light.lights.length, meshes: () => meshes });
     const ids = await t.setTextures(textures);
-    if (gone()) return;
+    if (!live()) return;
     t.setMaterials(list.map((m) => ({ ...m, tex: m.tex.map((i) => (i < 0 ? 0 : ids[i])) })));
     t.setLights(light.lights);
     t.setSky(
@@ -3823,7 +3867,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
     c.updateMatrixWorld();
     const e = c.matrixWorld.elements,
       plain = !inside || !hdr;
-    const done = await t.shoot(
+    return t.shoot(
       {
         inv: new T.Matrix4().multiplyMatrices(c.matrixWorld, c.projectionMatrixInverse).elements,
         eye: p.toArray(),
@@ -3841,14 +3885,39 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
           : night
             ? [0.012, 0.018, 0.034]
             : [1, 1, 1],
-        turn: (o.sky || 0) / (2 * Math.PI),
+        turn: (turn || 0) / (2 * Math.PI),
         sky: inside ? 3.2 : 1,
         skyMax: 12,
         outside: night ? 1 : 0.3,
+        ev,
       },
       q,
       canvas,
       night ? KEY.night : KEY.day,
+      cb,
+      live,
+    );
+  }
+  async function shootFast(t, el, o, cb, my) {
+    /* the browser tests ask for a very small photo */
+    const q = o.plan || (losses && o.q === 'best' ? QUALITY.good : QUALITY[o.q] || QUALITY.good),
+      night = o.time === 'night',
+      gone = () => job !== my,
+      c = shot(o.view, q.w / q.h),
+      canvas = document.createElement('canvas');
+    canvas.width = q.w;
+    canvas.height = q.h;
+    sketch(c, canvas);
+    el.replaceChildren(canvas);
+    my.canvas = canvas;
+    t.filter();
+    const { inside, hdr, stage, light } = await setting(o, c, night);
+    if (gone()) return;
+    performance.mark('photo:loaded');
+    cb('light', 0);
+    const done = await expose(
+      t,
+      { c, canvas, q, night, inside, hdr, stage, light, key: stages.key, turn: o.sky },
       cb,
       () => !gone(),
     );
@@ -4196,6 +4265,35 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
       return rnd.domElement.toDataURL('image/jpeg', 0.92);
     },
     startRender: CUSTOMER ? null : startRender,
+    /* the page of a customer draws and lights the kitchen by itself, see viewer/lit.js */
+    own: CUSTOMER && {
+      get renderer() {
+        return rnd;
+      },
+      get scene() {
+        return scene;
+      },
+      get root() {
+        return root;
+      },
+      get camera() {
+        return cam;
+      },
+      /* media(name): the address of a small copy */
+      set media(f) {
+        media = f;
+      },
+      set paint(f) {
+        paint = f;
+      },
+      within: (p) => roofed() && p.y < K.P.room.h && GEO.inRoom(K.P.room, p.x, p.z),
+      roofed,
+      draw,
+      renew,
+      furnish,
+      expose,
+      describe: describe(false),
+    },
     stopRender,
     renderImage: (t = 'image/png') => (job?.canvas ?? job?.r?.domElement)?.toDataURL(t, 0.88),
     get job() {

@@ -48,8 +48,9 @@ function packed(meshes) {
   });
 }
 
-/* careful: use less memory, after the graphics card gave up once */
-export async function openTracer(careful = false) {
+/* careful: use less memory, after the graphics card gave up once. weights: where the numbers of the noise
+   filter are */
+export async function openTracer(careful = false, weights = WEIGHTS) {
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
   /* a fallback adapter calculates on the processor, slower than the older engine does */
   if (!adapter || adapter.isFallbackAdapter || adapter.info?.isFallbackAdapter) return null;
@@ -70,12 +71,13 @@ export async function openTracer(careful = false) {
       ),
       requiredLimits: want,
     });
-  return new Tracer(device, adapter, careful);
+  return new Tracer(device, adapter, careful, weights);
 }
 
 class Tracer {
-  constructor(device, adapter, careful) {
+  constructor(device, adapter, careful, weights) {
     this.device = device;
+    this.weights = weights;
     this.dead = false;
     /* graphics built into the processor share its memory: smaller textures */
     this.small =
@@ -155,7 +157,7 @@ class Tracer {
   filter() {
     return (this.unet ??= (async () => {
       const { initUNetFromURL } = await import('oidn-web/dist/oidn.js');
-      return initUNetFromURL(WEIGHTS, { device: this.device }, { aux: true, hdr: true });
+      return initUNetFromURL(this.weights, { device: this.device }, { aux: true, hdr: true });
     })().catch((e) => {
       console.warn('noise filter', e);
       this.unet = null;
@@ -320,7 +322,7 @@ class Tracer {
     this.lightCount = n;
   }
   /* ----- One photo -----
-     f: camera and light, see frame(). q: a row of QUALITY. canvas: a 2D canvas that keeps the photo.
+     f: camera and light, see frameData(); `ev`: an exposure that is known already. q: a row of QUALITY. canvas: a 2D canvas that keeps the photo.
      tell(state, part, preview): progress. live(): false when the photo is no longer wanted. */
   async shoot(f, q, canvas, key, tell, live) {
     const d = this.device,
@@ -496,6 +498,11 @@ class Tracer {
         return true;
       };
       const expose = async () => {
+        if (f.ev) {
+          ev = f.ev;
+          write();
+          return;
+        }
         compute(P.meter, [Q], 20, 12);
         const v = await read(grid),
           a = [],
