@@ -1,3 +1,4 @@
+import * as C from './clearance.js';
 import * as G from './geometry.js';
 import { box, ext, sameRot, toWorld } from './geometry.js';
 import { LC_DATE, LC_REV, lineCraftItems } from './linecraft.js';
@@ -851,6 +852,56 @@ function conflictsAny() {
     }
   });
   return bad;
+}
+/* ----- Clearance warnings: narrow walkways and fronts that hit something ----- */
+const allWarnings = () =>
+  P.opts.warn === false
+    ? []
+    : C.findWarnings(P, {
+        fronts,
+        quads: worldQuads,
+        corner: isCorner,
+        walk: P.opts.walk,
+        pull: P.opts.pull,
+      });
+/* The list for the properties panel: all of them, or those of one item */
+function warnProps(i) {
+  const all = allWarnings(),
+    list = i ? C.warningsOf(all, i.id) : C.mergeWarnings(all),
+    num = numbers(),
+    name = (id) => {
+      const q = P.items.find((x) => x.id === id);
+      return num.has(id) ? `${q.code} (${num.get(id)})` : q.code;
+    },
+    text = (w) => esc(C.warningText(w, name, fmt));
+  if (!list.length) return '';
+  if (i) return list.map((w) => `<div class="warn clr">${text(w)}</div>`).join('');
+  return `<section class="clrs"><h3>Clearance warnings</h3>${list
+    .slice(0, 6)
+    .map(
+      (w) =>
+        `<button class="warn clr" data-act="warnsel" data-v="${C.warningItem(w)}">${text(w)}</button>`,
+    )
+    .join(
+      '',
+    )}${list.length > 6 ? `<p class="mut">And ${list.length - 6} more.</p>` : ''}<button class="bare" data-act="tab" data-v="notes">Change the limits</button></section>`;
+}
+/* The same warnings on the plan: the narrow place with its size, or the two spaces that cross */
+function warnSVG() {
+  const p = ui.px,
+    pt = (q) => `${q[0]} ${q[1]}`;
+  return C.mergeWarnings(allWarnings())
+    .map((w) => {
+      if (w.k !== 'gap')
+        return `<g class="cw"><path class="z" d="${w.zones.map((z) => `M${poly(z)}Z`).join('')}"/><circle cx="${w.at[0]}" cy="${w.at[1]}" r="${9 * p}"/><text x="${w.at[0]}" y="${w.at[1] + 5 * p}" text-anchor="middle" style="font-size:${14 * p}px">!</text></g>`;
+      const t = fmt(w.d),
+        x = (w.p[0] + w.q[0]) / 2,
+        y = (w.p[1] + w.q[1]) / 2,
+        k = 12 * p,
+        b = t.length * k * 0.62 + k * 0.7;
+      return `<g class="cw"><path class="g" d="M${pt(w.p)}L${pt(w.q)}"/><circle class="e" cx="${w.p[0]}" cy="${w.p[1]}" r="${3 * p}"/><circle class="e" cx="${w.q[0]}" cy="${w.q[1]}" r="${3 * p}"/><rect x="${x - b / 2}" y="${y - k * 0.8}" width="${b}" height="${k * 1.6}" rx="${k * 0.3}"/><text x="${x}" y="${y + k * 0.36}" text-anchor="middle" style="font-size:${k}px">${t}</text></g>`;
+    })
+    .join('');
 }
 function layerOf(i) {
   if (OPEN.has(i.type)) return 'open';
@@ -1824,7 +1875,7 @@ function planSVG(print) {
       s += `<g class="od">${dimsOn(f, o, t + (last && (r.length || !R.pts) ? 25 : 16))}</g>`;
   }
   for (const n of P.notes) s += noteSVG(n);
-  return s + (print ? '' : overSVG());
+  return s + (print ? '' : warnSVG() + overSVG());
 }
 /* A molding from above: its real outline, and a wider invisible one that is easy to click */
 function moldPlan(i, print, off) {
@@ -2219,7 +2270,12 @@ function ribbonHTML() {
         tb('tool', 'Text', 'note', { v: 'note', on: k === 'note' }) +
           tb('tool', 'Arrow with text', 'arrow', { v: 'arrow', on: k === 'arrow' }) +
           tb('tool', 'Dimension', 'dim', { v: 'dim', on: k === 'dim' }),
-      ) + grp('Edit', tb('del', 'Delete', 'del', { dis: !any })),
+      ) +
+      grp('Edit', tb('del', 'Delete', 'del', { dis: !any })) +
+      grp(
+        'Clearance warnings',
+        `<label class="row"><input type="checkbox" data-set="opts.warn" data-k="bool" ${P.opts.warn === false ? '' : 'checked'}>Show warnings</label><label class="ui lim" title="The least free floor in front of cabinets and appliances"><span>Walkway at least</span><input data-clr="walk" value="${esc(fmt(P.opts.walk ?? C.WALK))}"></label><label class="ui lim" title="How far handles stand out from the fronts"><span>Handles stick out</span><input data-clr="pull" value="${esc(fmt(P.opts.pull ?? C.PULL))}"></label>`,
+      ),
     show: () =>
       grp(
         '3D view',
@@ -2423,7 +2479,7 @@ function renderProps() {
       same = isCab(i)
         ? activeCat().items.filter((c) => c.type === i.type)
         : (i.src === 'app' ? APPL : OPENS).filter((c) => c.type === i.type);
-    h = `<section><h3>${esc(i.code)} <span class="mut" style="font-weight:400">${esc(nm(i))}</span></h3>${bad.has(i.id) ? `<div class="warn">${L('Başka bir parçayla çakışıyor ya da odaya sığmıyor.', 'Overlaps another item or does not fit the room.')}</div>` : ''}
+    h = `<section><h3>${esc(i.code)} <span class="mut" style="font-weight:400">${esc(nm(i))}</span></h3>${bad.has(i.id) ? `<div class="warn">${L('Başka bir parçayla çakışıyor ya da odaya sığmıyor.', 'Overlaps another item or does not fit the room.')}</div>` : ''}${warnProps(i)}
   <div class="f"><span>${L('Değiştir', 'Swap to')}</span><select data-act="swap" aria-label="${L('Değiştir', 'Swap to')}">${same.some((c) => c.code === i.code) ? '' : opt(i.code, i.code, i.code)}${same.map((c) => opt(c.code, c.code, i.code)).join('')}</select>
   ${
     i.type === 'filler' && isCab(i)
@@ -2444,7 +2500,7 @@ function renderProps() {
   <div class="row" style="margin-top:14px"><button data-act="rot">${L('Döndür', 'Rotate')}</button><button data-act="dup">${L('Çoğalt', 'Duplicate')}</button><button class="dan" data-act="del">${L('Sil', 'Delete')}</button></div></section>${accProps(i)}${topProps(i)}`;
   } else if (!h) {
     const R = P.room;
-    h = `${bad.size ? `<div class="warn">${L(`${bad.size} parça çakışıyor ya da odaya sığmıyor. Planda kırmızı görünüyorlar.`, `${bad.size} items overlap or do not fit. They are red on the plan.`)}</div>` : ''}
+    h = `${bad.size ? `<div class="warn">${L(`${bad.size} parça çakışıyor ya da odaya sığmıyor. Planda kırmızı görünüyorlar.`, `${bad.size} items overlap or do not fit. They are red on the plan.`)}</div>` : ''}${warnProps()}
   <section><h3>${L('Oda', 'Room')}</h3><div class="f">${R.pts ? `<span>Walls</span><div>${solid().filter((f) => !f.wall).length}</div>` : len(L('Genişlik', 'Width'), 'room.w', R.w) + len(L('Derinlik', 'Depth'), 'room.d', R.d)}${len(L('Tavan', 'Ceiling'), 'room.h', R.h)}<span>Cabinet top</span><select data-set="room.top" data-k="num" aria-label="Cabinet top line">${[84, 90, 96].map((v) => opt(v, v + '"', R.top)).join('')}</select></div><p class="mut" style="font-size:12.5px;margin:8px 0 0">${L(`12'6" ya da 34 1/2 gibi yazabilirsin.`, `You can type 12'6" or 34 1/2.`)}</p></section>
   <section><h3>${L('Görünüm', 'Finishes')}</h3><div style="display:grid;gap:11px">${Object.entries(
     STYLE,
@@ -3396,6 +3452,10 @@ const ACT = {
     commit();
     toast(`${i.code} added to the price list.`);
   },
+  warnsel(b) {
+    ui.sel = b.dataset.v;
+    render();
+  },
   acc(b) {
     const i = sel(),
       code = b.dataset.v;
@@ -3993,6 +4053,15 @@ document.addEventListener('change', (e) => {
           : 'Enter a thickness from 1/4" to 6".',
       );
     else P.opts[d.ctg] = v;
+    renderRibbon.h = '';
+    commit();
+    return;
+  }
+  if (d.clr) {
+    const v = parseLen(t.value),
+      top = d.clr === 'walk' ? 120 : 6;
+    if (!(v >= 0 && v <= top)) toast(`Enter a size from 0" to ${top}".`);
+    else P.opts[d.clr] = v;
     renderRibbon.h = '';
     commit();
     return;

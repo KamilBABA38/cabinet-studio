@@ -30,6 +30,8 @@
   --dl: #7b8a95;
   --dt: #46545f;
   --bad: #f9c9c4;
+  --warn: #8a5300;
+  --warn-s: #fff0cf;
   --od: #0f766e;
   --upper: #c9d8ff99;
   --top1: #efe3cfcc;
@@ -76,6 +78,8 @@
     --dl: #857a66;
     --dt: #c9bfab;
     --bad: #632a23;
+    --warn: #ffc53d;
+    --warn-s: #3d2f0c;
     --od: #69cdbf;
     --upper: #6a583099;
     --top1: #574729cc;
@@ -456,6 +460,65 @@ section + section {
   padding: 7px 9px;
   font-size: 13px;
   margin-bottom: 12px;
+}
+.warn.clr {
+  background: var(--warn-s);
+  color: var(--warn);
+}
+.clrs {
+  display: grid;
+  gap: 6px;
+}
+.clrs h3,
+.clrs p {
+  margin: 0;
+}
+.clrs .warn {
+  border: 1px solid transparent;
+  text-align: left;
+  white-space: normal;
+  margin: 0;
+}
+.clrs .warn:hover {
+  border-color: var(--warn);
+}
+.clrs .bare {
+  justify-self: start;
+}
+.grp .ui.lim {
+  margin-left: 10px;
+}
+.cw {
+  pointer-events: none;
+}
+.cw .z {
+  fill: color-mix(in srgb, var(--warn) 22%, transparent);
+  stroke: var(--warn);
+  stroke-width: 1.4;
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
+}
+.cw .g {
+  stroke: var(--warn);
+  stroke-width: 2.4;
+  vector-effect: non-scaling-stroke;
+}
+.cw .e,
+.cw circle {
+  fill: var(--warn);
+}
+.cw rect {
+  fill: var(--warn-s);
+  stroke: var(--warn);
+  stroke-width: 1.2;
+  vector-effect: non-scaling-stroke;
+}
+.cw text {
+  fill: var(--warn);
+  font-weight: 700;
+}
+.cw circle + text {
+  fill: var(--warn-s);
 }
 .note {
   background: var(--blue-s);

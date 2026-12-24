@@ -36,6 +36,7 @@ test('the sample kitchen opens without layout problems', async ({ page }) => {
   await expect(page.getByLabel('Project name')).toHaveValue('Sample kitchen');
   await expect(planItems(page)).toHaveCount(20);
   await expect(page.locator('#svg .bad')).toHaveCount(0);
+  await expect(page.locator('#svg .cw')).toHaveCount(0);
 });
 
 test('a cabinet can be placed, rotated, removed and brought back', async ({ page }) => {
@@ -411,4 +412,51 @@ test('elevations and the 3D view draw the kitchen', async ({ page }) => {
   await expect(async () => {
     expect((await canvas.screenshot()).equals(overview)).toBe(false);
   }).toPass();
+});
+
+test('a narrow walkway gives a warning until the island is moved away', async ({ page }) => {
+  await newProject(page);
+  await page.getByLabel('Depth', { exact: true }).fill('180');
+  await page.getByLabel('Depth', { exact: true }).press('Enter');
+  await placeAt(page, 'B24', 72, 12);
+  await placeAt(page, 'B24', 72, 80);
+  await page.getByLabel('From back').fill('55.5');
+  await page.getByLabel('From back').press('Enter');
+  const warnings = page.locator('#props .clr');
+  // The island is selected and shows its own warning; the plan marks the place, not in red.
+  const text = 'Only 31 1/2" between B24 (1) and the island. You set 36" as the least.';
+  await expect(warnings).toHaveText(text);
+  await expect(page.locator('#svg .cw')).toHaveText('31 1/2"');
+  await expect(page.locator('#svg .bad')).toHaveCount(0);
+
+  await clickPlan(page, 20, 140);
+  await expect(page.locator('#svg .sel')).toHaveCount(0);
+  await warnings.click();
+  await expect(page.locator('#svg .sel')).toHaveCount(1);
+  await expect(page.getByLabel('From back')).toHaveValue('0"');
+
+  await page.evaluate(() => {
+    window.print = () => undefined;
+    window.confirm = () => true;
+  });
+  await page.getByRole('button', { name: 'Print or PDF' }).click();
+  await expect(page.locator('#print svg').first()).toBeAttached();
+  await expect(page.locator('#print .cw')).toHaveCount(0);
+
+  // The user's own limit, then back.
+  await page.getByRole('tab', { name: 'Annotations' }).click();
+  await page.getByLabel('Walkway at least').fill('30');
+  await page.getByLabel('Walkway at least').press('Enter');
+  await expect(warnings).toHaveCount(0);
+  await page.getByLabel('Walkway at least').fill('36');
+  await page.getByLabel('Walkway at least').press('Enter');
+  await expect(warnings).toHaveCount(1);
+  await page.getByLabel('Show warnings').uncheck();
+  await expect(page.locator('#svg .cw')).toHaveCount(0);
+  await page.getByLabel('Show warnings').check();
+  await expect(page.locator('#svg .cw')).toHaveCount(1);
+
+  await dragPlan(page, [72, 67.5], [72, 82]);
+  await expect(warnings).toHaveCount(0);
+  await expect(page.locator('#svg .cw')).toHaveCount(0);
 });
