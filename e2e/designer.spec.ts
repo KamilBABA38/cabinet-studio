@@ -367,6 +367,150 @@ test('a countertop is resized by dragging and by typing', async ({ page }) => {
   await expect(page.locator('#svg .it.top')).toHaveCount(1);
 });
 
+const RIBBON = ['Home', 'Room layout', 'Items', 'Surfaces', 'Annotations', 'Presentation'];
+
+test('countertop sizes are on the plan on every tab and cover no other text', async ({ page }) => {
+  const sizes = page.locator('#svg .cts');
+  const expected = [
+    '18" × 25 1/2"',
+    '36" × 25 1/2"',
+    '36" × 36"',
+    '60" × 25 1/2"',
+    '75" × 25 1/2"',
+  ];
+  for (const theme of ['Dark mode', 'Light mode']) {
+    await page.getByRole('button', { name: theme }).click();
+    for (const tab of RIBBON) {
+      await page.getByRole('tab', { name: tab }).click();
+      expect((await sizes.allTextContents()).sort(), tab).toEqual(expected);
+      const covered = await page.locator('#svg').evaluate((svg) => {
+        // The letters themselves: a line of text has empty space above and below them.
+        const boxes = [...svg.querySelectorAll('text')].map((e) => {
+          const { left, right, top, bottom } = e.getBoundingClientRect();
+          const m = e.getScreenCTM();
+          const upright = !m || Math.abs(m.b) < Math.abs(m.a);
+          const x = upright ? 0 : (right - left) * 0.24;
+          const y = upright ? (bottom - top) * 0.24 : 0;
+          return {
+            text: e.textContent,
+            size: !!e.closest('.cts'),
+            box: { left: left + x, right: right - x, top: top + y, bottom: bottom - y },
+          };
+        });
+        return boxes
+          .filter((a) => a.size)
+          .flatMap((a) =>
+            boxes
+              .filter(
+                (b) =>
+                  a !== b &&
+                  a.box.left < b.box.right &&
+                  b.box.left < a.box.right &&
+                  a.box.top < b.box.bottom &&
+                  b.box.top < a.box.bottom,
+              )
+              .map((b) => `${a.text} over ${b.text}`),
+          );
+      });
+      expect(covered, tab).toEqual([]);
+    }
+  }
+
+  // A size never catches a click: the cabinet under it is selected and dragged as before.
+  await page.getByRole('tab', { name: 'Home' }).click();
+  const island = await sizes.filter({ hasText: '60"' }).boundingBox();
+  const [x, y] = [(island?.x ?? 0) + 8, (island?.y ?? 0) + (island?.height ?? 0) / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 60, { steps: 4 });
+  await page.mouse.up();
+  await expect(page.locator('#svg .it.sel')).toHaveCount(1);
+  await expect(sizes.filter({ hasText: '60"' })).toHaveCount(0);
+  await expect(sizes.filter({ hasText: '30" × 25 1/2"' })).toHaveCount(2);
+  await page.keyboard.press('Control+z');
+  await expect(sizes.filter({ hasText: '60"' })).toHaveCount(1);
+
+  // The size follows the countertop, also a free piece. A selected one shows its large sizes.
+  await page.getByRole('tab', { name: 'Surfaces' }).click();
+  await clickPlan(page, 80, 88);
+  await expect(sizes).toHaveCount(4);
+  await page.locator('#props').getByLabel('Length').fill('72');
+  await page.locator('#props').getByLabel('Length').press('Enter');
+  await page.getByRole('button', { name: 'Make it a free piece' }).click();
+  await page.keyboard.press('Escape');
+  await expect(sizes.filter({ hasText: '72" × 25 1/2"' })).toHaveCount(1);
+
+  // The quote stays as it was.
+  await page.evaluate(() => {
+    window.print = () => undefined;
+    window.confirm = () => true;
+  });
+  await page.getByRole('button', { name: 'Projects' }).focus();
+  await page.getByRole('tab', { name: 'Home' }).click();
+  await page.getByRole('button', { name: 'Print or PDF' }).click();
+  await expect(page.locator('#print svg').first()).toBeAttached();
+  await expect(page.locator('#print .cts')).toHaveCount(0);
+});
+
+/** Presses the mouse wheel like a button, `times` times in one place. */
+async function pressWheel(page: Page, times: number) {
+  for (let n = 0; n < times; n++) {
+    await page.mouse.down({ button: 'middle' });
+    await page.mouse.up({ button: 'middle' });
+  }
+}
+
+test('pressing the mouse wheel twice fits the plan, and dragging it moves the view', async ({
+  page,
+}) => {
+  const svg = page.locator('#svg');
+  const seen = () => svg.getAttribute('viewBox');
+  const fitted = await seen();
+  // Tells whether the browser may start its own scroll mode.
+  await page.evaluate(() => {
+    window.addEventListener('mousedown', (e) => {
+      document.body.dataset.stopped = String(e.defaultPrevented);
+    });
+  });
+  const box = await svg.boundingBox();
+  const [x, y] = [(box?.x ?? 0) + 200, (box?.y ?? 0) + 200];
+  const zoom = async () => {
+    await page.mouse.move(x, y);
+    await page.mouse.wheel(0, -300);
+    await expect.poll(seen).not.toBe(fitted);
+  };
+
+  await zoom();
+  await pressWheel(page, 2);
+  await expect.poll(seen).toBe(fitted);
+  await expect(page.locator('body')).toHaveAttribute('data-stopped', 'true');
+
+  // The same as the button.
+  await zoom();
+  await page.getByRole('button', { name: 'Fit plan' }).click();
+  await expect.poll(seen).toBe(fitted);
+  await expect(page.getByRole('button', { name: 'Fit plan' })).toHaveAttribute('title', /wheel/);
+
+  // One press does nothing; a drag moves the view, also when it follows a press.
+  await zoom();
+  const zoomed = await seen();
+  await pressWheel(page, 1);
+  await page.waitForTimeout(700);
+  expect(await seen()).toBe(zoomed);
+  await pressWheel(page, 1);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(x + 80, y + 40, { steps: 4 });
+  await page.mouse.up({ button: 'middle' });
+  const moved = await seen();
+  expect(moved).not.toBe(zoomed);
+  expect(moved).not.toBe(fitted);
+  expect(moved?.split(' ').slice(2)).toEqual(zoomed?.split(' ').slice(2));
+
+  // The left button does not fit the view.
+  await page.mouse.dblclick(x, y);
+  expect(await seen()).toBe(moved);
+});
+
 test('moldings and accessories are part of the design and of the price list', async ({ page }) => {
   await page.getByRole('tab', { name: 'Items' }).click();
   await placeAt(page, 'CM', 100, 14);
@@ -616,6 +760,29 @@ test('elevations and the 3D view draw the kitchen', async ({ page }) => {
   await expect(async () => {
     expect((await canvas.screenshot()).equals(overview)).toBe(false);
   }).toPass();
+});
+
+test('pressing the mouse wheel twice in 3D goes back to the overview', async ({ page }) => {
+  test.slow(); // GitHub's computers have no graphics card.
+  await openView(page, '3D');
+  await expect(page.locator('#gl canvas')).toBeVisible();
+  const save = page.locator('#main').getByRole('button', { name: 'Save this view' });
+  await save.click();
+  await page.getByRole('button', { name: 'Inside' }).click();
+  await save.click();
+  await page.locator('#gl canvas').hover();
+  await pressWheel(page, 2);
+  await save.click();
+  const [overview, inside, last] = await savedViews(page);
+  expect(inside?.pos).not.toEqual(overview?.pos);
+  expect(last?.pos).toEqual(overview?.pos);
+  expect(last?.target).toEqual(overview?.target);
+
+  // The elevations always fill the window, so there it changes nothing.
+  await openView(page, 'Elevations');
+  await page.locator('#svg').hover();
+  await pressWheel(page, 2);
+  await expect(page.locator('#svg[data-k=elev]')).toBeVisible();
 });
 
 test('a narrow walkway gives a warning until the island is moved away', async ({ page }) => {

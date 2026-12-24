@@ -58,6 +58,7 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 ## 4. Drawings to hand over
 
 - [x] Dimensions, notes and arrows placed by hand
+- [x] Countertop sizes on the plan on every tab; two presses of the mouse wheel fit the view
 - [ ] Symbols and a numbered legend
 - [ ] Sheets with a title block, company logo and several views, printed to scale (PDF)
 - [x] Clearance warnings: narrow walkways, drawers and doors that hit something, with own limits

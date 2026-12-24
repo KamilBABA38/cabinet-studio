@@ -786,6 +786,21 @@ section + section {
 .ctp:hover {
   stroke: var(--blue);
 }
+/* The size on a countertop, with an edge in the colour of the cabinets so that lines do not cut it */
+.cts {
+  pointer-events: none;
+}
+.cts.off {
+  opacity: 0.25;
+}
+#svg .cts text {
+  fill: var(--topline);
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: var(--draw);
+  stroke-width: 1px;
+  stroke-linejoin: round;
+}
 .tp.on {
   stroke: var(--blue);
   stroke-width: 2.4;

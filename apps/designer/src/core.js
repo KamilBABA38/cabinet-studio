@@ -6,7 +6,9 @@ import * as D from './doorstyles.js';
 import { LC_DATE, LC_REV, lineCraftItems } from './linecraft.js';
 import * as M from './moldings.js';
 import { accessoryText, orderList } from './orderlist.js';
+import { dashes, placeSizes, quad, textWidth } from './topsizes.js';
 import { largePicture, moveViews, nextName, readViews } from './views.js';
+import { wheelClicks } from './wheelclick.js';
 import {
   MATS,
   cutPhoto,
@@ -946,10 +948,10 @@ function warnProps(i) {
     )}${list.length > 6 ? `<p class="mut">And ${list.length - 6} more.</p>` : ''}<button class="bare" data-act="tab" data-v="notes">Change the limits</button></section>`;
 }
 /* The same warnings on the plan: the narrow place with its size, or the two spaces that cross */
-function warnSVG() {
+function warnSVG(warnings) {
   const p = ui.px,
     pt = (q) => `${q[0]} ${q[1]}`;
-  return C.mergeWarnings(allWarnings())
+  return warnings
     .map((w) => {
       if (w.k !== 'gap')
         return `<g class="cw"><path class="z" d="${w.zones.map((z) => `M${poly(z)}Z`).join('')}"/><circle cx="${w.at[0]}" cy="${w.at[1]}" r="${9 * p}"/><text x="${w.at[0]}" y="${w.at[1] + 5 * p}" text-anchor="middle" style="font-size:${14 * p}px">!</text></g>`;
@@ -1814,6 +1816,109 @@ function wallsSVG(print, F) {
     }
   return s;
 }
+/* The places found last: they stay the same while only the view moves */
+const sizeSpots = { key: '', spots: [] };
+/* Length and depth of every countertop piece, on the piece. The selected one has its large sizes. */
+function topSizesSVG(taken, warnings) {
+  const pieces = [],
+    done = new Set();
+  for (const i of P.items) {
+    if (done.has(i) || !(i.type === 'top' || P.opts.counter) || !counterPoly(i)) continue;
+    const T = topRun(i),
+      own = !T || T.corner,
+      items = T?.items || [i],
+      [w, d] = own ? [i.w, i.d] : [T.x1 - T.x0, T.y1 - T.y0];
+    for (const q of items) done.add(q);
+    if (
+      ui.sel
+        ? i.type === 'top' && ui.sel === i.id && !ui.more.length
+        : items.some((q) => q.id === ui.tsel)
+    )
+      continue;
+    pieces.push({
+      x: i.x,
+      y: i.y,
+      rot: i.rot,
+      off: dimmed(i),
+      text: `${fmt(w)} × ${fmt(d)}`,
+      poly: own
+        ? counterPoly(i)
+        : [
+            [T.x0, T.y0],
+            [T.x1, T.y0],
+            [T.x1, T.y1],
+            [T.x0, T.y1],
+          ],
+    });
+  }
+  const p = ui.px,
+    marks = warnings.map((w) =>
+      w.k === 'gap'
+        ? quad(
+            (w.p[0] + w.q[0]) / 2,
+            (w.p[1] + w.q[1]) / 2,
+            fmt(w.d).length * 7.5 * p + 9 * p,
+            20 * p,
+          )
+        : quad(...w.at, 19 * p, 19 * p),
+    ),
+    notes = P.notes.map((n) => {
+      const fs = n.fs || 5,
+        text = n.k === 'dim' ? fmt(Math.hypot(n.x2 - n.x, n.y2 - n.y)) : String(n.t || ''),
+        rows = text.split('\n'),
+        w = Math.max(...rows.map((q) => textWidth(q, fs)));
+      if (n.k === 'dim') {
+        const l = Math.hypot(n.x2 - n.x, n.y2 - n.y) || 1;
+        return quad(
+          (n.x + n.x2) / 2 - ((n.y2 - n.y) / l) * n.o,
+          (n.y + n.y2) / 2 + ((n.x2 - n.x) / l) * n.o,
+          w,
+          11,
+          G.degrees(n.x2 - n.x, n.y2 - n.y),
+        );
+      }
+      const x = n.k === 'arrow' ? n.x2 + (n.x2 < n.x ? -1 : 1) * (1.5 + w / 2) : n.x + w / 2,
+        y = n.k === 'arrow' ? n.y2 + 1.6 : n.y,
+        h = rows.length * fs * 1.25;
+      return quad(x, y - fs + h / 2, w, h);
+    }),
+    solid = P.items.filter((i) => !M.isMold(i) && !OPEN.has(i.type)),
+    edge = solid
+      .filter((i) => i.type !== 'top')
+      .flatMap((i) => {
+        const w = i.w / 2,
+          d = i.d / 2,
+          l = legOf(i),
+          line = !l
+            ? [
+                [-w, d],
+                [w, d],
+              ]
+            : [[w, l - d], ...(LTYPE[i.type] ? [[l - w, l - d]] : []), [l - w, d]];
+        return line
+          .map((q) => toWorld(i, ...q))
+          .flatMap((q, k, a) => (k ? dashes(a[k - 1], q) : []));
+      }),
+    around = {
+      taken: [...taken, ...marks, ...notes],
+      busy: [
+        ...solid.filter((i) => layerOf(i) === 'upper').flatMap(worldQuads),
+        ...warnings
+          .flatMap((w) => w.zones || [])
+          .map((z) => z.map((q) => [q.x ?? q[0], q.y ?? q[1]])),
+      ],
+      lines: edge,
+      solid: [...solid.flatMap(worldQuads), ...P.walls.map((w) => G.wallQuad(w, P.walls))],
+    },
+    key = JSON.stringify([pieces, around]);
+  if (key !== sizeSpots.key) Object.assign(sizeSpots, { key, spots: placeSizes(pieces, around) });
+  return pieces
+    .map((t, k) => {
+      const { x, y, rot, fs } = sizeSpots.spots[k];
+      return `<g class="cts ${t.off ? 'off' : ''}" transform="translate(${x} ${y}) rotate(${rot})"><text text-anchor="middle" y="${fs * 0.36}" style="font-size:${fs}px">${t.text}</text></g>`;
+    })
+    .join('');
+}
 /* Corner handles, countertop handles, notes and the wall being drawn */
 function overSVG() {
   const p = ui.px,
@@ -1933,7 +2038,9 @@ function planSVG(print) {
     F = faces(),
     bad = print ? new Set() : conflicts(),
     two = twoTone(),
-    num = numbers();
+    num = numbers(),
+    /* codes and dimensions that the countertop sizes stay away from */
+    taken = [];
   let s = wallsSVG(print, F);
   const ord = { open: 0, base: 1, tall: 2, upper: 3 },
     lay = (i) => (i.type === 'top' ? 1.5 : ord[layerOf(i)]),
@@ -1994,6 +2101,16 @@ function planSVG(print) {
       cx = q[0];
       cy = q[1];
     }
+    if (!nl)
+      taken.push(
+        quad(
+          cx + (n && vert ? 0.12 * fs : 0),
+          cy + (n && !vert ? 0.12 * fs : 0),
+          textWidth(lab, fs) * 1.15,
+          fs * (n ? 1.75 : 0.9),
+          vert ? 90 : 0,
+        ),
+      );
     const tx = nl
       ? ''
       : `<g transform="translate(${cx} ${cy})${vert ? ' rotate(-90)' : ''}"><text text-anchor="middle" y="${n ? 0 : fs * 0.35}" style="font-size:${fs}px;font-weight:600">${esc(lab)}</text>${n ? `<text text-anchor="middle" y="${fs * 0.95}" style="font-size:${fs * 0.8}px;fill:var(--blue)">${n}</text>` : ''}</g>`;
@@ -2007,7 +2124,12 @@ function planSVG(print) {
       g += `<rect class="over" x="${-w}" y="${-d}" width="${i.w}" height="${i.d}"/>`;
     s += `<g class="it ${two && isCab(i) ? 'tone' : ''} ${l === 'open' ? 'open' : up ? 'upper' : ''} ${i.src === 'app' ? 'app' : ''} ${i.type === 'top' ? 'top' : ''} ${bad.has(i.id) ? 'bad' : ''} ${isSel(i.id) && !print ? 'sel' : ''} ${off ? 'off' : ''}" data-id="${i.id}" ${i === ui.ghost ? 'style="opacity:.6;pointer-events:none"' : ''}><g ${two && isCab(i) ? tone(i) : ''} transform="translate(${i.x} ${i.y}) rotate(${i.rot})">${g}</g>${tx}</g>`;
   }
-  const up = ui.layer === 'upper' && !print;
+  const up = ui.layer === 'upper' && !print,
+    /* walls inside the room have their dimensions where countertops can be */
+    keep = (f, segs, at) => {
+      for (const [a, b] of segs)
+        taken.push(quad(...G.at(f, (a + b) / 2, -at - 3), textWidth(fmt(b - a), 4.4), 5, f.rot));
+    };
   for (const f of F) {
     const r = runs(f, up),
       t = f.t,
@@ -2019,7 +2141,11 @@ function planSVG(print) {
           ? openRuns(f, F)
           : [];
     if (f.wall) {
-      if (f.key.endsWith(':a') || r.length) s += dimsOn(f, r.length ? r : [[0, f.len]], t + 4);
+      if (f.key.endsWith(':a') || r.length) {
+        const segs = r.length ? r : [[0, f.len]];
+        s += dimsOn(f, segs, t + 4);
+        keep(f, segs, t + 4);
+      }
       continue;
     }
     if (f.open) {
@@ -2033,7 +2159,9 @@ function planSVG(print) {
       s += `<g class="od">${dimsOn(f, o, t + (last && (r.length || !R.pts) ? 25 : 16))}</g>`;
   }
   for (const n of P.notes) s += noteSVG(n);
-  return s + (print ? '' : warnSVG() + overSVG());
+  if (print) return s;
+  const warnings = C.mergeWarnings(allWarnings());
+  return s + topSizesSVG(taken, warnings) + warnSVG(warnings) + overSVG();
 }
 /* A molding from above: its real outline, and a wider invisible one that is easy to click */
 function moldPlan(i, print, off) {
@@ -2329,7 +2457,7 @@ function ribbonHTML() {
           }) +
           tb('del', 'Delete', 'del', { dis: !any, tip: 'Delete' }),
       ) +
-      grp('View', tb('fit', 'Fit plan', 'fit')) +
+      grp('View', tb('fit', 'Fit plan', 'fit', { tip: 'Or press the mouse wheel twice' })) +
       grp('Quote', tb('print', 'Print or PDF', 'quote')),
     room: () =>
       grp(
@@ -2521,7 +2649,7 @@ function renderMain() {
   if (ui.view !== '3d') K.view?.detach();
   if (ui.view === 'plan') {
     if (!$('#svg[data-k=plan]'))
-      m.innerHTML = `<svg id="svg" data-k="plan"></svg><div class="float tl" id="lay"></div><div class="float tr"><button data-act="fit">${L('Sığdır', 'Fit')}</button></div><div class="float bl" id="hint"></div><div class="float bc" id="draw"></div>`;
+      m.innerHTML = `<svg id="svg" data-k="plan"></svg><div class="float tl" id="lay"></div><div class="float tr"><button data-act="fit" title="Or press the mouse wheel twice">${L('Sığdır', 'Fit')}</button></div><div class="float bl" id="hint"></div><div class="float bc" id="draw"></div>`;
     renderDraw();
     $('#lay').innerHTML = [
       ['all', L('Hepsi', 'All')],
@@ -2552,7 +2680,10 @@ function renderMain() {
         ['eye', L('İçeriden', 'Inside')],
         ['top', L('Kuşbakışı', 'Top')],
       ]
-        .map(([k, l]) => `<button data-act="cam" data-v="${k}">${l}</button>`)
+        .map(
+          ([k, l]) =>
+            `<button data-act="cam" data-v="${k}" ${k === 'auto' ? 'title="Or press the mouse wheel twice"' : ''}>${l}</button>`,
+        )
         .join(
           '',
         )}</div><div class="float tr"><button data-act="viewadd">Save this view</button><button data-act="shot">${L('Resmi indir', 'Download picture')}</button></div><div class="float bl">${L('Sol tuş: çevir. Sağ tuş: kaydır. Tekerlek: yaklaş. Dolaba tıkla: seç.', 'Left drag: orbit. Right drag: pan. Wheel: zoom. Click a cabinet: select.')}</div>`;
@@ -5304,6 +5435,30 @@ document.addEventListener('pointerup', (e) => {
     }
     commit();
   }
+});
+/* Pressing the wheel twice shows everything. Elevations always do, so there is nothing to change. */
+const wheel = wheelClicks(),
+  onDrawing = (e) => e.button === 1 && e.target.closest('#svg, #gl');
+/* before the listener above, which draws the plan again and so removes what was pressed */
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    if (onDrawing(e)) wheel.down(e.timeStamp, e.clientX, e.clientY);
+    else wheel.reset();
+  },
+  true,
+);
+document.addEventListener('pointerup', (e) => {
+  if (e.button !== 1 || !wheel.up(e.clientX, e.clientY)) return;
+  if (ui.view === 'plan') ACT.fit();
+  else if (ui.view === '3d') ACT.cam({ dataset: { v: 'auto' } });
+});
+/* keeps the browser's own scroll mode of this button away from the drawings */
+document.addEventListener('mousedown', (e) => {
+  if (!onDrawing(e)) return;
+  e.preventDefault();
+  /* a press still ends typing in a field */
+  document.activeElement?.blur?.();
 });
 $('#main').addEventListener(
   'wheel',
