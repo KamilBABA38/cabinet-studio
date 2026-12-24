@@ -5,6 +5,7 @@ import * as GEO from './geometry.js';
 import { loadImage, pattern, repeat } from './materials.js';
 import * as OUT from './outside.js';
 import * as MOL from './moldings.js';
+import { knobY } from './knobs.js';
 import { returnBoards } from './returnpanel.js';
 import { edgeProfile, edgeStrips } from './edges.js';
 import { BOARD, pins, reach, side } from './dovetail.js';
@@ -821,7 +822,7 @@ function THREEv() {
     handle(
       g,
       f.hinge === 'L' ? x + w / 2 - ins : x - w / 2 + ins,
-      f.hp === 'top' ? y + h / 2 - l / 2 - 2 : y - h / 2 + l / 2 + 2,
+      knobY(f.hp, y - h / 2, h, l, 2),
       t,
       l,
     );
@@ -1444,7 +1445,7 @@ function THREEv() {
       const l = K.LTYPE[t],
         a = l - F,
         n = w - l,
-        hp = up ? 'bot' : 'top';
+        hp = K.knobAt(i, up ? 'bot' : 'top', h);
       if (i.open)
         openCorner(
           g,
@@ -1528,7 +1529,12 @@ function THREEv() {
         hinge = i.hinge || 'L';
       if (snk) {
         front(f, { k: 'false', x, y: h - 6.75, w: fw, h: 6.75 }, C);
-        front(f, { k: 'door', x, y: y0, w: fw, h: H - 6.75, hinge, hp: 'top' }, C, i.open);
+        front(
+          f,
+          { k: 'door', x, y: y0, w: fw, h: H - 6.75, hinge, hp: K.knobAt(i, 'top', h - 6.75) },
+          C,
+          i.open,
+        );
       } else
         front(
           f,
@@ -1539,7 +1545,7 @@ function THREEv() {
             w: fw,
             h,
             hinge,
-            hp: 'bot',
+            hp: K.knobAt(i, 'bot', h),
           },
           C,
           i.open,

@@ -1852,6 +1852,63 @@ test('a wall cabinet just above the floor gets the moldings on the floor', async
   expect(last).toMatchObject({ code: 'FBM8', z: 0, w: 30, rl: 12, rr: 12 });
 });
 
+test('the handles of a cabinet are up near the floor, or where the user wants them', async ({
+  page,
+}) => {
+  await newProject(page);
+  await placeAt(page, 'W3030', 60, 12);
+  const props = page.locator('#props'),
+    handles = props.getByLabel('Handles'),
+    knob = async () => {
+      await openView(page, 'Elevations');
+      const y = await page
+        .locator('#svg g.it rect.dk')
+        .first()
+        .evaluate((r) => Number(r.getAttribute('y')));
+      await openView(page, 'Plan');
+      return y;
+    };
+  // On an elevation 0 is the top of the cabinet. One that hangs has its handles down.
+  expect(await knob()).toBeCloseTo(22);
+  await props.getByLabel('From floor').fill('4 1/2');
+  await props.getByLabel('From floor').press('Enter');
+  expect(await knob()).toBeCloseTo(3);
+  await handles.selectOption('Middle');
+  expect(await knob()).toBeCloseTo(12.5);
+  await handles.selectOption('Down');
+  expect(await knob()).toBeCloseTo(22);
+
+  // Several cabinets at once.
+  await placeAt(page, 'W3030', 100, 12);
+  await page.keyboard.press('Control+a');
+  await expect(props).toContainText('2 items selected');
+  await handles.selectOption('Up');
+  const items = async () =>
+    (await saved(page))?.items as unknown as { knob?: string; color?: string }[];
+  expect((await items()).map((i) => i.knob)).toEqual(['top', 'top']);
+});
+
+test('all selected cabinets get their color at once', async ({ page }) => {
+  await newProject(page);
+  for (const x of [40, 80, 120]) await placeAt(page, 'W3030', x, 12);
+  const color = page.locator('#props').getByLabel('Cabinet color'),
+    colors = async () =>
+      ((await saved(page))?.items as unknown as { color?: string }[]).map((i) => i.color ?? '');
+  // The last one, which is still selected, gets its own color first.
+  await color.selectOption('SW');
+  await page.keyboard.press('Control+a');
+  await expect(page.locator('#props')).toContainText('3 items selected');
+  await expect(color.locator('option:checked')).toHaveText('Different');
+  await color.selectOption('SE');
+  expect(await colors()).toEqual(['SE', 'SE', 'SE']);
+  await expect(color).toHaveValue('SE');
+  await page.keyboard.press('Control+z');
+  expect(await colors()).toEqual(['', '', 'SW']);
+  await page.keyboard.press('Control+a');
+  await color.selectOption('Same as kitchen');
+  expect(await colors()).toEqual(['', '', '']);
+});
+
 test('panels and fillers are resized by dragging their sides, on the plan and in Elevations', async ({
   page,
 }) => {
@@ -2017,24 +2074,24 @@ test('an island gets its own door style, price, molding and colour', async ({ pa
   // First one cabinet, then the whole island with one click.
   const props = page.locator('#props');
   await clickPlan(page, 75, 80);
-  await expect(props.getByLabel('Door style').locator('option:checked')).toHaveText(
+  await expect(props.getByLabel('Cabinet color').locator('option:checked')).toHaveText(
     'Same as kitchen',
   );
-  await props.getByLabel('Door style').selectOption('SW');
+  await props.getByLabel('Cabinet color').selectOption('SW');
   await expect(page.locator('#svg .tone').first()).toBeVisible();
   const sheet = page.locator('.sheet').first();
   const row = (code: string) => sheet.getByRole('row').filter({ hasText: code });
   await openView(page, 'Price list');
   await expect(row('DB30-3')).toHaveCount(2);
   await openView(page, 'Plan');
-  await props.getByRole('button', { name: 'Use this door style for all 2' }).click();
-  await expect(props.getByRole('button', { name: 'Use this door style' })).toHaveCount(0);
+  await props.getByRole('button', { name: 'Use this color for all 2' }).click();
+  await expect(props.getByRole('button', { name: 'Use this cabinet color' })).toHaveCount(0);
 
   // A molding on the island takes over its style.
   await page.getByRole('tab', { name: 'Items' }).click();
   await placeAt(page, 'FBM8', 90, 72);
   await expect(props.getByLabel('Length', { exact: true })).toHaveValue('60"');
-  await expect(props.getByLabel('Door style').locator('option:checked')).toHaveText(
+  await expect(props.getByLabel('Cabinet color').locator('option:checked')).toHaveText(
     'Same as its cabinets',
   );
 
@@ -2049,7 +2106,7 @@ test('an island gets its own door style, price, molding and colour', async ({ pa
     await expect(row(code).locator('td').nth(7)).toHaveText(price);
   }
   await expect(page.locator('#main')).toContainText(
-    'Door style: Shaker Evergreen (SE), Shaker White (SW)',
+    'Cabinet color: Shaker Evergreen (SE), Shaker White (SW)',
   );
   // Toe kick is ordered in both colours.
   await expect(row('TK8')).toHaveCount(2);
@@ -2057,7 +2114,7 @@ test('an island gets its own door style, price, molding and colour', async ({ pa
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download for Excel' }).click();
   const csv = await readFile(await (await download).path(), 'utf8');
-  expect(csv).toContain('Code,Description,Door style,Width');
+  expect(csv).toContain('Code,Description,Cabinet color,Width');
   expect(csv).toMatch(/DB30-3,"[^"]*",Shaker White \(SW\),30/);
 
   // The printed quote shows the same.
@@ -2618,10 +2675,10 @@ async function twoToneKitchen(page: Page) {
   await page.locator('#ribbon').getByRole('button', { name: 'Crown' }).click();
   await expect(page.locator('#svg .mold')).toHaveCount(1);
   await clickPlan(page, 60, 6);
-  await page.locator('#props').getByLabel('Door style').selectOption('SD');
+  await page.locator('#props').getByLabel('Cabinet color').selectOption('SD');
   await expect(page.locator('#svg .mold')).toHaveCount(3);
   await clickPlan(page, 70, 18);
-  await page.locator('#props').getByLabel('Door style').selectOption('SD');
+  await page.locator('#props').getByLabel('Cabinet color').selectOption('SD');
   await openView(page, 'Price list');
 }
 
@@ -2648,7 +2705,7 @@ test('the order list shows the door style of every cabinet, without prices', asy
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Order list for Excel' }).click();
   const sheet = await readFile(await (await download).path(), 'utf8');
-  expect(sheet).toContain('No,Code,Description,Door style,Width');
+  expect(sheet).toContain('No,Code,Description,Cabinet color,Width');
   expect(sheet).toContain('B18,Base cabinet,Shaker Dove (SD),18,34.5,24,1,Right');
   expect(sheet).toContain(',CM,"Crown molding, cove 3-3/4"" x 8 ft",Shaker Dove (SD),,,,1');
   for (const text of [await paper.innerHTML(), sheet])
@@ -2677,7 +2734,7 @@ test('compared totals keep the cabinets that have their own door style', async (
       .getByRole('row')
       .filter({ hasText: code })
       .locator('td:nth-child(4)');
-  await expect(page.locator('#main')).toContainText('Cabinets with their own door style keep it.');
+  await expect(page.locator('#main')).toContainText('Cabinets with their own color keep it.');
   const seen = new Set<string>();
   for (const name of ['Shaker Evergreen', 'Shaker Dove']) {
     const total = await style(name).locator('.num').innerText();

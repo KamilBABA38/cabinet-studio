@@ -12,6 +12,7 @@ import { EDGES, edgeProfile } from './edges.js';
 import * as W from './wallmove.js';
 import * as WF from './waterfall.js';
 import * as O from './outside.js';
+import * as KN from './knobs.js';
 import { panes } from './panes.js';
 import * as RS from './resize.js';
 import { returnBoards, returnSide } from './returnpanel.js';
@@ -462,7 +463,7 @@ const STYLE = {
   ],
 };
 const STYLE_L = {
-  color: 'Door style',
+  color: 'Cabinet color',
   counter: ['Tezgâh', 'Countertop'],
   handle: ['Kulp', 'Handles'],
   floor: ['Zemin', 'Floor'],
@@ -1661,7 +1662,7 @@ function fronts(i) {
           y,
           w: ww / n,
           h: hh,
-          hp,
+          hp: KN.knobAt(i, hp, y + hh),
           hinge: n === 1 ? H : q ? 'R' : 'L',
         });
     },
@@ -2150,7 +2151,15 @@ function frontSVG(i) {
       R('l', 0, 0, w, h) +
       R('in', x, T, dw, h - T) +
       R('in', x + 2, T + 2, dw - 4, h - T - 4) +
-      (up ? '' : R('dk', m ? dw - 1.5 : x + 1, h - 8, 0.6, 5))
+      (up
+        ? ''
+        : R(
+            'dk',
+            m ? dw - 1.5 : x + 1,
+            KN.knobY(KN.knobAt(i, 'top', h), T, h - T, 5, 3) - 2.5,
+            0.6,
+            5,
+          ))
     );
   }
   if (DTYPE[t]) {
@@ -2197,7 +2206,7 @@ function frontSVG(i) {
         R(
           'dk',
           f.hinge === 'L' ? f.x + f.w - 1.7 : f.x + 1,
-          f.hp === 'top' ? f.y + f.h - 8 : f.y + 3,
+          KN.knobY(f.hp, f.y, f.h, 5, 3) - 2.5,
           0.7,
           5,
         );
@@ -3070,6 +3079,7 @@ export const K = {
   counterPoly,
   barTops,
   returnSide: (i) => returnSide(i, P.items),
+  knobAt: KN.knobAt,
   fallJoint,
   autoCrowns,
   splash,
@@ -3909,9 +3919,10 @@ function renderProps() {
   ${i.type === 'fall' ? len('Width', 'd', i.d, 'iset') + len('Height', 'h', i.h, 'iset') + len('Thickness', 'w', i.w, 'iset') : i.type === 'top' ? len('Length', 'w', i.w, 'iset') + len('Depth', 'd', i.d, 'iset') + len('Thickness', 'h', i.h, 'iset') : isCab(i) && !CUT.has(i.type) ? `<span>${L('Ölçü', 'Size')}</span><div>${fmt(i.w)} × ${fmt(i.h)} × ${fmt(i.d)}</div>` : len(L('Genişlik', 'Width'), 'w', i.w, 'iset') + len(L('Yükseklik', 'Height'), 'h', i.h, 'iset') + (OPEN.has(i.type) ? '' : len(L('Derinlik', 'Depth'), 'd', i.d, 'iset'))}
   ${gapRows(i)}${len(L('Yerden', 'From floor'), 'z', i.z, 'iset')}${OPEN.has(i.type) ? `<span>Top at</span><div>${fmt(topOf(i))}</div>` : !simple() || i.rot % 90 ? `<span>Turned</span><input data-iset="rot" data-k="deg" aria-label="Turned" value="${Math.round(i.rot * 10) / 10}°">` : ''}
   ${hingeKind(i) ? `<span>${hingeKind(i) === 'blind' ? L('Kör taraf', 'Blind side') : L('Menteşe', 'Hinge')}</span><select data-iset="hinge" aria-label="hinge">${opt('L', L('Sol', 'Left'), i.hinge)}${opt('R', L('Sağ', 'Right'), i.hinge)}</select>` : ''}
+  ${withKnobs(i) ? `<span>Handles</span><select data-iset="knob" aria-label="Handles">${knobOpts(i.knob || '')}</select>` : ''}
   ${returnSide(i, P.items) ? `<span>Side panel</span><select data-iset="ret" aria-label="Side panel">${opt('L', 'Left', returnSide(i, P.items))}${opt('R', 'Right', returnSide(i, P.items))}</select>` : ''}
   ${i.type === 'door' ? `<span>Opens</span><select data-iset="swing" aria-label="Opens">${opt('', 'Into the room', i.swing || '')}${opt('out', 'Out of the room', i.swing || '')}${opt('slide', 'Slides', i.swing || '')}</select>${i.swing === 'slide' ? '' : `<span>Hinge side</span><select data-iset="hinge" aria-label="Hinge side">${opt('L', 'Left', i.hinge || 'L')}${opt('R', 'Right', i.hinge || 'L')}</select>`}` : ''}
-  ${isCab(i) ? `<span>Door style</span>${doorSel(i, 'Same as kitchen')}` : ''}
+  ${isCab(i) ? `<span>Cabinet color</span>${doorSel(i, 'Same as kitchen')}` : ''}
   ${OPEN.has(i.type) || i.src === 'top' ? '' : `<span>${L('Özel fiyat $', 'Price override $')}</span><input data-iset="price" data-k="price" inputmode="decimal" placeholder="${isCab(i) ? L('katalogdan', 'from catalog') : '0'}" value="${i.price ?? ''}">`}
   ${isCab(i) ? `<span>${L('Not', 'Note')}</span><input data-iset="note" value="${esc(i.note)}">` : ''}</div><p class="mut" style="font-size:12.5px;margin:8px 0 0">Left and right are as you see it from the front. Type a gap to move it.</p>${doorRow(i)}
   <div class="row" style="margin-top:14px">${centerBtn(i)}<button data-act="rot">${L('Döndür', 'Rotate')}</button><button data-act="dup">${L('Çoğalt', 'Duplicate')}</button><button class="dan" data-act="del">${L('Sil', 'Delete')}</button></div>${touchBtn(i)}</section>${viewProps(i, F)}${openProps(i)}${drawerProps(i)}${accProps(i)}${cabMolds(i)}${topProps(i)}`;
@@ -3945,6 +3956,29 @@ function renderProps() {
   h += `<section><div class="row" style="justify-content:space-between"><span>${P.items.filter(isCab).length} ${L('kabinet', 'cabinets')}</span><b class="num" style="font-size:18px">${hasPrices(activeCat()) || c.total ? usd(c.total) : ''}</b></div>${!hasPrices(activeCat()) ? `<p class="mut" style="font-size:13px;margin:4px 0 0">No prices loaded yet. Add them on the Catalog tab.</p>` : c.missing ? `<p style="color:var(--red);font-size:13px;margin:4px 0 0">${L(`${c.missing} ürünün fiyatı bu katalogda yok.`, `${c.missing} items have no price in this catalog.`)}</p>` : ''}</section>`;
   $('#props').innerHTML = h;
 }
+/* The choice for the handles of the doors */
+const withKnobs = (i) => hasDoors(i) && P.style.handle !== 'none';
+const knobOpts = (v) =>
+  Object.entries({ '': 'Automatic', ...KN.KNOBS })
+    .map(([k, t]) => opt(k, t, v))
+    .join('');
+function knobRow() {
+  const a = selItems().filter(withKnobs),
+    v = a[0]?.knob || '',
+    same = a.every((i) => (i.knob || '') === v);
+  return a.length
+    ? `<div class="f" style="margin-top:12px"><span>Handles</span><select data-act="knobs" aria-label="Handles">${same ? '' : '<option value="-" selected disabled>Different</option>'}${knobOpts(same ? v : null)}</select></div>`
+    : '';
+}
+/* One colour for all selected cabinets, panels and moldings */
+function colorRow() {
+  const a = selItems().filter(isCab),
+    v = a[0]?.color || '',
+    same = a.every((i) => (i.color || '') === v);
+  return a.length
+    ? `<div class="f" style="margin-top:12px"><span>Cabinet color</span><select data-act="colors" aria-label="Cabinet color">${same ? '' : '<option value="-" selected disabled>Different</option>'}${opt('', 'Same as kitchen', same ? v : null)}${STYLE.color.map((x) => opt(x[0], x[1], same ? v : null)).join('')}</select></div>`
+    : '';
+}
 /* Several items: move them together by a typed distance */
 function groupProps(bad) {
   const a = selItems(),
@@ -3955,7 +3989,7 @@ function groupProps(bad) {
     movers().length
       ? `<div class="f"><span>Distance</span><input id="by" autocomplete="off" aria-label="Distance to move" value="${esc($('#by')?.value ?? ui.by)}"></div><div class="pad" role="group" aria-label="Move the selected items">${move('back', '↑ Back')}${move('left', '← Left')}${move('right', 'Right →')}${move('forward', '↓ Forward')}</div><p class="mut" style="font-size:12.5px;margin:10px 0 0">Type a distance, such as 3, 1 1/2 or 2'6", then click a direction. The directions are as you see them on the plan.</p>`
       : ''
-  }${fixed ? `<div class="note" style="margin-top:12px">${fixed === 1 ? 'The window, door or opening stays' : `The ${fixed} windows, doors and openings stay`} where ${fixed === 1 ? 'it is' : 'they are'} in the wall.</div>` : ''}<div class="row" style="margin-top:14px"><button data-act="dup">Duplicate</button><button data-act="unpick">Clear selection</button><button class="dan" data-act="del">Delete all ${a.length}</button></div></section>`;
+  }${fixed ? `<div class="note" style="margin-top:12px">${fixed === 1 ? 'The window, door or opening stays' : `The ${fixed} windows, doors and openings stay`} where ${fixed === 1 ? 'it is' : 'they are'} in the wall.</div>` : ''}${colorRow()}${knobRow()}<div class="row" style="margin-top:14px"><button data-act="dup">Duplicate</button><button data-act="unpick">Clear selection</button><button class="dan" data-act="del">Delete all ${a.length}</button></div></section>`;
 }
 /* The gaps of an item: to the walls (l, r, b, f), to the ceiling (t) and to what stands beside it */
 function gapsOf(i) {
@@ -4026,12 +4060,12 @@ const touchBtn = (i) =>
     ? '<div class="row" style="margin-top:8px"><button data-act="touching" title="The whole row or island">Select touching cabinets</button></div>'
     : '';
 const doorSel = (i, same) =>
-  `<select data-door aria-label="Door style">${opt('', same, i.color || '')}${STYLE.color.map((x) => opt(x[0], x[1], i.color || '')).join('')}</select>`;
+  `<select data-door aria-label="Cabinet color">${opt('', same, i.color || '')}${STYLE.color.map((x) => opt(x[0], x[1], i.color || '')).join('')}</select>`;
 /* One click gives a whole island or row the style of the selected cabinet */
 function doorRow(i) {
   const row = isCab(i) ? rowOf(i) : [];
   return row.some((q) => doorOf(q) !== doorOf(i))
-    ? `<div class="row" style="margin-top:10px"><button data-act="doorrow">Use this door style for all ${row.length} connected cabinets</button></div>`
+    ? `<div class="row" style="margin-top:10px"><button data-act="doorrow">Use this color for all ${row.length} connected cabinets</button></div>`
     : '';
 }
 /* Upright pieces on all cabinets, or off again */
@@ -4103,7 +4137,7 @@ function moldProps(i) {
         len('Stands out', 'd', i.d, 'iset') +
         len('Around left end', 'rl', i.rl || 0, 'iset') +
         len('Around right end', 'rr', i.rr || 0, 'iset')
-  }${i.rot % 90 ? '' : len('From left', 'px', b.x0, 'iset') + len('From back', 'py', b.y0, 'iset')}${len('From floor', 'z', i.z, 'iset')}<span>Door style</span>${doorSel(i, 'Same as its cabinets')}</div><p class="mut" style="font-size:12.5px;margin:8px 0 0">${
+  }${i.rot % 90 ? '' : len('From left', 'px', b.x0, 'iset') + len('From back', 'py', b.y0, 'iset')}${len('From floor', 'z', i.z, 'iset')}<span>Cabinet color</span>${doorSel(i, 'Same as its cabinets')}</div><p class="mut" style="font-size:12.5px;margin:8px 0 0">${
     i.on
       ? 'It follows its cabinets when you move or change them. After you type a size it stays as you set it.'
       : 'Drag it onto a row of cabinets to fit it to them.'
@@ -4382,7 +4416,7 @@ function rowsHTML(c, pub) {
   /* a column for the door style, only when there is something to tell apart */
   const two = c.styles.length > 1,
     gap = two ? '<td></td>' : '';
-  return `<table><thead><tr><th>${L('No', 'No')}</th><th>${L('Kod', 'Code')}</th><th>${L('Açıklama', 'Description')}</th>${two ? '<th>Door style</th>' : ''}<th>${L('Ölçü (G×Y×D)', 'Size (W×H×D)')}</th><th class="num">${L('Adet', 'Qty')}</th>${pub ? '' : `<th class="num">${L('Liste', 'List')}</th>`}<th class="num">${L('Birim', 'Unit')}</th><th class="num">${L('Toplam', 'Total')}</th>${pub ? '' : '<th></th>'}</tr></thead><tbody>${c.rows.map((r) => `<tr><td class="mut">${r.nums.join(', ')}</td><td><b>${esc(r.code)}</b></td><td>${esc(nm(r))}${r.note ? `<br><small class="mut">${esc(r.note)}</small>` : ''}</td>${two ? `<td>${r.style ? esc(doorName(r.style)) : ''}</td>` : ''}<td>${r.size ? r.size.map(fmt).join(' × ') : ''}</td><td class="num">${r.qty}</td>${pub ? '' : `<td class="num">${r.list == null ? '' : usd(r.list)}</td>`}<td class="num">${r.unit == null ? (pub || !hasPrices(activeCat()) ? '' : `<span style="color:var(--red)">no price</span>`) : usd(r.unit)}</td><td class="num">${r.unit == null ? '' : usd(r.total)}</td>${pub ? '' : `<td>${r.key.startsWith('x|') ? `<button class="bare dan" data-act="unextra" data-v="${esc(r.code)}" aria-label="${L('Çıkar', 'Remove')}">✕</button>` : ''}</td>`}</tr>`).join('')}
+  return `<table><thead><tr><th>${L('No', 'No')}</th><th>${L('Kod', 'Code')}</th><th>${L('Açıklama', 'Description')}</th>${two ? '<th>Cabinet color</th>' : ''}<th>${L('Ölçü (G×Y×D)', 'Size (W×H×D)')}</th><th class="num">${L('Adet', 'Qty')}</th>${pub ? '' : `<th class="num">${L('Liste', 'List')}</th>`}<th class="num">${L('Birim', 'Unit')}</th><th class="num">${L('Toplam', 'Total')}</th>${pub ? '' : '<th></th>'}</tr></thead><tbody>${c.rows.map((r) => `<tr><td class="mut">${r.nums.join(', ')}</td><td><b>${esc(r.code)}</b></td><td>${esc(nm(r))}${r.note ? `<br><small class="mut">${esc(r.note)}</small>` : ''}</td>${two ? `<td>${r.style ? esc(doorName(r.style)) : ''}</td>` : ''}<td>${r.size ? r.size.map(fmt).join(' × ') : ''}</td><td class="num">${r.qty}</td>${pub ? '' : `<td class="num">${r.list == null ? '' : usd(r.list)}</td>`}<td class="num">${r.unit == null ? (pub || !hasPrices(activeCat()) ? '' : `<span style="color:var(--red)">no price</span>`) : usd(r.unit)}</td><td class="num">${r.unit == null ? '' : usd(r.total)}</td>${pub ? '' : `<td>${r.key.startsWith('x|') ? `<button class="bare dan" data-act="unextra" data-v="${esc(r.code)}" aria-label="${L('Çıkar', 'Remove')}">✕</button>` : ''}</td>`}</tr>`).join('')}
  ${c.sqft && (!pub || P.price.counter) ? `<tr><td></td><td><b>${L('TEZGÂH', 'COUNTER')}</b></td><td>${esc(pair(styleOf('counter')[1]))}, ${counterText(c)}</td>${gap}<td></td><td class="num">1</td>${pub ? '' : '<td></td>'}<td class="num">${usd(P.price.counter)}/sq ft</td><td class="num">${usd(c.counter)}</td>${pub ? '' : '<td></td>'}</tr>` : ''}
  ${c.tileSqft && (!pub || P.price.splash) ? `<tr><td></td><td><b>TILE</b></td><td>${esc(tileText(c))}</td>${gap}<td></td><td class="num">1</td>${pub ? '' : '<td></td>'}<td class="num">${usd(P.price.splash || 0)}/sq ft</td><td class="num">${usd(c.tile)}</td>${pub ? '' : '<td></td>'}</tr>` : ''}
  ${c.apps
@@ -4403,7 +4437,7 @@ function listHTML() {
     p = P.price,
     cat = activeCat();
   return `<div class="page"><div class="row" style="justify-content:space-between;margin-bottom:14px"><h2 style="margin:0;font-size:21px">${L('Fiyat listesi', 'Price list')}</h2><div class="row"><button data-act="csv">${L('Excel için indir (CSV)', 'Download for Excel (CSV)')}</button><button class="pri" data-act="print">${L('Teklifi yazdır / PDF', 'Print quote / PDF')}</button></div></div>
- <p style="margin:0 0 12px">Door style: <b>${esc(doorNames(c))}</b>${cat.items.some((i) => i.asm) ? `, <b>${P.opts.asm ? 'assembled' : 'flat pack'}</b>` : ''}</p>
+ <p style="margin:0 0 12px">Cabinet color: <b>${esc(doorNames(c))}</b>${cat.items.some((i) => i.asm) ? `, <b>${P.opts.asm ? 'assembled' : 'flat pack'}</b>` : ''}</p>
  ${!hasPrices(cat) ? `<div class="note" style="margin-bottom:14px">No prices loaded yet, so this list shows codes, sizes and quantities only. LineCraft shows prices to partners after login. Paste your price list on the Catalog tab and it fills in here.</div>` : c.missing ? `<div class="warn">${c.missing} items have no price for ${esc(doorNames(c))}. The total is incomplete.</div>` : ''}${[...short.values()].map((q) => `<div class="warn">${esc(shortText(q))}</div>`).join('')}
  <div class="sheet">${rowsHTML(c)}</div><div class="two"><div class="sheet"><h3>${L('Müşteri ve firma', 'Customer and company')}</h3><div class="f"><span>${L('Müşteri', 'Customer')}</span><input data-set="customer" value="${esc(P.customer)}"><span>${L('Adres', 'Address')}</span><input data-set="address" value="${esc(P.address)}"><span>${L('Firma adın', 'Your company')}</span><input data-sset="company" value="${esc(S.company)}"><span>${L('Telefonun', 'Your phone')}</span><input data-sset="phone" value="${esc(S.phone)}"><span>Logo</span><div class="logo">${logoHTML()}<button data-act="logo">${logoHTML() ? 'Change' : 'Choose a logo'}</button>${logoHTML() ? '<button class="dan" data-act="unlogo">Remove logo</button>' : ''}</div><span>Text on the quote</span><textarea data-sset="terms" aria-label="Text on the quote" rows="3" maxlength="3000" placeholder="Under the total, for example payment terms">${esc(S.terms)}</textarea></div>
  <h3 style="margin-top:20px">${L('Fiyat ayarları', 'Pricing')}</h3>${cat.items.some((i) => i.asm) ? `<label class="row" style="margin-bottom:10px"><input type="checkbox" data-set="opts.asm" data-k="bool" ${P.opts.asm ? 'checked' : ''}>Order cabinets assembled (adds $25 or $50 each)</label>` : ''}<div class="f">${numf(L('Alış çarpanı', 'Cost multiplier'), 'price.mult', p.mult)}${numf('Style upcharge %', 'price.styleUp', p.styleUp)}${numf(L('Kâr %', 'Markup %'), 'price.markup', p.markup)}${numf('Discount %', 'price.disc', p.disc || 0)}${numf(L('Vergi %', 'Tax %'), 'price.tax', p.tax)}${numf(L('Tezgâh $/sq ft', 'Counter $/sq ft'), 'price.counter', p.counter)}${numf('Backsplash tile $/sq ft', 'price.splash', p.splash || 0)}${numf(L('Teslimat $', 'Delivery $'), 'price.delivery', p.delivery)}${numf(L('Montaj $', 'Installation $'), 'price.install', p.install)}</div>
@@ -4424,7 +4458,7 @@ const costsHTML = () =>
 /* The same kitchen in every door style: what the quote says after switching. No cost here. */
 function compareHTML() {
   if (!hasPrices(activeCat())) return '<div></div>';
-  return `<div class="sheet"><h3>This kitchen in every door style</h3><table class="cmp"><tbody>${STYLE.color
+  return `<div class="sheet"><h3>This kitchen in every cabinet color</h3><table class="cmp"><tbody>${STYLE.color
     .map(([st, name, color]) => {
       const c = calcIn(st),
         no = [...new Set(c.rows.filter((r) => r.unit == null).map((r) => r.code))];
@@ -4436,7 +4470,7 @@ function compareHTML() {
     })
     .join(
       '',
-    )}</tbody></table><p class="mut" style="font-size:12.5px;margin:10px 0 0">What your customer pays: the same total as on the quote, with your markup, tax, delivery and installation.${P.items.some((i) => isDoor(i.color)) ? ' Cabinets with their own door style keep it.' : ''}</p></div>`;
+    )}</tbody></table><p class="mut" style="font-size:12.5px;margin:10px 0 0">What your customer pays: the same total as on the quote, with your markup, tax, delivery and installation.${P.items.some((i) => isDoor(i.color)) ? ' Cabinets with their own color keep it.' : ''}</p></div>`;
 }
 const orderHTML = () =>
   `<div class="sheet"><h3>Order and installer list</h3><p style="margin:0 0 12px">Cabinets, hinge sides, accessories, moldings and notes, without any prices.</p><div class="row"><button data-act="orderprint">Print order list / PDF</button><button data-act="ordercsv">Order list for Excel</button></div><h3 style="margin-top:20px">Countertop list</h3><p style="margin:0 0 12px">For the countertop shop: every piece with its size, material and sink, and the plan. No prices.</p><div class="row"><button data-act="topprint">Print countertop list / PDF</button></div></div>`;
@@ -4719,9 +4753,9 @@ function importModal() {
         )
         .join('')}</table>`;
     }
-    b = `<section><div class="f"><span>What to do</span><select data-imp="mode">${opt('update', 'Update prices in ' + activeCat().name, imp.mode)}${opt('new', 'Create a new catalog', imp.mode)}</select><span>Code column</span>${col('code')}<span>Price column</span>${col('price')}${up ? `<span>Door style</span><select data-imp="style">${opt('', 'Same price for all styles', imp.style || '')}${STYLE.color.map((x) => opt(x[0], x[1], imp.style || '')).join('')}</select>` : `<span>Description column</span>${col('name')}<span>Catalog name</span><input id="impname" value="${esc(imp.name || '')}" placeholder="Supplier name">`}</div>${body}</section>`;
+    b = `<section><div class="f"><span>What to do</span><select data-imp="mode">${opt('update', 'Update prices in ' + activeCat().name, imp.mode)}${opt('new', 'Create a new catalog', imp.mode)}</select><span>Code column</span>${col('code')}<span>Price column</span>${col('price')}${up ? `<span>Cabinet color</span><select data-imp="style">${opt('', 'Same price for all styles', imp.style || '')}${STYLE.color.map((x) => opt(x[0], x[1], imp.style || '')).join('')}</select>` : `<span>Description column</span>${col('name')}<span>Catalog name</span><input id="impname" value="${esc(imp.name || '')}" placeholder="Supplier name">`}</div>${body}</section>`;
   }
-  modal(`<h2>Load prices</h2><p style="margin-top:0">Copy the price table from Excel or from the website (Ctrl+C) and paste it here (Ctrl+V). A CSV file works too. It needs a code column and a price column. If prices differ by door style, load each style separately.</p>
+  modal(`<h2>Load prices</h2><p style="margin-top:0">Copy the price table from Excel or from the website (Ctrl+C) and paste it here (Ctrl+V). A CSV file works too. It needs a code column and a price column. If prices differ by cabinet color, load each color separately.</p>
  <textarea id="imptext" rows="6" placeholder="B24&#9;250.00&#10;W3030&#9;185.00">${esc(imp?.text || '')}</textarea><div class="row" style="margin-top:8px"><button data-act="impfile">Choose CSV file</button></div>${b}
  <div class="row" style="justify-content:flex-end;margin-top:16px"><button data-act="close">Cancel</button><button class="pri" data-act="impsave" ${ok ? '' : 'disabled'}>${imp?.mode === 'new' ? 'Save catalog' : 'Update prices'}</button></div>`);
 }
@@ -4976,7 +5010,7 @@ function buildOrderPrint() {
         'No',
         'Code',
         'Description',
-        ...door('Door style'),
+        ...door('Cabinet color'),
         'Size (W×H×D)',
         'Qty',
         'Hinge',
@@ -4990,7 +5024,7 @@ function buildOrderPrint() {
     )}${
       parts.length
         ? `<h2>Moldings and accessories</h2>${table(
-            ['For cabinet', 'Code', 'Description', ...door('Door style'), 'Sold as', 'Qty'],
+            ['For cabinet', 'Code', 'Description', ...door('Cabinet color'), 'Sold as', 'Qty'],
             parts.map(
               (r) =>
                 `<tr><td>${r.nums.join(', ')}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.name)}</td>${cell(r)}<td>${r.stock ? '8 ft pieces' : ''}</td><td class="num">${r.qty}</td></tr>`,
@@ -5000,7 +5034,7 @@ function buildOrderPrint() {
     }${
       short.size
         ? `<h2>Not enough in stock at LineCraft</h2>${table(
-            ['Code', 'Door style', 'Needed', 'In stock', 'Expected back'],
+            ['Code', 'Cabinet color', 'Needed', 'In stock', 'Expected back'],
             shortRows().map(
               (q) =>
                 `<tr><td><b>${esc(q.code)}</b></td><td>${esc(q.door)}</td><td class="num">${q.need}</td><td class="num">${q.left}</td><td>${q.day || 'No date yet'}</td></tr>`,
@@ -6233,13 +6267,13 @@ const ACT = {
         ['Project', P.name],
         ['Customer', P.customer],
         ['Address', P.address],
-        ['Door style', finish],
+        ['Cabinet color', finish],
         [],
         [
           'No',
           'Code',
           'Description',
-          ...door('Door style'),
+          ...door('Cabinet color'),
           'Width',
           'Height',
           'Depth',
@@ -6290,7 +6324,7 @@ const ACT = {
           L('No', 'No'),
           L('Kod', 'Code'),
           L('Açıklama', 'Description'),
-          ...door('Door style'),
+          ...door('Cabinet color'),
           L('Genişlik', 'Width'),
           L('Yükseklik', 'Height'),
           L('Derinlik', 'Depth'),
@@ -6795,6 +6829,17 @@ document.addEventListener('change', (e) => {
       if (UPPER.has(i.type)) i.z = zDefault(i);
       commit();
     }
+    return;
+  }
+  if (d.act === 'colors') {
+    const a = selItems().filter((i) => isCab(i) || M.isMold(i));
+    for (const i of a) setDoor(i, t.value);
+    commit();
+    return;
+  }
+  if (d.act === 'knobs') {
+    for (const i of selItems().filter(withKnobs)) i.knob = t.value;
+    commit();
     return;
   }
   if (d.act === 'fillpos') {

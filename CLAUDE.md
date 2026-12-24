@@ -44,11 +44,13 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
   unit-tested.
 - `src/resize.js`: dragging the sides of what is cut to size (`CUT`: fillers, panels, posts); pure and
   unit-tested. `src/panes.js`: dragging the panels beside the drawing wider.
+- `src/knobs.js`: where the handle of a door is; pure and unit-tested. `knob` on a cabinet is what the user
+  chose; without it, up on doors that end below 48".
 - `src/gaps.js`: the gaps from an item to the walls and to what stands next to it, seen from its front;
   pure and unit-tested.
 - `src/doorstyles.js`: prices per door style and which cabinets stand in one piece; pure and
-  unit-tested. An item with its own style has `color`; without it, it follows `P.style.color`. Ask
-  `doorOf(item)` in `core.js`, never `P.style.color`, for the style of a cabinet or molding.
+  unit-tested. An item with its own style has `color`; without it, it follows `P.style.color`. On
+  the screen it is called "cabinet color", never "door style". Ask `doorOf(item)` in `core.js`, never `P.style.color`, for the style of a cabinet or molding.
 - `src/backup.js`: all projects in one file; bringing one back never replaces a project. Pure and
   unit-tested.
 - `src/mirror.js`: the whole design as in a mirror; `src/costs.js`: the user's own lines on the quote.

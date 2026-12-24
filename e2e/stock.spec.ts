@@ -71,7 +71,7 @@ test('an item that is out of stock goes in with a warning', async ({ page }) => 
   await expect(page.locator('#props .warn', { hasText: 'out of stock' })).toHaveText(text);
 
   // The same cabinet in a door style that is there.
-  await page.getByLabel('Door style').selectOption('SD');
+  await page.getByLabel('Cabinet color').selectOption('SD');
   await expect(marks(page)).toHaveCount(0);
   await expect(page.locator('#props')).not.toContainText('out of stock');
 });

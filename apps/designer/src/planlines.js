@@ -438,7 +438,7 @@ export function buildLines(r, kit) {
   if (styles.size === 1) [out.color] = styles;
   else for (const p of got) if (p.style) p.over.color = p.style;
   if (!styles.size)
-    mark('style', 'check', 'The door color is not on the plan. Choose it in the app.');
+    mark('style', 'check', 'The cabinet color is not on the plan. Choose it in the app.');
 
   const high = got.filter((p) => /^wall/.test(p.c.type) && p.c.h >= 29).map((p) => p.c.h),
     top = high.length ? Math.min(h, UPPER_Z + Math.max(...high)) : 84;
