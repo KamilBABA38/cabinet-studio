@@ -140,7 +140,12 @@ async function placeAt(page: Page, code: string, x: number, y: number) {
 }
 
 /** Drags from one point of the plan to another, both in inches. */
-async function dragPlan(page: Page, from: [number, number], to: [number, number]) {
+async function dragPlan(
+  page: Page,
+  from: [number, number],
+  to: [number, number],
+  button: 'left' | 'right' = 'left',
+) {
   const [a, b] = await page.locator('#svg').evaluate(
     (svg: SVGSVGElement, points) =>
       points.map(([x, y]) => {
@@ -150,9 +155,9 @@ async function dragPlan(page: Page, from: [number, number], to: [number, number]
     [from, to],
   );
   await page.mouse.move(...(a as [number, number]));
-  await page.mouse.down();
+  await page.mouse.down({ button });
   await page.mouse.move(...(b as [number, number]), { steps: 4 });
-  await page.mouse.up();
+  await page.mouse.up({ button });
 }
 
 /** Picks the L, U or box and types its size. The next click on the plan places it. */
@@ -551,11 +556,40 @@ test('a box or Ctrl+A selects many items, and windows stay in their wall', async
   await page.keyboard.press('Escape');
   await expect(selected).toHaveCount(0);
 
-  // A plain drag on the floor still moves the view.
+  // The right button moves the view, and what is selected stays selected.
   const box = await page.locator('#svg').getAttribute('viewBox');
-  await dragPlan(page, [60, 130], [70, 120]);
+  await dragPlan(page, [60, 130], [70, 120], 'right');
   await expect(selected).toHaveCount(0);
   expect(await page.locator('#svg').getAttribute('viewBox')).not.toBe(box);
+});
+
+test('a drag over the floor selects everything it touches, without moving the view', async ({
+  page,
+}) => {
+  const svg = page.locator('#svg');
+  const chosen = page.locator('#svg .it.sel');
+  const view = await svg.getAttribute('viewBox');
+  for (const tab of ['Home', 'Room layout', 'Items']) {
+    await page.getByRole('tab', { name: tab }).click();
+    // Over both cabinets of the island.
+    await dragPlan(page, [50, 65], [130, 110]);
+    await expect(chosen, tab).toHaveCount(2);
+    await expect(page.locator('#props')).toContainText('2 items selected');
+    // A second box starts again. A click on the floor ends the selection.
+    await dragPlan(page, [50, 65], [70, 110]);
+    await expect(chosen, tab).toHaveCount(1);
+    await clickPlan(page, 60, 130);
+    await expect(chosen, tab).toHaveCount(0);
+  }
+  await expect(svg).toHaveAttribute('viewBox', view ?? '');
+
+  // The right button moves the view and keeps the selection; a right-click on the floor ends it.
+  await dragPlan(page, [50, 65], [70, 110]);
+  await dragPlan(page, [60, 130], [70, 120], 'right');
+  await expect(svg).not.toHaveAttribute('viewBox', view ?? '');
+  await expect(chosen).toHaveCount(1);
+  await dragPlan(page, [60, 130], [60, 130], 'right');
+  await expect(chosen).toHaveCount(0);
 });
 
 test('a countertop is resized by dragging and by typing', async ({ page }) => {

@@ -3180,7 +3180,7 @@ function drawPlan() {
                 ? 'Drag one of them to move them all. Shift+click: add or take out one. Delete: remove all. Esc: done.'
                 : L(
                     'Soldan dolap seç, plana tıkla. Taşı: sürükle. R: döndür. Delete: sil. Ctrl+D: çoğalt.',
-                    'Pick a cabinet, click the plan. Drag to move. Shift+click or Shift+drag: select several. R: rotate. Delete: remove. Ctrl+D: duplicate.',
+                    'Pick a cabinet, click the plan. Drag it to move it. Drag over the floor or Shift+click: select several. Right drag: move the view. R: rotate. Delete: remove.',
                   );
 }
 /* Exact length and angle for the wall being drawn */
@@ -4283,7 +4283,7 @@ function dragGroup({ at, from, lead }, p) {
   }
   GR.moveAll(from, q.x - lead.x, q.y - lead.y);
 }
-/* Shift+drag on the floor: everything the box touches is added to the selection */
+/* Drag on the floor: everything the box touches is selected; with Shift it is added */
 function dragBox(d, p) {
   d.to = p;
   const hit = P.items.filter((i) => !dimmed(i) && GR.inBox(worldQuads(i), d.at, p));
@@ -6057,8 +6057,9 @@ document.addEventListener('pointerdown', (e) => {
   }
   if (g && e.button === 0 && ui.more.length && isSel(g.dataset.id)) {
     drag = { ...grabGroup(g.dataset.id, p), sx: e.clientX, sy: e.clientY };
-  } else if (!g && e.button === 0 && e.shiftKey) {
-    drag = { at: p, ids: selIds(), sx: e.clientX, sy: e.clientY };
+  } else if (!g && e.button === 0 && (add || e.pointerType !== 'touch')) {
+    /* a box around several items; a finger moves the view, because it has no right button */
+    drag = { at: p, ids: add ? selIds() : [], add, sx: e.clientX, sy: e.clientY };
   } else if (g && e.button === 0) {
     const i = P.items.find((x) => x.id === g.dataset.id);
     ui.sel = i.id;
@@ -6067,8 +6068,8 @@ document.addEventListener('pointerdown', (e) => {
     drawPlan();
     renderProps();
   } else {
-    /* a group stays selected while the view is moved; a click on the floor ends it */
-    const many = ui.more.length > 0;
+    /* what is selected stays so while the right button moves the view; a click on the floor ends it */
+    const many = ui.more.length > 0 || e.button === 2;
     if (ui.sel && !many) {
       ui.sel = null;
       drawPlan();
@@ -6368,7 +6369,8 @@ document.addEventListener('pointerup', (e) => {
   if (d.draw) dropShape(d);
   else if (d.card && ui.placing && overPlan(e)) place(e);
   else if (d.ids) {
-    if (d.mv) showPick();
+    if (!d.mv && !d.add) ui.sel = null;
+    if (d.mv || !d.add) showPick();
   } else if (d.from && !d.mv) {
     pick([d.hit]);
     showPick();
