@@ -768,6 +768,28 @@ test('two countertops with a gap become one, follow their cabinets and come apar
   await expect(sizes).toHaveText(['102" × 25 1/2"']);
 });
 
+test('a click on the front of a countertop picks it, not the toe kick below it', async ({
+  page,
+}) => {
+  await drawnKitchen(page, [
+    { code: 'B24', type: 'base', w: 24, x: 42, y: 14.25 },
+    { code: 'B18', type: 'base', w: 18, x: 90, y: 14.25 },
+  ]);
+  const props = page.locator('#props');
+  // The toe kick is 3" behind the fronts, and a wider strip around it takes clicks.
+  await clickPlan(page, 42, 22.2);
+  await expect(props.getByLabel('Countertop edge')).toBeVisible();
+  await withCtrl(page, 90, 22.2);
+  await props.getByRole('button', { name: 'Connect countertops' }).click();
+  await expect(page.locator('#svg .cts')).toHaveText(['69" × 25 1/2"']);
+
+  // On the other tabs the toe kick can be selected.
+  await page.getByRole('tab', { name: 'Home' }).click();
+  await page.keyboard.press('Escape');
+  await clickPlan(page, 42, 22.2);
+  await expect(props.locator('h3').first()).toContainText('TK8');
+});
+
 test('countertops in a corner and of an island are connected, or it says why not', async ({
   page,
 }) => {
@@ -3373,7 +3395,7 @@ test.describe('New from a plan', () => {
       await expect(page.locator('.pllist .pluse', { hasText: code }).first()).toBeVisible();
     await expect(row(page, 'wall:0').getByLabel('Length')).toHaveValue('156"');
 
-    await page.getByRole('button', { name: 'Back' }).click();
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
     await first.getByRole('button', { name: 'Use as the plan' }).click();
     await expect(first.getByRole('button', { name: 'This is the plan' })).toBeVisible();
     await read.click();

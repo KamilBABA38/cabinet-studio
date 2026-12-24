@@ -3355,7 +3355,12 @@ function planSVG(print) {
       d = i.d / 2,
       off = !print && dimmed(i);
     if (M.isMold(i)) {
-      s += moldPlan(i, print, off);
+      const m = moldPlan(i, print, off);
+      /* on the Surfaces tab a click on a countertop is not for the toe kick below it */
+      s +=
+        ui.tab === 'surfaces' && P.opts.counter && i.z < 1 && !isSel(i.id)
+          ? `<g style="pointer-events:none">${m}</g>`
+          : m;
       continue;
     }
     let g;
