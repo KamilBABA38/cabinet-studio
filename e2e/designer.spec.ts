@@ -259,6 +259,96 @@ test('a room can have only one or two walls', async ({ page }) => {
   await expect(page.locator('.wl button')).toHaveText(['Wall 1', 'Wall 2']);
 });
 
+/** Where the items of the open project are, by code. */
+async function places(page: Page) {
+  return page.evaluate(() => {
+    const projects = JSON.parse(localStorage.getItem('kd.projects') ?? '{}') as Record<
+      string,
+      { items: { code: string; x: number; y: number; rot: number }[] }
+    >;
+    return Object.values(projects)
+      .flatMap((p) => p.items)
+      .map(({ code, x, y, rot }) => ({ code, x, y, rot }));
+  });
+}
+
+test('several cabinets are selected and moved by a typed distance in one step', async ({
+  page,
+}) => {
+  const props = page.locator('#props'),
+    selected = page.locator('#svg .it.sel'),
+    before = await places(page),
+    /* the sample kitchen's island: two drawer bases */
+    moved = (dx: number, dy: number) =>
+      before.map((i) => (i.code === 'DB30-3' ? { ...i, x: i.x + dx, y: i.y + dy } : i));
+
+  await clickPlan(page, 75, 90);
+  await expect(selected).toHaveCount(1);
+  await page.keyboard.down('Shift');
+  await clickPlan(page, 105, 90);
+  await clickPlan(page, 45, 18);
+  await expect(props).toContainText('3 items selected');
+  await clickPlan(page, 45, 18);
+  await page.keyboard.up('Shift');
+  await expect(props).toContainText('2 items selected');
+
+  await page.getByLabel('Distance to move').fill(`1'2 1/2"`);
+  await page.getByRole('button', { name: 'Right →' }).click();
+  expect(await places(page)).toEqual(moved(14.5, 0));
+  await expect(selected).toHaveCount(2);
+  await page.keyboard.press('Control+z');
+  expect(await places(page)).toEqual(before);
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled();
+
+  // Dragging one of them next to the left wall moves both and turns neither.
+  await dragPlan(page, [75, 90], [35, 100]);
+  const after = await places(page),
+    [a, b] = after.filter((i) => i.code === 'DB30-3');
+  expect(a?.x).toBeLessThan(45);
+  expect(after).toEqual(moved((a?.x ?? 0) - 75, (a?.y ?? 0) - 86));
+  expect((b?.x ?? 0) - (a?.x ?? 0)).toBe(30);
+  await page.keyboard.press('Control+z');
+
+  // A plain click selects one again, and Delete removes a whole group.
+  await clickPlan(page, 105, 90);
+  await expect(selected).toHaveCount(1);
+  await page.getByRole('button', { name: 'Select touching cabinets' }).click();
+  await expect(selected).toHaveCount(2);
+  await page.keyboard.press('Delete');
+  await expect(planItems(page)).toHaveCount(18);
+});
+
+test('a box or Ctrl+A selects many items, and windows stay in their wall', async ({ page }) => {
+  const props = page.locator('#props'),
+    selected = page.locator('#svg .it.sel'),
+    before = await places(page);
+  await page.keyboard.down('Shift');
+  await dragPlan(page, [50, 65], [120, 110]);
+  await page.keyboard.up('Shift');
+  await expect(selected).toHaveCount(2);
+  await page.keyboard.press('Control+d');
+  await expect(planItems(page)).toHaveCount(22);
+  await expect(selected).toHaveCount(2);
+  await expect(page.locator('#svg .bad')).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+
+  await page.keyboard.press('Control+a');
+  await expect(selected).toHaveCount(20);
+  await expect(props).toContainText('stay where they are in the wall');
+  await page.keyboard.press('Shift+ArrowDown');
+  expect(await places(page)).toEqual(
+    before.map((i) => (/^(WIN|DOOR)/.test(i.code) ? i : { ...i, y: i.y + 1 })),
+  );
+  await page.keyboard.press('Escape');
+  await expect(selected).toHaveCount(0);
+
+  // A plain drag on the floor still moves the view.
+  const box = await page.locator('#svg').getAttribute('viewBox');
+  await dragPlan(page, [60, 130], [70, 120]);
+  await expect(selected).toHaveCount(0);
+  expect(await page.locator('#svg').getAttribute('viewBox')).not.toBe(box);
+});
+
 test('a countertop is resized by dragging and by typing', async ({ page }) => {
   await page.getByRole('tab', { name: 'Surfaces' }).click();
   await clickPlan(page, 80, 88);

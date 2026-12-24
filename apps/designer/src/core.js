@@ -1,4 +1,5 @@
 import * as G from './geometry.js';
+import * as GR from './group.js';
 import { box, ext, sameRot, toWorld } from './geometry.js';
 import { LC_DATE, LC_REV, lineCraftItems } from './linecraft.js';
 import * as M from './moldings.js';
@@ -555,11 +556,20 @@ var P = null;
     all = store.get('projects', {});
   P = last && all[last] ? migrate(all[last]) : demo();
 }
+let main = null;
 const ui = {
   view: 'plan',
   cat: 'base',
   q: '',
-  sel: null,
+  /* the selected item; `more` are the others when several are selected. A new sel ends the group. */
+  get sel() {
+    return main;
+  },
+  set sel(id) {
+    main = id;
+    this.more = [];
+  },
+  more: [],
   layer: 'all',
   wall: 's0',
   placing: null,
@@ -577,6 +587,7 @@ const ui = {
   win: { w: 36, h: 42, z: 38 },
   door: { w: 32, h: 80 },
   top: { w: 48, d: 25.5 },
+  by: '1"',
 };
 const undoS = [],
   redoS = [];
@@ -591,7 +602,7 @@ function save() {
 function commit() {
   if (P.items.some((i) => M.isMold(i) && i.on))
     P.items = M.follow(P.items, moldRuns, (code, r) => alongRun(code, r));
-  if (!P.items.some((i) => i.id === ui.sel)) ui.sel = null;
+  pickLeft();
   const s = JSON.stringify(P);
   if (s !== snap0) {
     undoS.push(snap0);
@@ -610,7 +621,7 @@ function travel(a, b) {
   if (JSON.stringify(P.room) !== room) ui.vb = null;
   ui.wsel = ui.nsel = ui.tool = null;
   snap0 = JSON.stringify(P);
-  if (!P.items.some((i) => i.id === ui.sel)) ui.sel = null;
+  pickLeft();
   save();
   render();
 }
@@ -858,9 +869,10 @@ function layerOf(i) {
   if (i.z >= 36) return 'upper';
   return i.z + i.h >= 54 ? 'tall' : 'base';
 }
-function clampSnap(i, px, py) {
+/* skip: ids of items it does not snap to */
+function clampSnap(i, px, py, skip = []) {
   if (M.isMold(i)) return moldAt(i, px, py);
-  const items = P.items.filter((q) => !M.isMold(q));
+  const items = P.items.filter((q) => !M.isMold(q) && !skip.includes(q.id));
   if (!simple() || i.rot % 90)
     return G.snapItem({ ...P, items }, faces(), i, px, py, {
       open: OPEN.has(i.type),
@@ -1662,6 +1674,10 @@ function overSVG() {
   const p = ui.px,
     r = 5.5 * p;
   let s = '';
+  if (drag?.to) {
+    const [a, b] = [drag.at, drag.to];
+    s += `<rect class="mq" x="${Math.min(a[0], b[0])}" y="${Math.min(a[1], b[1])}" width="${Math.abs(a[0] - b[0])}" height="${Math.abs(a[1] - b[1])}"/>`;
+  }
   if (ui.tab === 'room' && !ui.tool && !ui.placing) {
     G.outline(P.room).forEach((q, k) => {
       s += `<circle class="vx" data-vx="${k}" cx="${q.x}" cy="${q.y}" r="${r}"/>`;
@@ -1672,7 +1688,8 @@ function overSVG() {
   }
   const i = sel(),
     T = i ? null : selTop();
-  if (i?.type === 'top') s += edges(i, -i.w / 2, i.w / 2, -i.d / 2, i.d / 2, 'rz', 'lrbf');
+  if (i?.type === 'top' && !ui.more.length)
+    s += edges(i, -i.w / 2, i.w / 2, -i.d / 2, i.d / 2, 'rz', 'lrbf');
   if (T?.corner)
     s += `<path class="tsel" d="M${poly(counterPoly(T.i).map((q) => toWorld(T.i, ...q)))}Z"/>`;
   else if (T) s += edges(T.i, T.x0, T.x1, T.y0, T.y1, 'tz', T.wall ? 'lrf' : 'lrbf');
@@ -1780,10 +1797,7 @@ function planSVG(print) {
     const l = layerOf(i),
       w = i.w / 2,
       d = i.d / 2,
-      off =
-        ui.layer !== 'all' &&
-        !print &&
-        ((ui.layer === 'lower' && l === 'upper') || (ui.layer === 'upper' && l === 'base'));
+      off = !print && dimmed(i);
     if (M.isMold(i)) {
       s += moldPlan(i, print, off);
       continue;
@@ -1845,7 +1859,7 @@ function planSVG(print) {
       g += `<rect class="ac" x="${-a.w / 2}" y="${i.d / 2 - 1 - a.d}" width="${a.w}" height="${a.d}"/>`;
     if (ui.over === i.id && !print)
       g += `<rect class="over" x="${-w}" y="${-d}" width="${i.w}" height="${i.d}"/>`;
-    s += `<g class="it ${l === 'open' ? 'open' : up ? 'upper' : ''} ${i.src === 'app' ? 'app' : ''} ${i.type === 'top' ? 'top' : ''} ${bad.has(i.id) ? 'bad' : ''} ${ui.sel === i.id && !print ? 'sel' : ''} ${off ? 'off' : ''}" data-id="${i.id}" ${i === ui.ghost ? 'style="opacity:.6;pointer-events:none"' : ''}><g transform="translate(${i.x} ${i.y}) rotate(${i.rot})">${g}</g>${tx}</g>`;
+    s += `<g class="it ${l === 'open' ? 'open' : up ? 'upper' : ''} ${i.src === 'app' ? 'app' : ''} ${i.type === 'top' ? 'top' : ''} ${bad.has(i.id) ? 'bad' : ''} ${isSel(i.id) && !print ? 'sel' : ''} ${off ? 'off' : ''}" data-id="${i.id}" ${i === ui.ghost ? 'style="opacity:.6;pointer-events:none"' : ''}><g transform="translate(${i.x} ${i.y}) rotate(${i.rot})">${g}</g>${tx}</g>`;
   }
   const up = ui.layer === 'upper' && !print;
   for (const f of F) {
@@ -1877,7 +1891,7 @@ function planSVG(print) {
 }
 /* A molding from above: its real outline, and a wider invisible one that is easy to click */
 function moldPlan(i, print, off) {
-  const on = ui.sel === i.id && !print,
+  const on = isSel(i.id) && !print,
     w = i.w / 2,
     line = [...M.sweep(i, 0), ...M.sweep(i, i.d).reverse()],
     up = M.MOLDS[i.code]?.up,
@@ -1937,7 +1951,7 @@ function elevSVG(f) {
       ? `<text text-anchor="middle" x="${u(i)}" y="${H - i.z - i.h / 2 + 5.6}" style="font-size:3.6px;fill:var(--blue);paint-order:stroke;stroke:var(--draw);stroke-width:1.2px">${num.get(i.id)}</text>`
       : '');
   const g = (i, w, x) =>
-    `<g class="it ${ui.sel === i.id ? 'sel' : ''}" data-id="${i.id}" style="cursor:pointer" transform="translate(${u(i) - w / 2} ${H - i.z - i.h})">${x}</g>`;
+    `<g class="it ${isSel(i.id) ? 'sel' : ''}" data-id="${i.id}" style="cursor:pointer" transform="translate(${u(i) - w / 2} ${H - i.z - i.h})">${x}</g>`;
   const ops = opensOn(f);
   for (const i of ops) {
     o += g(i, i.w, frontSVG(i));
@@ -1956,7 +1970,7 @@ function elevSVG(f) {
         lines = M.MOLDS[i.code]?.up
           ? []
           : [...new Set(P0.map((p) => p[1]))].filter((y) => y > 0.2 && y < i.h - 0.2);
-      m += `<g class="it mold ${ui.sel === i.id ? 'sel' : ''}" data-id="${i.id}" style="cursor:pointer" transform="translate(${u(i) - i.w / 2 - x0} ${H - i.z - i.h})"><title>${esc(i.code)}, ${fmt(M.moldLength(i))}</title><rect class="hit" y="-1" width="${w}" height="${i.h + 2}"/><rect class="b" width="${w}" height="${i.h}"/>${[
+      m += `<g class="it mold ${isSel(i.id) ? 'sel' : ''}" data-id="${i.id}" style="cursor:pointer" transform="translate(${u(i) - i.w / 2 - x0} ${H - i.z - i.h})"><title>${esc(i.code)}, ${fmt(M.moldLength(i))}</title><rect class="hit" y="-1" width="${w}" height="${i.h + 2}"/><rect class="b" width="${w}" height="${i.h}"/>${[
         lines[0],
         lines.at(-1),
       ]
@@ -2136,6 +2150,7 @@ const CATI = {
 };
 function ribbonHTML() {
   const i = sel(),
+    many = ui.more.length > 0,
     k = ui.tool?.k,
     any = i || ui.nsel || ui.tsel || (ui.wsel && !/^s\d/.test(ui.wsel)),
     mat = (q) =>
@@ -2151,10 +2166,16 @@ function ribbonHTML() {
       grp('File', tb('openfile', 'Open file', 'open') + tb('savefile', 'Save file', 'save')) +
       grp(
         'Edit',
-        tb('copy', 'Copy', 'copy', { dis: !i, tip: 'Ctrl+C' }) +
+        tb('copy', 'Copy', 'copy', {
+          dis: !i || many,
+          tip: many ? 'Copies one item. For several, use Duplicate' : 'Ctrl+C',
+        }) +
           tb('paste', 'Paste', 'paste', { dis: !clip, tip: 'Ctrl+V' }) +
           tb('dup', 'Duplicate', 'dup', { dis: !i, tip: 'Ctrl+D' }) +
-          tb('rot', 'Rotate', 'rot', { dis: !i, tip: 'R' }) +
+          tb('rot', 'Rotate', 'rot', {
+            dis: !i || many,
+            tip: many ? 'Turns one item at a time' : 'R',
+          }) +
           tb('del', 'Delete', 'del', { dis: !any, tip: 'Delete' }),
       ) +
       grp('View', tb('fit', 'Fit plan', 'fit')) +
@@ -2428,10 +2449,12 @@ function drawPlan() {
                 `${ui.placing.code}: koymak istediğin yere tıkla. Vazgeçmek için Esc.`,
                 `${ui.placing.code}: click where you want it. Esc to cancel.`,
               )
-            : L(
-                'Soldan dolap seç, plana tıkla. Taşı: sürükle. R: döndür. Delete: sil. Ctrl+D: çoğalt.',
-                'Pick a cabinet, click the plan. Drag to move. R: rotate. Delete: remove. Ctrl+D: duplicate.',
-              );
+            : ui.more.length
+              ? 'Drag one of them to move them all. Shift+click: add or take out one. Delete: remove all. Esc: done.'
+              : L(
+                  'Soldan dolap seç, plana tıkla. Taşı: sürükle. R: döndür. Delete: sil. Ctrl+D: çoğalt.',
+                  'Pick a cabinet, click the plan. Drag to move. Shift+click or Shift+drag: select several. R: rotate. Delete: remove. Ctrl+D: duplicate.',
+                );
 }
 /* Exact length and angle for the wall being drawn */
 function renderDraw() {
@@ -2467,7 +2490,8 @@ function renderProps() {
   const i = P.items.find((x) => x.id === ui.sel),
     bad = conflicts();
   let h = placeProps() || noteProps() || wallProps() || (i ? '' : runProps());
-  if (i && M.isMold(i)) h = moldProps(i);
+  if (i && ui.more.length) h = groupProps(bad);
+  else if (i && M.isMold(i)) h = moldProps(i);
   else if (i) {
     const b = box(i),
       F = faces(),
@@ -2496,7 +2520,7 @@ function renderProps() {
   ${hingeKind(i) ? `<span>${hingeKind(i) === 'blind' ? L('Kör taraf', 'Blind side') : L('Menteşe', 'Hinge')}</span><select data-iset="hinge" aria-label="hinge">${opt('L', L('Sol', 'Left'), i.hinge)}${opt('R', L('Sağ', 'Right'), i.hinge)}</select>` : ''}
   ${OPEN.has(i.type) || i.type === 'top' ? '' : `<span>${L('Özel fiyat $', 'Price override $')}</span><input data-iset="price" data-k="price" inputmode="decimal" placeholder="${isCab(i) ? L('katalogdan', 'from catalog') : '0'}" value="${i.price ?? ''}">`}
   ${isCab(i) ? `<span>${L('Not', 'Note')}</span><input data-iset="note" value="${esc(i.note)}">` : ''}</div>
-  <div class="row" style="margin-top:14px"><button data-act="rot">${L('Döndür', 'Rotate')}</button><button data-act="dup">${L('Çoğalt', 'Duplicate')}</button><button class="dan" data-act="del">${L('Sil', 'Delete')}</button></div></section>${accProps(i)}${topProps(i)}`;
+  <div class="row" style="margin-top:14px"><button data-act="rot">${L('Döndür', 'Rotate')}</button><button data-act="dup">${L('Çoğalt', 'Duplicate')}</button><button class="dan" data-act="del">${L('Sil', 'Delete')}</button></div>${touchBtn(i)}</section>${accProps(i)}${topProps(i)}`;
   } else if (!h) {
     const R = P.room;
     h = `${bad.size ? `<div class="warn">${L(`${bad.size} parça çakışıyor ya da odaya sığmıyor. Planda kırmızı görünüyorlar.`, `${bad.size} items overlap or do not fit. They are red on the plan.`)}</div>` : ''}
@@ -2525,6 +2549,22 @@ function renderProps() {
   h += `<section><div class="row" style="justify-content:space-between"><span>${P.items.filter(isCab).length} ${L('kabinet', 'cabinets')}</span><b class="num" style="font-size:18px">${hasPrices(activeCat()) || c.total ? usd(c.total) : ''}</b></div>${!hasPrices(activeCat()) ? `<p class="mut" style="font-size:13px;margin:4px 0 0">No prices loaded yet. Add them on the Catalog tab.</p>` : c.missing ? `<p style="color:var(--red);font-size:13px;margin:4px 0 0">${L(`${c.missing} ürünün fiyatı bu katalogda yok.`, `${c.missing} items have no price in this catalog.`)}</p>` : ''}</section>`;
   $('#props').innerHTML = h;
 }
+/* Several items: move them together by a typed distance */
+function groupProps(bad) {
+  const a = selItems(),
+    red = a.filter((i) => bad.has(i.id)).length,
+    fixed = a.filter(isOpening).length,
+    move = (v, t) => `<button data-act="nudge" data-v="${v}">${t}</button>`;
+  return `<section><h3>${a.length} items selected</h3>${red ? `<div class="warn">${red === 1 ? '1 of them overlaps another item or does not fit the room.' : `${red} of them overlap another item or do not fit the room.`}</div>` : ''}${
+    movers().length
+      ? `<div class="f"><span>Distance</span><input id="by" autocomplete="off" aria-label="Distance to move" value="${esc($('#by')?.value ?? ui.by)}"></div><div class="pad" role="group" aria-label="Move the selected items">${move('back', '↑ Back')}${move('left', '← Left')}${move('right', 'Right →')}${move('forward', '↓ Forward')}</div><p class="mut" style="font-size:12.5px;margin:10px 0 0">Type a distance, such as 3, 1 1/2 or 2'6", then click a direction. The directions are as you see them on the plan.</p>`
+      : ''
+  }${fixed ? `<div class="note" style="margin-top:12px">${fixed === 1 ? 'The window, door or opening stays' : `The ${fixed} windows, doors and openings stay`} where ${fixed === 1 ? 'it is' : 'they are'} in the wall.</div>` : ''}<div class="row" style="margin-top:14px"><button data-act="dup">Duplicate</button><button data-act="unpick">Clear selection</button><button class="dan" data-act="del">Delete all ${a.length}</button></div></section>`;
+}
+const touchBtn = (i) =>
+  isCab(i) || i.src === 'app'
+    ? '<div class="row" style="margin-top:8px"><button data-act="touching" title="The whole row or island">Select touching cabinets</button></div>'
+    : '';
 /* While a molding or accessory is on the pointer it can also go to the price list alone */
 function placeProps() {
   const c = ui.placing;
@@ -3107,17 +3147,109 @@ function buildPrint() {
     walls = F.filter((f) =>
       P.items.some((i) => sameRot(i.rot, f.rot) && !OPEN.has(i.type) && touches(i, f)),
     );
-  const sel = ui.sel;
+  const { sel, more } = ui;
   ui.sel = null;
   $('#print').innerHTML = `${printHead(L('Teklif', 'Quote'))}
  ${K.shot ? `<img src="${K.shot}" alt="">` : ''}<h2>${L('Ürün listesi', 'Item list')}: ${esc(finish())}</h2>${rowsHTML(c, true)}<div class="nb" style="margin:14px 0 0 auto;width:300px">${totHTML(c)}</div>
  <div class="pb"><h2>${L('Plan', 'Floor plan')}</h2><svg class="dw" viewBox="${v.x} ${v.y} ${v.w} ${v.h}">${planSVG(true)}</svg></div>${walls.map((r) => `<div class="nb"><h2>${wallName(r, F)}${r.plain ? ' wall' : ''}</h2><svg class="dw" viewBox="-22 -20 ${r.len + 34} ${r.h + 46}">${elevSVG(r)}</svg></div>`).join('')}`;
   ui.sel = sel;
+  ui.more = more;
 }
 
 /* ========== Eylemler ========== */
 const sel = () => P.items.find((i) => i.id === ui.sel);
 const isOpening = (i) => OPEN.has(i.type);
+/* ----- Several items at once ----- */
+const selIds = () => (ui.sel ? [...ui.more, ui.sel] : []);
+const isSel = (id) => ui.sel === id || ui.more.includes(id);
+const selItems = () => P.items.filter((i) => isSel(i.id));
+/* The selected items that a group move takes along */
+const movers = () => GR.movers(selItems(), isOpening);
+/* Grey on the plan because only base or only wall cabinets are shown */
+const dimmed = (i) =>
+  (ui.layer === 'lower' && layerOf(i) === 'upper') ||
+  (ui.layer === 'upper' && layerOf(i) === 'base');
+function pick(ids) {
+  ui.sel = ids.at(-1) ?? null;
+  ui.more = ids.slice(0, -1);
+  if (ui.sel) ui.wsel = ui.nsel = ui.tsel = null;
+}
+/* Takes items that no longer exist out of the selection */
+function pickLeft() {
+  const ids = selIds(),
+    left = ids.filter((id) => P.items.some((i) => i.id === id));
+  if (left.length < ids.length) pick(left);
+}
+function showPick() {
+  renderRibbon();
+  drawPlan();
+  renderProps();
+}
+function moveGroup(dx, dy) {
+  const a = movers();
+  GR.moveAll(GR.starts(a), dx, dy);
+  if (a.length) commit();
+}
+/* Copies next to the originals, on the side where they fit best */
+function copyGroup() {
+  const a = GR.copies(
+      selItems().filter((i) => !isOpening(i)),
+      uid,
+    ),
+    from = GR.starts(GR.movers(a, isOpening));
+  if (!from.length) {
+    toast('Windows, doors and moldings on cabinets are not copied by themselves.');
+    return;
+  }
+  const { w, d } = GR.sizeOf(from.flatMap((s) => worldQuads(s.i))),
+    before = conflicts().size;
+  P.items.push(...a);
+  let best = null;
+  for (const [dx, dy] of [
+    [w, 0],
+    [-w, 0],
+    [0, d],
+    [0, -d],
+  ]) {
+    GR.moveAll(from, dx, dy);
+    const n = conflicts().size;
+    if (!best || n < best.n) best = { dx, dy, n };
+  }
+  GR.moveAll(from, best.dx, best.dy);
+  pick(a.map((i) => i.id));
+  commit();
+  if (best.n > before)
+    toast('There is no free place for the copy next to it. Drag it to its place.');
+}
+/* What a drag of the group holds on to: the item under the pointer, or the nearest one that moves */
+function grabGroup(id, p) {
+  const a = movers(),
+    dist = (i) => (i.id === id ? -1 : Math.hypot(i.x - p[0], i.y - p[1])),
+    near = (list) => list.toSorted((i, j) => dist(i) - dist(j))[0],
+    lead = near(a.filter((i) => !M.isMold(i))) ?? near(a);
+  return { hit: id, at: p, from: GR.starts(a), lead: lead && { ...lead } };
+}
+/* The held item snaps as usual, but not to its own group and without turning. The rest follows. */
+function dragGroup({ at, from, lead }, p) {
+  if (!lead) return;
+  const x = lead.x + p[0] - at[0],
+    y = lead.y + p[1] - at[1],
+    ids = from.map((s) => s.i.id),
+    step = (v) => Math.round(v * 4) / 4;
+  let q = { x: lead.x + step(x - lead.x), y: lead.y + step(y - lead.y) };
+  if (!M.isMold(lead)) {
+    q = clampSnap(lead, x, y, ids);
+    /* a post does not turn to the nearest wall */
+    if (!sameRot(q.rot, lead.rot)) q = clampSnap({ ...lead, type: 'post' }, x, y, ids);
+  }
+  GR.moveAll(from, q.x - lead.x, q.y - lead.y);
+}
+/* Shift+drag on the floor: everything the box touches is added to the selection */
+function dragBox(d, p) {
+  d.to = p;
+  const hit = P.items.filter((i) => !dimmed(i) && GR.inBox(worldQuads(i), d.at, p));
+  pick([...new Set([...d.ids, ...hit.map((i) => i.id)])]);
+}
 let clip = null;
 /* Puts the room back at the origin and keeps plain rectangles plain */
 function tidyRoom() {
@@ -3628,7 +3760,40 @@ const ACT = {
     renderLib();
     renderRibbon();
   },
+  nudge(b) {
+    const v = parseLen($('#by').value);
+    if (!(v > 0 && v <= 1200)) {
+      toast('Type a distance first, such as 3 or 1 1/2.');
+      $('#by').focus();
+      return;
+    }
+    ui.by = $('#by').value;
+    const [x, y] = { left: [-1, 0], right: [1, 0], back: [0, -1], forward: [0, 1] }[b.dataset.v];
+    moveGroup(x * v, y * v);
+  },
+  touching() {
+    const i = sel(),
+      a = GR.touching(
+        P.items.filter((q) => !isOpening(q) && !M.isMold(q)),
+        i,
+        localRects,
+      );
+    if (a.length < 2) {
+      toast(`Nothing touches this ${i.code}.`);
+      return;
+    }
+    pick([...a.slice(1), i].map((q) => q.id));
+    render();
+  },
+  unpick() {
+    ui.sel = null;
+    render();
+  },
   copy() {
+    if (ui.more.length) {
+      toast('Copy takes one item. Press Ctrl+D to duplicate all of them.');
+      return;
+    }
     if (sel()) clip = JSON.stringify(sel());
     renderRibbon();
   },
@@ -3706,6 +3871,10 @@ const ACT = {
     }
   },
   rot() {
+    if (ui.more.length) {
+      toast('Rotate turns one item at a time.');
+      return;
+    }
     const i = sel();
     if (i) {
       rotate(i);
@@ -3733,7 +3902,7 @@ const ACT = {
       return;
     }
     if (ui.sel) {
-      P.items = P.items.filter((i) => i.id !== ui.sel);
+      P.items = P.items.filter((i) => !isSel(i.id));
       ui.sel = null;
       commit();
     }
@@ -3741,6 +3910,10 @@ const ACT = {
   dup() {
     const i = sel();
     if (!i) return;
+    if (ui.more.length) {
+      copyGroup();
+      return;
+    }
     const n = { ...i, id: uid() };
     delete n.on;
     const w = toWorld(i, M.isMold(i) ? 0 : i.w, M.isMold(i) ? 6 : 0);
@@ -4522,14 +4695,24 @@ document.addEventListener('pointerdown', (e) => {
     return;
   }
   const g = e.target.closest('[data-id]'),
-    p = pt(e);
+    p = pt(e),
+    add = e.shiftKey || e.ctrlKey || e.metaKey;
+  if (e.button === 0 && g && add) {
+    pick(GR.toggled(selIds(), g.dataset.id));
+    showPick();
+    return;
+  }
   if (e.button === 0 && grab(e, p)) return;
   if (ui.wsel || ui.nsel || (ui.tsel && e.button === 0)) {
     ui.wsel = ui.nsel = ui.tsel = null;
     drawPlan();
     renderProps();
   }
-  if (g && e.button === 0) {
+  if (g && e.button === 0 && ui.more.length && isSel(g.dataset.id)) {
+    drag = { ...grabGroup(g.dataset.id, p), sx: e.clientX, sy: e.clientY };
+  } else if (!g && e.button === 0 && e.shiftKey) {
+    drag = { at: p, ids: selIds(), sx: e.clientX, sy: e.clientY };
+  } else if (g && e.button === 0) {
     const i = P.items.find((x) => x.id === g.dataset.id);
     ui.sel = i.id;
     renderRibbon();
@@ -4537,12 +4720,14 @@ document.addEventListener('pointerdown', (e) => {
     drawPlan();
     renderProps();
   } else {
-    if (ui.sel) {
+    /* a group stays selected while the view is moved; a click on the floor ends it */
+    const many = ui.more.length > 0;
+    if (ui.sel && !many) {
       ui.sel = null;
       drawPlan();
       renderProps();
     }
-    drag = { pan: 1, x: e.clientX, y: e.clientY, vb: { ...(ui.vb || planBox()) } };
+    drag = { pan: 1, many, x: e.clientX, y: e.clientY, vb: { ...(ui.vb || planBox()) } };
   }
 });
 /* Handles, walls and notes on the plan */
@@ -4724,6 +4909,12 @@ document.addEventListener('pointermove', (e) => {
     drag.mv = 1;
     moveGrabbed(e);
     drawPlan();
+  } else if (drag.at) {
+    if (!drag.mv && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;
+    drag.mv = 1;
+    if (drag.from) dragGroup(drag, pt(e));
+    else dragBox(drag, pt(e));
+    drawPlan();
   } else if (drag.i) {
     if (!drag.mv && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;
     drag.mv = 1;
@@ -4749,7 +4940,15 @@ document.addEventListener('pointerup', (e) => {
   drag = null;
   if (!d) return;
   if (d.card && ui.placing && overPlan(e)) place(e);
-  else if (d.mv) {
+  else if (d.ids) {
+    if (d.mv) showPick();
+  } else if (d.from && !d.mv) {
+    pick([d.hit]);
+    showPick();
+  } else if (d.many && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) {
+    ui.sel = null;
+    showPick();
+  } else if (d.mv) {
     if (d.list) {
       const id = (d.vx ?? d.w).split(':')[0];
       if (P.walls.some((w) => w.id === id)) {
@@ -4817,6 +5016,10 @@ document.addEventListener('keydown', (e) => {
   } else if (c && k === 'd') {
     e.preventDefault();
     ACT.dup();
+  } else if (c && k === 'a' && ui.view === 'plan' && !ui.placing) {
+    e.preventDefault();
+    pick(P.items.filter((i) => !dimmed(i)).map((i) => i.id));
+    render();
   } else if (c && k === 'c' && sel() && !String(getSelection())) ACT.copy();
   else if (c && k === 'v') ACT.paste();
   else if (c) return;
@@ -4830,6 +5033,13 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     const i = sel(),
       s = e.shiftKey ? 1 : 0.25;
+    if (ui.more.length) {
+      moveGroup(
+        k === 'arrowleft' ? -s : k === 'arrowright' ? s : 0,
+        k === 'arrowup' ? -s : k === 'arrowdown' ? s : 0,
+      );
+      return;
+    }
     if (i.rot % 90 && OPEN.has(i.type)) {
       const q = /left|up/.test(k) ? -s : s;
       i.x += G.cosd(i.rot) * q;

@@ -35,7 +35,8 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 
 ## 2. Edit faster
 
-- [ ] Select several items; group, copy, paste, mirror, lock, centre between walls
+- [x] Select several items, or a whole row or island; move them an exact distance, copy, delete
+- [ ] Lasting groups, paste of several items, mirror, lock, centre between walls
 - [ ] Drag cabinets in 3D and in elevations
 - [ ] Place by exact distance; construction lines for islands
 - [ ] Change one cabinet's door style, finish or options; replace all items of a kind
