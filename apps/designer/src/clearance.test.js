@@ -1,6 +1,13 @@
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { findWarnings, openings, warningItem, warningsOf, warningText } from './clearance.js';
+import {
+  findWarnings,
+  mergeWarnings,
+  openings,
+  warningItem,
+  warningsOf,
+  warningText,
+} from './clearance.js';
 import { fronts, K, put, BIG, room, list, inch, say, left } from './clearance.testkit.js';
 import { cosd, sind, toWorld } from './geometry.js';
 
@@ -240,5 +247,50 @@ describe('no false alarms', () => {
     ];
     const at = put('drawerbase', 'A', 91, 0);
     expect(say([at], { room: { ...BIG, pts } })).toEqual(['A hits the wall when it opens.']);
+  });
+});
+
+describe('a wood hood above a range', () => {
+  const kitchen = (z, o) => ({
+      room: { w: 200, d: 200, h: 96 },
+      walls: [],
+      items: [
+        { id: 'r', type: 'range', x: 60, y: 13, z: 0, w: 36, h: 36, d: 26, rot: 0 },
+        { id: 'h', type: 'hood', hood: 'box', x: 60, y: 11, z, w: 36, h: 30, d: 22, rot: 0, ...o },
+      ],
+    }),
+    low = (P) =>
+      mergeWarnings(
+        findWarnings(P, {
+          fronts: () => [],
+          quads: (i) => [
+            [
+              [i.x - i.w / 2, i.y - i.d / 2],
+              [i.x + i.w / 2, i.y - i.d / 2],
+              [i.x + i.w / 2, i.y + i.d / 2],
+              [i.x - i.w / 2, i.y + i.d / 2],
+            ],
+          ],
+          corner: () => false,
+        }),
+      ).filter((w) => w.k === 'low');
+
+  it('is too low below 30 inches', () => {
+    expect(low(kitchen(66))).toEqual([]);
+    const [w] = low(kitchen(60));
+    expect(w).toMatchObject({ a: 'h', b: 'r', d: 24 });
+    expect(warningItem(w)).toBe('h');
+    expect(
+      warningText(
+        w,
+        (id) => id,
+        (v) => `${v}"`,
+      ),
+    ).toMatch(/^h hangs 24" above r\. Wood .* at least 30"/);
+  });
+
+  it('says nothing about a steel hood or one that hangs elsewhere', () => {
+    expect(low(kitchen(60, { hood: undefined }))).toEqual([]);
+    expect(low(kitchen(60, { x: 120 }))).toEqual([]);
   });
 });

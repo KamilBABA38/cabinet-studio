@@ -289,6 +289,12 @@ header {
   padding: 4px 8px 3px;
   font-size: 12px;
 }
+/* the kinds of items still fit in one row on a small screen */
+@media (max-width: 1310px) {
+  .tb[data-act='cat'] {
+    padding-inline: 4px;
+  }
+}
 .tb:hover:not(:disabled) {
   background: var(--soft);
   border-color: transparent;
@@ -888,6 +894,10 @@ section + section {
 }
 .it.open .b {
   fill: var(--glass);
+}
+/* the lines of a wood hood */
+.l.hd {
+  stroke-width: 0.8;
 }
 /* The colour of the door style, in a kitchen with more than one */
 .it.tone .b,

@@ -17,6 +17,7 @@ import {
   toWorld,
   wallQuad,
 } from './geometry.js';
+import { CLEAR, isWoodHood } from './woodhoods.js';
 
 /* Starting values. The user can change them. */
 export const WALK = 36; /* least free floor in front of a front */
@@ -29,6 +30,30 @@ const TRIM = new Set(['filler', 'panel', 'backpanel', 'decor', 'post']),
   NONE = new Set(['window', 'door', 'opening', 'top', 'molding', 'accessory']),
   /* made for a corner, so that the fronts next to them have room */
   ROOM = new Set(['filler', 'blind', 'wallblind']);
+
+/* ----- Wood above a range ----- */
+/* A wood hood that hangs too low above a range below it */
+function lowHoods(items, quads) {
+  const out = [];
+  for (const a of items.filter(isWoodHood))
+    for (const b of items) {
+      const d = a.z - b.z - b.h;
+      if (b.type !== 'range' || d < 0 || d > CLEAR - 0.05) continue;
+      const Q = quads(a);
+      if (!Q.some((q) => quads(b).some((r) => overlap(q, r, 1)))) continue;
+      out.push({
+        k: 'low',
+        a: a.id,
+        b: b.id,
+        d,
+        least: CLEAR,
+        zones: Q,
+        at: [a.x, a.y],
+        g: 'low' + a.id,
+      });
+    }
+  return out;
+}
 
 /* ----- Fronts that open ----- */
 /* The fronts of an item that open: x from its left side and y from its bottom, as in fronts() of
@@ -222,7 +247,8 @@ const toQuad = (q, [x, y]) =>
 /* ----- Search ----- */
 /* All warnings, one for each pair. k: fronts(i) and quads(i) from core.js, corner(i) = made for a
    corner, and the limits walk and pull. Each has
-     k: 'gap' = something in front, 'hit' = hits something closed, 'both' = when both are open
+     k: 'gap' = something in front, 'hit' = hits something closed, 'both' = when both are open,
+        'low' = a wood hood less than `least` above a range
      a, b: the items (b is null for a wall), d, p, q: distance and where it was measured
      narrow / stuck: less than the limit / cannot open all the way
      island / flip: b / a belongs to a free-standing group, and the other one to a run at a wall
@@ -405,7 +431,9 @@ export function findWarnings(P, k) {
       });
     }
   });
-  return out.filter((w) => w.k === 'gap' || !w.b || !stuckAt.has(w.a + w.b));
+  return out
+    .filter((w) => w.k === 'gap' || !w.b || !stuckAt.has(w.a + w.b))
+    .concat(lowHoods(P.items || [], k.quads));
 }
 /* All of outline q is more than d away from the front of part a */
 function farther(a, q, d) {
@@ -416,7 +444,7 @@ function farther(a, q, d) {
 
 /* One warning for each place, the most telling one first */
 export function mergeWarnings(list) {
-  const rank = { gap: 0, hit: 1, both: 2 },
+  const rank = { low: 0, gap: 0, hit: 1, both: 2 },
     m = new Map();
   for (const w of [...list].sort(
     (p, q) => rank[p.k] - rank[q.k] || (p.d ?? p.far) - (q.d ?? q.far),
@@ -438,6 +466,8 @@ export function warningText(w, name, fmt) {
   const a = name(w.a),
     b = w.b ? name(w.b) : 'the wall',
     fill = w.fill ? ' A filler between them gives room.' : '';
+  if (w.k === 'low')
+    return `${a} hangs ${fmt(w.d)} above ${b}. Wood above a cooktop usually needs at least ${fmt(w.least)}: check the manual of the range.`;
   if (w.k === 'both') return `${a} and ${b} hit each other when both are open.`;
   if (w.k === 'hit')
     return w.mutual
