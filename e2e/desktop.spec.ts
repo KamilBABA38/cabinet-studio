@@ -110,7 +110,7 @@ test('a saved render reaches the paper under the rules of the Windows app', asyn
 test('a PowerPoint presentation is saved under the rules of the Windows app', async ({ page }) => {
   await openApp(page);
   await page.locator('[data-act="style"][data-k="counter"][data-v="marble"]').click();
-  await page.getByRole('tab', { name: 'Presentation' }).click();
+  await page.getByRole('navigation').getByRole('button', { name: 'Price list' }).click();
   await page.getByRole('button', { name: 'PowerPoint' }).click();
   const download = page.waitForEvent('download', { timeout: 60_000 });
   await page.getByRole('button', { name: 'Save PowerPoint' }).click();

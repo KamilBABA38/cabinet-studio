@@ -3199,7 +3199,6 @@ const IC = {
   fromplan: 'M10 17H3V3h9l3 3v3M6 7h4M6 10h3M12 17l.5-2.5L17 10l2 2-4.5 4.5z',
   copy: 'M7 7h10v10H7zM13 7V3H3v10h4',
   paste: 'M6 4H4v13h12V4h-2M7 2.5h6v3H7zM7 10h6M7 13h4',
-  slides: 'M2 3h16v10H2zM10 13v3M6 17.5l4-1.5 4 1.5M5.5 10V7.5M8.5 10V6M11.5 10V8M14.5 10V5.5',
   dup: 'M3 5h6v10H3zM11 5h6v10h-6zM14 8v4M12 10h4',
   rot: 'M16 10a6 6 0 1 1-2-4.5M14 2v4h-4',
   mirror: 'M10 2v16M8 5L2.5 15H8zM12 5l5.5 10H12z',
@@ -3516,10 +3515,7 @@ function ribbonHTML() {
       grp(
         'Customer',
         tb('link3d', '3D link', 'link', { tip: 'Your customer walks around in this kitchen' }) +
-          tb('print', 'Print quote', 'quote') +
-          tb('slides', 'PowerPoint', 'slides', {
-            tip: 'A presentation with your pictures and drawings',
-          }),
+          tb('print', 'Print quote', 'quote'),
       ) +
       grp(
         'Order and installer list, no prices',
@@ -4550,7 +4546,7 @@ function listHTML() {
   const c = calc(),
     p = P.price,
     cat = activeCat();
-  return `<div class="page"><div class="row" style="justify-content:space-between;margin-bottom:14px"><h2 style="margin:0;font-size:21px">${L('Fiyat listesi', 'Price list')}</h2><div class="row"><button data-act="csv">${L('Excel için indir (CSV)', 'Download for Excel (CSV)')}</button><button class="pri" data-act="print">${L('Teklifi yazdır / PDF', 'Print quote / PDF')}</button></div></div>
+  return `<div class="page"><div class="row" style="justify-content:space-between;margin-bottom:14px"><h2 style="margin:0;font-size:21px">${L('Fiyat listesi', 'Price list')}</h2><div class="row"><button data-act="csv">${L('Excel için indir (CSV)', 'Download for Excel (CSV)')}</button><button class="pri" data-act="print">${L('Teklifi yazdır / PDF', 'Print quote / PDF')}</button><button class="pri" data-act="slides" title="A presentation with your pictures and drawings">PowerPoint</button></div></div>
  <p style="margin:0 0 12px">Cabinet color: <b>${esc(doorNames(c))}</b>${cat.items.some((i) => i.asm) ? `, <b>${P.opts.asm ? 'assembled' : 'flat pack'}</b>` : ''}</p>
  ${!hasPrices(cat) ? `<div class="note" style="margin-bottom:14px">No prices loaded yet, so this list shows codes, sizes and quantities only. LineCraft shows prices to partners after login. Paste your price list on the Catalog tab and it fills in here.</div>` : c.missing ? `<div class="warn">${c.missing} items have no price for ${esc(doorNames(c))}. The total is incomplete.</div>` : ''}${[...short.values()].map((q) => `<div class="warn">${esc(shortText(q))}</div>`).join('')}
  <div class="sheet">${rowsHTML(c)}</div><div class="two"><div class="sheet"><h3>${L('Müşteri ve firma', 'Customer and company')}</h3><div class="f"><span>${L('Müşteri', 'Customer')}</span><input data-set="customer" value="${esc(P.customer)}"><span>${L('Adres', 'Address')}</span><input data-set="address" value="${esc(P.address)}"><span>${L('Firma adın', 'Your company')}</span><input data-sset="company" value="${esc(S.company)}"><span>${L('Telefonun', 'Your phone')}</span><input data-sset="phone" value="${esc(S.phone)}"><span>Logo</span><div class="logo">${logoHTML()}<button data-act="logo">${logoHTML() ? 'Change' : 'Choose a logo'}</button>${logoHTML() ? '<button class="dan" data-act="unlogo">Remove logo</button>' : ''}</div><span>Text on the quote</span><textarea data-sset="terms" aria-label="Text on the quote" rows="3" maxlength="3000" placeholder="Under the total, for example payment terms">${esc(S.terms)}</textarea></div>

@@ -3626,8 +3626,17 @@ test('PowerPoint saves the pictures, drawings and finishes, and prices only when
   await page.reload();
   await newProject(page);
   await setPrices(page, { B24: 1234.56, B18: 1234.56, SB36: 1234.56 });
-  await page.getByRole('tab', { name: 'Presentation' }).click();
-  await page.getByRole('button', { name: 'PowerPoint' }).click();
+  await openView(page, 'Price list');
+  // Beside the button that prints the quote, and it looks the same.
+  const button = page.locator('#main').getByRole('button', { name: 'PowerPoint' });
+  const print = page.locator('#main').getByRole('button', { name: 'Print quote / PDF' });
+  const [a, b] = [await print.boundingBox(), await button.boundingBox()];
+  if (!a || !b) throw new Error('A button is not on the page');
+  expect([b.y, b.height]).toEqual([a.y, a.height]);
+  expect(b.x - a.x - a.width).toBeGreaterThan(0);
+  expect(b.x - a.x - a.width).toBeLessThan(20);
+  await expect(button).toHaveClass((await print.getAttribute('class')) ?? '');
+  await button.click();
   await expect(page.locator('#toast')).toContainText('Put cabinets in the kitchen first');
 
   // The walls are drawn beside the sample kitchen, whose room is then deleted.
@@ -3643,8 +3652,8 @@ test('PowerPoint saves the pictures, drawings and finishes, and prices only when
   await page.locator('#main').getByRole('button', { name: 'Save this view' }).click();
 
   const open = async () => {
-    await page.getByRole('tab', { name: 'Presentation' }).click();
-    await page.getByRole('button', { name: 'PowerPoint' }).click();
+    await openView(page, 'Price list');
+    await button.click();
     await expect(page.locator('#modal h2')).toHaveText('PowerPoint');
   };
   const tick = (name: string) =>
