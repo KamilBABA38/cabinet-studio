@@ -1,4 +1,5 @@
 import * as T from 'three';
+import * as SPL from './backsplash.js';
 import { K } from './core.js';
 import * as GEO from './geometry.js';
 import { loadImage, pattern, repeat } from './materials.js';
@@ -1593,56 +1594,40 @@ function THREEv() {
       p = o.b + 3;
     }
     /* Tezgâh arası */
-    if (K.P.style.splash !== 'none') {
-      const mt = mats.spl || (K.P.style.splash === 'slab' ? mats.cnt : mats.sub),
-        S = mt.userData.s;
-      for (const i of K.P.items) {
-        if (
-          i.type === 'top' ||
-          !(((K.counterPoly(i) || K.coveredBy(i)) && K.P.opts.counter) || i.type === 'range') ||
-          !K.touches(i, f) ||
-          i.type === 'panel'
-        )
-          continue;
-        if (!GEO.sameRot(i.rot, r) && !(K.isCorner(i) && GEO.sameRot(i.rot + 270, r))) continue;
-        const u = lu(i.x, i.y),
-          w = i.w,
-          x0 = u - w / 2,
-          x1 = u + w / 2,
-          top0 = 34.5 + K.topThick(),
-          cut = new Set([x0, x1]);
-        const ups = K.P.items
-          .filter((q) => K.layerOf(q) === 'upper' && K.touches(q, f))
-          .map((q) => {
-            const b = GEO.span(q, f);
-            return [b.s0 - L2, b.s1 - L2, q.z];
-          });
-        for (const q of ups) for (const v of [q[0], q[1]]) if (v > x0 && v < x1) cut.add(v);
-        for (const o of ops) for (const v of [o.a - 3, o.b + 3]) if (v > x0 && v < x1) cut.add(v);
-        const cs = [...cut].sort((a, b) => a - b);
-        for (let k = 0; k < cs.length - 1; k++) {
-          const a = cs[k],
-            b = cs[k + 1],
-            mid = (a + b) / 2;
-          if (b - a < 0.05) continue;
-          let y1 = Math.min(54, f.h);
-          const q = ups.filter((q) => mid > q[0] && mid < q[1]);
-          if (q.length) y1 = Math.min(...q.map((z) => z[2]));
-          for (const o of ops) if (mid > o.a - 3 && mid < o.b + 3) y1 = Math.min(y1, o.y0 - 1.2);
-          const y0 = top0,
-            h = y1 - y0;
-          if (h <= 0.3) continue;
-          const pg = new T.PlaneGeometry(b - a, h),
-            uv = pg.attributes.uv,
-            ps = pg.attributes.position;
-          for (let n = 0; n < 4; n++)
-            uv.setXY(n, (ps.getX(n) + mid + 500) / S[0], (ps.getY(n) + h / 2) / S[1]);
-          const e = new T.Mesh(pg, mt);
-          e.position.set(mid, y0 + h / 2, 0.35);
-          e.receiveShadow = true;
-          g.add(e);
-        }
+    for (const p of splash) {
+      if (p.key !== f.key) continue;
+      if (K.P.style.splash === SPL.STRIP) {
+        const at = (x, z) => GEO.at(f, x + L2, z);
+        slab(
+          g,
+          cntOf({ cmat: p.mat }),
+          SPL.stripOutline(p, K.topThick()).map(([x, z]) => [x - L2, z]),
+          [],
+          p.y1,
+          p.y1 - p.y0,
+          at,
+          /* rounded edges only where they can be seen: not at the wall or at the next strip */
+          ([X, Y]) =>
+            GEO.off(f, X, Y) > 0 &&
+            GEO.inRoom(K.P.room, X, Y, 0.3) &&
+            !strips.some((q) => inPoly(q, X, Y)),
+        );
+        continue;
       }
+      const mt = mats.spl || (K.P.style.splash === 'slab' ? mats.cnt : mats.sub),
+        S = mt.userData.s,
+        w = p.b - p.a,
+        h = p.y1 - p.y0,
+        mid = (p.a + p.b) / 2 - L2,
+        pg = new T.PlaneGeometry(w, h),
+        uv = pg.attributes.uv,
+        ps = pg.attributes.position;
+      for (let n = 0; n < 4; n++)
+        uv.setXY(n, (ps.getX(n) + mid + 500) / S[0], (ps.getY(n) + h / 2) / S[1]);
+      const e = new T.Mesh(pg, mt);
+      e.position.set(mid, p.y0 + h / 2, 0.35);
+      e.receiveShadow = true;
+      g.add(e);
     }
     g.userData.n = f.n;
     g.userData.c = c;
@@ -1753,6 +1738,9 @@ function THREEv() {
   let cuts = new Map();
   /* floors of walls that stand outside the room */
   let floors = [];
+  /* the backsplash, and the outlines of 4" strips in the room */
+  let splash = [],
+    strips = [];
   const bounds = () => {
     const R = K.P.room,
       X = [0, R.w, ...floors.flat().map((q) => q.x)],
@@ -1795,6 +1783,14 @@ function THREEv() {
     ceil = R.pts ? plate(mats.ceil, false) : new T.Mesh(cg, mats.ceil);
     ceil.position.set(R.pts ? 0 : R.w / 2, R.h, R.pts ? 0 : R.d / 2);
     root.add(ceil);
+    splash = K.splash();
+    strips =
+      K.P.style.splash === SPL.STRIP
+        ? splash.map((p) => {
+            const f = F.find((f) => f.key === p.key);
+            return SPL.stripOutline(p, K.topThick()).map((q) => GEO.at(f, ...q));
+          })
+        : [];
     for (const f of F) wall(f);
     for (const i of K.P.items) {
       if (K.OPEN.has(i.type) || i.type === 'top') continue;

@@ -1,3 +1,4 @@
+import * as B from './backsplash.js';
 import * as C from './clearance.js';
 import * as G from './geometry.js';
 import * as GR from './group.js';
@@ -424,6 +425,7 @@ const STYLE = {
     ['none', ['Yok', 'None']],
     ['subway', ['Metro fayans', 'Subway tile']],
     ['slab', ['Tezgâhla aynı', 'Same as counter']],
+    [B.STRIP, '4" countertop'],
   ],
 };
 const STYLE_L = {
@@ -502,7 +504,16 @@ function blank(name) {
       splash: 'subway',
     },
     opts: { counter: true, toe: true, crown: false, ctO: 1.5, ctT: 1.5 },
-    price: { styleUp: 0, mult: 1, markup: 0, tax: 0, counter: 0, delivery: 0, install: 0 },
+    price: {
+      styleUp: 0,
+      mult: 1,
+      markup: 0,
+      tax: 0,
+      counter: 0,
+      splash: 0,
+      delivery: 0,
+      install: 0,
+    },
     updated: Date.now(),
   };
 }
@@ -1212,6 +1223,30 @@ function counterPoly(i) {
     [-w - h.l, d + o],
   ];
 }
+/* The pieces of the backsplash. The price, the 3D view and the elevations all use these. */
+function splash() {
+  const F = faces(),
+    on = P.opts.counter;
+  return B.backsplash({
+    style: P.style.splash,
+    faces: F,
+    opens: (f) => opensOn(f, F),
+    thick: topThick(),
+    items: P.items.map((i) => {
+      const free = i.type === 'top',
+        own = free || on ? counterPoly(i) : null,
+        top = own ? i : on && !free ? coveredBy(i) : null;
+      return {
+        ...i,
+        work: top ? workTop(top) : null,
+        top: own && own.map((q) => toWorld(i, ...q)),
+        mat: i.cmat || P.style.counter,
+        upper: layerOf(i) === 'upper',
+        corner: isCorner(i),
+      };
+    }),
+  });
+}
 const crowned = (i) =>
   i.src === 'cab' &&
   (UPPER.has(i.type) || TALLT.has(i.type)) &&
@@ -1448,15 +1483,22 @@ function calc() {
     cost += r.cu * r.qty;
     if (r.unit == null) missing += r.qty;
   }
-  const sqft =
+  /* the 4" strip is countertop; full height in the countertop's material has no price of its own */
+  const wall = B.splashArea(splash()),
+    low = P.style.splash === B.STRIP ? wall : 0,
+    tileSqft = low || P.style.splash === 'slab' ? 0 : wall,
+    tile = tileSqft * (pr.splash || 0),
+    sqft =
       P.items.reduce((a, i) => {
         const p = P.opts.counter || i.type === 'top' ? counterPoly(i) : null;
         return a + (p ? area(p) : 0);
-      }, 0) / 144,
+      }, 0) /
+        144 +
+      low,
     counter = sqft * pr.counter;
   const apps = P.items.filter((i) => i.src === 'app'),
     appT = apps.reduce((a, i) => a + (i.price || 0), 0),
-    goods = cab + counter + appT,
+    goods = cab + counter + tile + appT,
     tax = (goods * pr.tax) / 100;
   return {
     rows,
@@ -1467,7 +1509,11 @@ function calc() {
     cab,
     missing,
     sqft,
+    /* the part of sqft that is the 4" strip */
+    low,
     counter,
+    tileSqft,
+    tile,
     apps,
     appT,
     goods,
@@ -2099,6 +2145,10 @@ function elevSVG(f) {
       : '');
   const g = (i, w, x) =>
     `<g class="it ${two && isCab(i) ? 'tone' : ''} ${isSel(i.id) ? 'sel' : ''}" data-id="${i.id}" style="cursor:pointer" transform="translate(${u(i) - w / 2} ${H - i.z - i.h})">${two && isCab(i) ? `<g ${tone(i)}>${x}</g>` : x}</g>`;
+  if (P.style.splash === B.STRIP)
+    for (const q of splash())
+      if (q.key === f.key)
+        a += `<rect class="st strip" x="${q.a}" y="${H - q.y1}" width="${q.b - q.a}" height="${q.y1 - q.y0}"/>`;
   const ops = opensOn(f);
   for (const i of ops) {
     o += g(i, i.w, frontSVG(i));
@@ -2186,6 +2236,7 @@ export const K = {
   fronts,
   layerOf,
   counterPoly,
+  splash,
   toWorld,
   box,
   touches,
@@ -2971,12 +3022,18 @@ function wallProps() {
 }
 /* The door styles in the price list, by name */
 const doorNames = (c) => c.styles.map(doorName).join(', ');
+/* What the countertop and tile lines say in the price list, the quote and the file for Excel */
+const counterText = (c) => c.sqft.toFixed(1) + ' sq ft' + (c.low ? ', with 4" backsplash' : ''),
+  /* a photo that is gone is drawn as plain tile */
+  tileText = (c) =>
+    `${styleOf('splash')[0] === 'none' ? 'Tile' : pair(styleOf('splash')[1])} backsplash, ${c.tileSqft.toFixed(1)} sq ft`;
 function rowsHTML(c, pub) {
   /* a column for the door style, only when there is something to tell apart */
   const two = c.styles.length > 1,
     gap = two ? '<td></td>' : '';
   return `<table><thead><tr><th>${L('No', 'No')}</th><th>${L('Kod', 'Code')}</th><th>${L('Açıklama', 'Description')}</th>${two ? '<th>Door style</th>' : ''}<th>${L('Ölçü (G×Y×D)', 'Size (W×H×D)')}</th><th class="num">${L('Adet', 'Qty')}</th>${pub ? '' : `<th class="num">${L('Liste', 'List')}</th>`}<th class="num">${L('Birim', 'Unit')}</th><th class="num">${L('Toplam', 'Total')}</th>${pub ? '' : '<th></th>'}</tr></thead><tbody>${c.rows.map((r) => `<tr><td class="mut">${r.nums.join(', ')}</td><td><b>${esc(r.code)}</b></td><td>${esc(nm(r))}${r.note ? `<br><small class="mut">${esc(r.note)}</small>` : ''}</td>${two ? `<td>${r.style ? esc(doorName(r.style)) : ''}</td>` : ''}<td>${r.size ? r.size.map(fmt).join(' × ') : ''}</td><td class="num">${r.qty}</td>${pub ? '' : `<td class="num">${r.list == null ? '' : usd(r.list)}</td>`}<td class="num">${r.unit == null ? (pub || !hasPrices(activeCat()) ? '' : `<span style="color:var(--red)">no price</span>`) : usd(r.unit)}</td><td class="num">${r.unit == null ? '' : usd(r.total)}</td>${pub ? '' : `<td>${r.key.startsWith('x|') ? `<button class="bare dan" data-act="unextra" data-v="${esc(r.code)}" aria-label="${L('Çıkar', 'Remove')}">✕</button>` : ''}</td>`}</tr>`).join('')}
- ${c.sqft && (!pub || P.price.counter) ? `<tr><td></td><td><b>${L('TEZGÂH', 'COUNTER')}</b></td><td>${esc(pair(styleOf('counter')[1]))}, ${c.sqft.toFixed(1)} sq ft</td>${gap}<td></td><td class="num">1</td>${pub ? '' : '<td></td>'}<td class="num">${usd(P.price.counter)}/sq ft</td><td class="num">${usd(c.counter)}</td>${pub ? '' : '<td></td>'}</tr>` : ''}
+ ${c.sqft && (!pub || P.price.counter) ? `<tr><td></td><td><b>${L('TEZGÂH', 'COUNTER')}</b></td><td>${esc(pair(styleOf('counter')[1]))}, ${counterText(c)}</td>${gap}<td></td><td class="num">1</td>${pub ? '' : '<td></td>'}<td class="num">${usd(P.price.counter)}/sq ft</td><td class="num">${usd(c.counter)}</td>${pub ? '' : '<td></td>'}</tr>` : ''}
+ ${c.tileSqft && (!pub || P.price.splash) ? `<tr><td></td><td><b>TILE</b></td><td>${esc(tileText(c))}</td>${gap}<td></td><td class="num">1</td>${pub ? '' : '<td></td>'}<td class="num">${usd(P.price.splash || 0)}/sq ft</td><td class="num">${usd(c.tile)}</td>${pub ? '' : '<td></td>'}</tr>` : ''}
  ${c.apps
    .filter((a) => a.price)
    .map(
@@ -2995,7 +3052,7 @@ function listHTML() {
  <p style="margin:0 0 12px">Door style: <b>${esc(doorNames(c))}</b>${cat.items.some((i) => i.asm) ? `, <b>${P.opts.asm ? 'assembled' : 'flat pack'}</b>` : ''}</p>
  ${!hasPrices(cat) ? `<div class="note" style="margin-bottom:14px">No prices loaded yet, so this list shows codes, sizes and quantities only. LineCraft shows prices to partners after login. Paste your price list on the Catalog tab and it fills in here.</div>` : c.missing ? `<div class="warn">${c.missing} items have no price for ${esc(doorNames(c))}. The total is incomplete.</div>` : ''}
  <div class="sheet">${rowsHTML(c)}</div><div class="two"><div class="sheet"><h3>${L('Müşteri ve firma', 'Customer and company')}</h3><div class="f"><span>${L('Müşteri', 'Customer')}</span><input data-set="customer" value="${esc(P.customer)}"><span>${L('Adres', 'Address')}</span><input data-set="address" value="${esc(P.address)}"><span>${L('Firma adın', 'Your company')}</span><input data-sset="company" value="${esc(S.company)}"><span>${L('Telefonun', 'Your phone')}</span><input data-sset="phone" value="${esc(S.phone)}"></div>
- <h3 style="margin-top:20px">${L('Fiyat ayarları', 'Pricing')}</h3>${cat.items.some((i) => i.asm) ? `<label class="row" style="margin-bottom:10px"><input type="checkbox" data-set="opts.asm" data-k="bool" ${P.opts.asm ? 'checked' : ''}>Order cabinets assembled (adds $25 or $50 each)</label>` : ''}<div class="f">${numf(L('Alış çarpanı', 'Cost multiplier'), 'price.mult', p.mult)}${numf('Style upcharge %', 'price.styleUp', p.styleUp)}${numf(L('Kâr %', 'Markup %'), 'price.markup', p.markup)}${numf(L('Vergi %', 'Tax %'), 'price.tax', p.tax)}${numf(L('Tezgâh $/sq ft', 'Counter $/sq ft'), 'price.counter', p.counter)}${numf(L('Teslimat $', 'Delivery $'), 'price.delivery', p.delivery)}${numf(L('Montaj $', 'Installation $'), 'price.install', p.install)}</div>
+ <h3 style="margin-top:20px">${L('Fiyat ayarları', 'Pricing')}</h3>${cat.items.some((i) => i.asm) ? `<label class="row" style="margin-bottom:10px"><input type="checkbox" data-set="opts.asm" data-k="bool" ${P.opts.asm ? 'checked' : ''}>Order cabinets assembled (adds $25 or $50 each)</label>` : ''}<div class="f">${numf(L('Alış çarpanı', 'Cost multiplier'), 'price.mult', p.mult)}${numf('Style upcharge %', 'price.styleUp', p.styleUp)}${numf(L('Kâr %', 'Markup %'), 'price.markup', p.markup)}${numf(L('Vergi %', 'Tax %'), 'price.tax', p.tax)}${numf(L('Tezgâh $/sq ft', 'Counter $/sq ft'), 'price.counter', p.counter)}${numf('Backsplash tile $/sq ft', 'price.splash', p.splash || 0)}${numf(L('Teslimat $', 'Delivery $'), 'price.delivery', p.delivery)}${numf(L('Montaj $', 'Installation $'), 'price.install', p.install)}</div>
  <p class="mut" style="font-size:12.5px;margin:10px 0 0">${L('Alış çarpanı: liste fiyatının yüzde kaçını ödediğin. Yarı fiyata alıyorsan 0.5 yaz. Vergi, teslimat ve montaja uygulanmaz.', 'Cost multiplier: what you pay relative to list. At half price, enter 0.5. Tax is not applied to delivery or installation.')}${cat.id === 'linecraft' ? ' LineCraft prices here are already your partner prices, so keep it at 1.' : ''}</p></div>
  <div class="sheet">${totHTML(c)}<div style="border-top:1px solid var(--line);margin-top:12px;padding-top:10px" class="mut"><small>${L('Sadece sen görürsün, teklifte çıkmaz', 'Only you see this; not on the quote')}</small><table class="tot"><tr><td>${L('Kabinet alış maliyeti', 'Cabinet cost')}</td><td class="num">${usd(c.cost)}</td></tr><tr><td>${L('Kabinet kârı', 'Cabinet profit')}</td><td class="num">${usd(c.cab - c.cost)}</td></tr></table></div></div></div>${c.rows.length ? `<div class="two">${compareHTML()}${orderHTML()}</div>` : ''}</div>`;
 }
@@ -4359,7 +4416,7 @@ const ACT = {
               [
                 '',
                 L('TEZGÂH', 'COUNTER'),
-                c.sqft.toFixed(1) + ' sq ft',
+                counterText(c),
                 ...door(''),
                 '',
                 '',
@@ -4370,6 +4427,9 @@ const ACT = {
                 '',
               ],
             ]
+          : []),
+        ...(c.tileSqft
+          ? [['', 'TILE', tileText(c), ...door(''), '', '', '', 1, '', c.tile.toFixed(2), '']]
           : []),
         ...c.apps
           .filter((a) => a.price)
