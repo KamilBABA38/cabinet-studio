@@ -17,6 +17,7 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 - [x] LineCraft catalog with partner prices per door style, price import, catalog editor
 - [x] Corner cabinets, fillers, panels, automatic toe kick and crown, simple automatic countertops
 - [x] Wall elevations, 3D view, photo render with daylight and evening light, decor
+- [x] Own photo engine: believable daylight and materials, detailed appliances, seconds instead of minutes
 - [x] Markup, tax, delivery, installation, printed quote / PDF, Excel list
 - [x] Autosave in the browser, projects saved to files, all projects backed up in one file
 - [x] Tools grouped in tabs: Home, Room layout, Items, Surfaces, Annotations, Presentation
@@ -50,6 +51,7 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 
 - [x] Overhang and thickness, separate pieces of any size, material per cabinet or piece
 - [x] Countertop, tile and floor from the user's own photo
+- [x] The user's own picture outside the windows, in 3D, photos and the quote
 - [x] Click a countertop and drag its sides, or type its size
 - [x] Crown, light rail, toe kick, base and other moldings placed in the design, edited per run
 - [x] Trays, trash bins and glass racks placed in cabinets
@@ -117,5 +119,5 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 
 - **Catalog content.** Each manufacturer's catalog and prices need that manufacturer's agreement and
   constant upkeep.
-- **Speed on office computers.** The photo render needs a good graphics card. Measure on a typical
-  office computer before adding heavier rendering.
+- **Speed on office computers.** Photos adapt to the graphics card, but were measured only on a strong
+  one. Measure on a typical office computer before adding heavier rendering.

@@ -1,6 +1,14 @@
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
-import { expect, fakeRenders, finishRender, servePhotos, test } from './fixtures';
+import {
+  expect,
+  fakeRenders,
+  finishRender,
+  PHOTO_TIME,
+  servePhotos,
+  smallPhotos,
+  test,
+} from './fixtures';
 
 /** The rules the Windows app sends with its page, so a blocked feature fails here first. */
 async function contentSecurityPolicy(): Promise<string> {
@@ -55,6 +63,14 @@ test('the page works under the rules of the Windows app', async ({ page }) => {
   await page.getByRole('tab', { name: 'Presentation' }).click();
   await page.getByRole('button', { name: 'Print quote' }).click();
   await expect(page.locator('body')).toHaveAttribute('data-printed', '1600', { timeout: 20_000 });
+});
+
+test('a photo is finished under the rules of the Windows app', async ({ page }) => {
+  test.setTimeout(PHOTO_TIME * 1.2);
+  await smallPhotos(page);
+  await openApp(page);
+  await page.getByRole('button', { name: 'Render', exact: true }).click();
+  await expect(page.locator('#pts')).toContainText('Done', { timeout: PHOTO_TIME });
 });
 
 test('a saved render reaches the paper under the rules of the Windows app', async ({ page }) => {

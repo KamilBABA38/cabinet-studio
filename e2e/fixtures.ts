@@ -6,16 +6,36 @@ export const PIXEL = Buffer.from(
   'base64',
 );
 
-/** Answers every request for a photo texture without the internet. */
-export function servePhotos(page: Page) {
-  return page.route('https://dl.polyhaven.org/**', (route) =>
-    route.fulfill({
-      contentType: 'image/png',
+/** A grey sky of one point, in the file format of the real one. */
+const SKY = Buffer.concat([
+  Buffer.from('#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n'),
+  Buffer.from([128, 128, 128, 128]),
+]);
+
+/** Answers every request for a photo texture, the sky or the noise filter without the internet. */
+export async function servePhotos(page: Page) {
+  await page.route('https://dl.polyhaven.org/**', (route) => {
+    const sky = route.request().url().endsWith('.hdr');
+    return route.fulfill({
+      contentType: sky ? 'application/octet-stream' : 'image/png',
       headers: { 'access-control-allow-origin': '*' },
-      body: PIXEL,
-    }),
-  );
+      body: sky ? SKY : PIXEL,
+    });
+  });
+  // Nothing in the file: the photo is then made without the noise filter.
+  await page.route('https://cdn.jsdelivr.net/**', (route) => route.fulfill({ body: '' }));
 }
+
+/** Makes every photo very small, so that a computer without a graphics card can finish it. */
+export async function smallPhotos(page: Page, view = 'best') {
+  await page.addInitScript((view) => {
+    const plan = { w: 320, h: 180, least: 4, most: 8, error: 0.05, looks: [], budget: 20 };
+    localStorage.setItem('kd.render', JSON.stringify({ q: 'fast', plan, view }));
+  }, view);
+}
+
+/** Without a graphics card the shader of the older engine alone can take a minute. */
+export const PHOTO_TIME = 240_000;
 
 /**
  * Replaces the photo render, which takes minutes without a graphics card, by a striped picture. Call

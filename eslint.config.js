@@ -33,6 +33,11 @@ export default defineConfig(
     languageOptions: { globals: globals.node },
   },
   {
+    // Runs in Node.js and hands functions to the page it measures.
+    files: ['apps/designer/bench/**/*.mjs'],
+    languageOptions: { globals: { ...globals.node, ...globals.browser } },
+  },
+  {
     files: ['**/*.cjs'],
     languageOptions: { globals: { module: 'writable' } },
   },

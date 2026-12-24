@@ -1,6 +1,15 @@
 import { readFile } from 'node:fs/promises';
 import type { Locator, Page } from '@playwright/test';
-import { expect, fakeRenders, finishRender, PIXEL, servePhotos, test } from './fixtures';
+import {
+  expect,
+  fakeRenders,
+  finishRender,
+  PHOTO_TIME,
+  PIXEL,
+  servePhotos,
+  smallPhotos,
+  test,
+} from './fixtures';
 
 test.beforeEach(async ({ page }) => {
   await servePhotos(page);
@@ -1383,25 +1392,218 @@ test('dark mode is remembered', async ({ page }) => {
 test('a photo render starts in an angled room', async ({ page }) => {
   test.slow(); // GitHub's computers have no graphics card.
   // Without the downloads the render still has to work, with plain light and no noise filter.
-  await page.route('https://dl.polyhaven.org/**/*.hdr', (route) =>
-    route.fulfill({
-      headers: { 'access-control-allow-origin': '*' },
-      body: Buffer.concat([
-        Buffer.from('#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n'),
-        Buffer.from([128, 128, 128, 128]),
-      ]),
-    }),
-  );
-  await page.route('https://cdn.jsdelivr.net/**', (route) => route.fulfill({ body: '' }));
   await drawAngledRoom(page);
   await placeCabinet(page, 'B24');
   await page.getByRole('button', { name: 'Add window' }).click();
   await clickPlan(page, 40, 1);
-  await page.getByRole('button', { name: 'Render' }).click();
+  await page.getByRole('button', { name: 'Render', exact: true }).click();
   // Shown once the whole scene is built. Preparing the graphics card after that can take a minute.
   await expect(page.locator('#pts')).toContainText(/Setting up the lights|Calculating light/, {
     timeout: 60_000,
   });
+});
+
+/** Width, height and the lightest and darkest of a grid of points in a saved picture. */
+async function look(page: Page, png: Buffer) {
+  return page.evaluate(
+    async (src) => {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 16;
+      const g = canvas.getContext('2d');
+      if (!g) throw new Error('no canvas');
+      g.drawImage(img, 0, 0, 16, 16);
+      const d = [...g.getImageData(0, 0, 16, 16).data].filter((_, i) => i % 4 === 1);
+      return { w: img.width, h: img.height, light: Math.max(...d), dark: Math.min(...d) };
+    },
+    `data:image/png;base64,${png.toString('base64')}`,
+  );
+}
+
+for (const engine of ['the engine of this computer', 'no WebGPU']) {
+  test(`a photo is finished and saved, with ${engine}`, async ({ page }) => {
+    test.setTimeout(PHOTO_TIME * 1.2);
+    await smallPhotos(page);
+    if (engine === 'no WebGPU')
+      await page.addInitScript(() => {
+        Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined });
+      });
+    await page.reload();
+    await openView(page, 'Price list');
+    const prices = await page.locator('#main').innerText();
+    const saved = () => page.evaluate(() => localStorage.getItem('kd.projects'));
+    await openView(page, 'Plan');
+    const before = await saved();
+
+    await page.getByRole('button', { name: 'Render', exact: true }).click();
+    await expect(page.locator('#pts')).toContainText('Done', { timeout: PHOTO_TIME });
+    const download = page.waitForEvent('download');
+    await page.locator('#modal').getByRole('button', { name: 'Download picture' }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe('Sample kitchen-render.png');
+    const photo = await look(page, await readFile(await file.path()));
+    expect([photo.w, photo.h]).toEqual([320, 180]);
+    expect(photo.light).toBeGreaterThan(120);
+    expect(photo.light - photo.dark).toBeGreaterThan(60);
+
+    // The bowl, the plants and the lamps are only in the picture.
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    expect(await saved()).toBe(before);
+    await openView(page, 'Price list');
+    expect(await page.locator('#main').innerText()).toBe(prices);
+  });
+}
+
+/** How many points of a picture are pink, a colour that no kitchen has by itself. */
+async function pink(page: Page, png: Buffer) {
+  return page.evaluate(
+    async (src) => {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      const canvas = document.createElement('canvas');
+      [canvas.width, canvas.height] = [img.width, img.height];
+      const g = canvas.getContext('2d');
+      if (!g) throw new Error('no canvas');
+      g.drawImage(img, 0, 0);
+      const d = g.getImageData(0, 0, img.width, img.height).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const [r = 0, green = 0, b = 0] = d.subarray(i, i + 3);
+        if (Math.min(r, b) > green + 70) n += 1;
+      }
+      return n;
+    },
+    `data:image/png;base64,${png.toString('base64')}`,
+  );
+}
+
+test('a picture of the user stands outside the window, also from a file', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(PHOTO_TIME * 1.5);
+  await smallPhotos(page, 'mine');
+  await page.reload();
+  await newProject(page);
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await page.getByRole('button', { name: 'Add window' }).click();
+  await clickPlan(page, 50, 1);
+  await placeAt(page, 'B24', 100, 5);
+  await page.keyboard.press('Escape');
+  await clickPlan(page, 50, -2);
+  const picture = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = [600, 400];
+    const g = canvas.getContext('2d');
+    if (!g) throw new Error('no canvas');
+    g.fillStyle = '#e020e0';
+    g.fillRect(0, 0, 600, 400);
+    return canvas.toDataURL('image/png').split(',')[1] ?? '';
+  });
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Choose picture' }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: 'my garden.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(picture, 'base64'),
+  });
+  const preview = page.getByRole('img', { name: 'my garden' });
+  await expect(preview).toBeVisible();
+  const chosen = () =>
+    page.evaluate(() => {
+      const all = JSON.parse(localStorage.getItem('kd.projects') ?? '{}') as Record<
+        string,
+        { opts: { outside?: object }; items: { type: string; out?: object }[] }
+      >;
+      const project = all[JSON.parse(localStorage.getItem('kd.last') ?? '""') as string];
+      return {
+        all: project?.opts.outside,
+        one: project?.items.find(({ type }) => type === 'window')?.out,
+      };
+    });
+  const first = { pic: expect.stringMatching(/^u:\w+$/) as unknown, x: 0, y: 0, k: 1 };
+  expect(await chosen()).toEqual({ all: first });
+
+  // It can be moved, belong to this window alone, and all of that can be undone.
+  await page.getByLabel('Picture: size').fill('1.5');
+  await expect.poll(chosen).toEqual({ all: { ...first, k: 1.5 } });
+  await page.getByLabel('Use picture for').selectOption('one');
+  await expect.poll(chosen).toEqual({ all: { ...first, k: 1.5 }, one: { ...first, k: 1.5 } });
+  await page.keyboard.press('Control+z');
+  await expect.poll(chosen).toEqual({ all: { ...first, k: 1.5 } });
+
+  await page.getByRole('tab', { name: 'Home' }).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save file' }).click();
+  const file = await (await download).path();
+  const saved = JSON.parse(await readFile(file, 'utf8')) as {
+    materials: { name: string }[];
+    project: object;
+  };
+  expect(saved.materials.map((m) => m.name)).toEqual(['my garden']);
+  expect(JSON.stringify(saved.project)).not.toContain('data:image');
+
+  const inside = async (where: Page) => {
+    await openView(where, '3D');
+    await expect(where.locator('#gl canvas')).toBeVisible();
+    await where.getByRole('button', { name: 'Inside' }).click();
+  };
+  const seen = async (where: Page) => pink(where, await where.locator('#gl canvas').screenshot());
+  await inside(page);
+  await expect.poll(() => seen(page)).toBeGreaterThan(200);
+  await page.getByRole('button', { name: 'Render', exact: true }).click();
+  await expect(page.locator('#pts')).toContainText('Done', { timeout: PHOTO_TIME });
+  const photo = page.waitForEvent('download');
+  await page.locator('#modal').getByRole('button', { name: 'Download picture' }).click();
+  expect(await pink(page, await readFile(await (await photo).path()))).toBeGreaterThan(50);
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+
+  await openView(page, 'Plan');
+  await clickPlan(page, 50, -2);
+  await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(preview).toHaveCount(0);
+  expect(await chosen()).toEqual({});
+  await inside(page);
+  await expect.poll(() => seen(page)).toBe(0);
+
+  // Another computer, which does not have the picture yet.
+  const other = await browser.newContext();
+  const there = await other.newPage();
+  await servePhotos(there);
+  await there.goto(page.url());
+  const open = there.waitForEvent('filechooser');
+  await there.getByRole('button', { name: 'Open file' }).click();
+  await (await open).setFiles(file);
+  await inside(there);
+  await expect.poll(() => seen(there)).toBeGreaterThan(200);
+  await other.close();
+});
+
+test('a photo can be stopped and started again', async ({ page }) => {
+  test.setTimeout(PHOTO_TIME * 1.2);
+  await smallPhotos(page);
+  await page.reload();
+  await page.getByRole('button', { name: 'Render', exact: true }).click();
+  await expect(page.locator('#pts')).not.toBeEmpty();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.locator('#pt')).toHaveCount(0);
+  // The 3D view still answers.
+  const canvas = page.locator('#gl canvas');
+  const overview = await canvas.screenshot();
+  await page.getByRole('button', { name: 'Inside' }).click();
+  await expect(async () => {
+    expect((await canvas.screenshot()).equals(overview)).toBe(false);
+  }).toPass();
+
+  await page.getByRole('button', { name: 'Render', exact: true }).click();
+  // Another choice starts the photo anew.
+  await page.getByLabel('Light').selectOption('night');
+  await expect(page.locator('#pts')).toContainText('Done', { timeout: PHOTO_TIME });
 });
 
 test('elevations and the 3D view draw the kitchen', async ({ page }) => {

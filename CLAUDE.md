@@ -16,6 +16,9 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
 
 - `src/core.js`: data, geometry, prices, 2D drawing, interface. `src/view3d.js`: 3D and photo render.
   `src/linecraft.js`: LineCraft catalog.
+- `src/photo/`: the photo engine on WebGPU and what is only in photos: detailed appliances, small
+  objects ([decision 8](docs/decisions/0008-own-photo-engine.md)). `three-gpu-pathtracer` is only the
+  fallback. `bench/render.mjs` measures photos and saves pictures of made-up kitchens.
 - The designer's interface is English. The owner sells in the USA and only uses LineCraft Cabinetry.
 - `apps/designer/private/` holds confidential partner prices and customer projects. The owner wants the
   prices (`linecraft-prices.txt`) in Git and in the Windows app, so the GitHub repository must stay

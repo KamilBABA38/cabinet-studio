@@ -3,8 +3,16 @@ import * as SPL from './backsplash.js';
 import { K } from './core.js';
 import * as GEO from './geometry.js';
 import { loadImage, pattern, repeat } from './materials.js';
+import * as OUT from './outside.js';
 import * as MOL from './moldings.js';
+import { fbm, noise } from './noise.js';
 import { cameraOf, pictureFov } from './views.js';
+import * as EXTRA from './photo/extras.js';
+import * as FIT from './photo/fittings.js';
+import { KEY, meter } from './photo/develop.js';
+import { disc, rect, sunlight } from './photo/lights.js';
+import { QUALITY } from './photo/plan.js';
+import { collect } from './photo/scene.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 const V = THREEv();
@@ -32,7 +40,8 @@ function THREEv() {
     const c = document.createElement('canvas');
     c.width = w;
     c.height = h;
-    f(c.getContext('2d'), w, h);
+    /* kept in normal memory: the browser empties the others when the graphics card is lost */
+    f(c.getContext('2d', { willReadFrequently: true }), w, h);
     const t = new T.CanvasTexture(c);
     t.wrapS = t.wrapT = T.RepeatWrapping;
     t.colorSpace = T.SRGBColorSpace;
@@ -257,47 +266,6 @@ function THREEv() {
       return t;
     });
   }
-  /* tileable noise, about -1..1 */
-  function noise(per, sd) {
-    let q = sd * 7919 + 13;
-    const r = () => (q = (q * 16807) % 2147483647) / 2147483647,
-      G = Array.from({ length: per * per }, () => {
-        const a = r() * 6.2832;
-        return [Math.cos(a), Math.sin(a)];
-      }),
-      f = (t) => t * t * t * (t * (t * 6 - 15) + 10);
-    return (x, y) => {
-      x *= per;
-      y *= per;
-      const i = Math.floor(x),
-        j = Math.floor(y),
-        u = x - i,
-        v = y - j,
-        g = (a, b) => {
-          const e = G[((((j + b) % per) + per) % per) * per + ((((i + a) % per) + per) % per)];
-          return e[0] * (u - a) + e[1] * (v - b);
-        },
-        s = f(u),
-        t = f(v),
-        a = g(0, 0),
-        b = g(1, 0),
-        c = g(0, 1),
-        d = g(1, 1);
-      return 1.5 * (a + (b - a) * s + (c - a) * t + (a - b - c + d) * s * t);
-    };
-  }
-  const fbm = (p, o, sd) => {
-    const N = Array.from({ length: o }, (_, i) => noise(p << i, sd + i * 31));
-    return (x, y) => {
-      let v = 0,
-        a = 0.55;
-      for (const n of N) {
-        v += a * n(x, y);
-        a *= 0.5;
-      }
-      return v;
-    };
-  };
   const px = (n, f) =>
     cv(n, n, (g, w) => {
       const d = g.createImageData(w, w),
@@ -334,8 +302,11 @@ function THREEv() {
             s = u + v,
             n = A(s * 0.5 + u * 0.5 + 0.42 * a, v + 0.42 * b),
             m = B(u + 0.2 * b, v + 0.2 * a),
-            big = Math.pow(1 - Math.min(1, Math.abs(n) * 4.5), 5) * ss(-0.35, 0.35, Q(u, v)),
-            fine = Math.pow(1 - Math.min(1, Math.abs(m) * 9), 4) * 0.42 * ss(-0.1, 0.5, -Q(v, u)),
+            p = 1 - Math.min(1, Math.abs(n) * 4.5),
+            q = 1 - Math.min(1, Math.abs(m) * 9),
+            /* most of the stone has no vein */
+            big = p && Math.pow(p, 5) * ss(-0.35, 0.35, Q(u, v)),
+            fine = q && Math.pow(q, 4) * 0.42 * ss(-0.1, 0.5, -Q(v, u)),
             cl = ss(-0.15, 0.7, C(u, v)) * 0.16,
             k = Math.min(1, big * 0.8 + fine + cl),
             w = big * 0.25;
@@ -402,7 +373,7 @@ function THREEv() {
         map: px(n, (u, v, o) => {
           const [t, x, y] = at(u, v),
             k = ss(gr * 0.4, gr * 0.62, Math.min(x, y)),
-            l = 1 + t[2] + W(u, v) * vary * 0.5;
+            l = 1 + t[2] + (k && W(u, v) * vary * 0.5);
           for (let i = 0; i < 3; i++) o[i] = c[i] + (b[i] * l - c[i]) * k;
         }),
         normalMap: raw(
@@ -489,6 +460,37 @@ function THREEv() {
     });
     return M({ map, roughness: rough }, repeat(m));
   }
+  /* The user's picture outside a window. It is as bright as it is, whatever the light in the room. */
+  function viewMat(pic) {
+    const v = pic && K.MATS.get(pic.slice(2));
+    if (v?.kind !== 'view') return null;
+    return memo('view' + v.id, () => {
+      const t = cv(8, 8, (g, w, h) => {
+          g.fillStyle = '#dfe9ee';
+          g.fillRect(0, 0, w, h);
+        }),
+        m = new T.MeshBasicMaterial({ map: t, toneMapped: false }),
+        p = loadImage(v.src)
+          .then((img) => {
+            /* kept in normal memory, so that it survives a lost graphics card */
+            const c = document.createElement('canvas');
+            c.width = img.naturalWidth;
+            c.height = img.naturalHeight;
+            c.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0);
+            t.dispose();
+            t.image = c;
+            t.needsUpdate = true;
+            if (root) draw();
+          })
+          .catch(() => {})
+          .finally(() => pend.delete(p));
+      t.wrapS = t.wrapT = T.MirroredRepeatWrapping;
+      m.userData.photo = { view: OUT.DEPTH };
+      m.userData.ratio = v.ratio;
+      pend.add(p);
+      return m;
+    });
+  }
   /* countertop material of one cabinet, when it differs from the rest of the kitchen */
   function cntOf(i) {
     if (!i.cmat || i.cmat === K.P.style.counter) return mats.cnt;
@@ -538,6 +540,11 @@ function THREEv() {
     granite: () => M({ map: memo('granite', TX.granite), roughness: 0.1 }, [16, 16]),
     butcher: () => M({ map: memo('butcher', TX.butcher), roughness: 0.4 }, [24, 24]),
   };
+  function glowing(c, k) {
+    const m = new T.MeshStandardMaterial({ color: '#000', emissive: c, emissiveIntensity: k });
+    m.userData.photo = { light: -1 };
+    return m;
+  }
   function buildMats() {
     const st = K.P.style,
       k = JSON.stringify([st, K.matRev]);
@@ -648,6 +655,10 @@ function THREEv() {
       dark: M({ color: '#0b0c0e', roughness: 0.06 }, 0, 0.1),
       trim: M({ color: '#f3f2ee', roughness: 0.38 }, 0, 0.12),
       por: M({ color: '#f5f5f3', roughness: 0.05 }, 0, 0.3),
+      iron: M({ color: '#17181a', roughness: 0.52 }, 0, 0.07),
+      body: M({ color: '#4c4e51', roughness: 0.45, metalness: 0.5 }, 0, 0.1),
+      knob: M({ color: '#b9bbbd', metalness: 1, roughness: 0.32 }),
+      lamp: glowing('#fff1dc', 9),
       gls: M({ color: '#dfe9ec', roughness: 0.03, transparent: true, opacity: 0.12 }, 0, 0),
       ceil: new T.MeshStandardMaterial({
         color: '#ffffff',
@@ -664,7 +675,7 @@ function THREEv() {
     const rr = Math.min(m.userData.r ?? 0.05, Math.min(w, h, d) * 0.3),
       q =
         rr > 0.015
-          ? new RoundedBoxGeometry(w, h, d, 1, rr)
+          ? new RoundedBoxGeometry(w, h, d, fine ? 2 : 1, rr)
           : new T.BoxGeometry(w, h, d).toNonIndexed(),
       s = m.userData.s || [48, 48],
       a = rand(),
@@ -950,6 +961,13 @@ function THREEv() {
     g.add(e);
     return e;
   }
+  /* Appliances as a photo shows them */
+  const FINE = {
+    range: FIT.range,
+    dish: FIT.dishwasher,
+    fridge: FIT.fridge,
+    hood: FIT.hood,
+  };
   /* ----- Dolap ve cihazlar (yerel: arka -d/2, ön +d/2) ----- */
   function item(i) {
     const g = new T.Group(),
@@ -968,6 +986,10 @@ function THREEv() {
       g.add(f);
       return f;
     };
+    if (fine && FINE[t]) {
+      FINE[t](g, { bx, cyl, mats }, w, h, d);
+      return g;
+    }
     if (t === 'range') {
       bx(g, mats.steel, w - 0.2, h - 4, d - 1.5, 0, (h - 4) / 2 + 3, -0.75);
       bx(g, mats.dark, w - 1, 3, d - 5, 0, 1.5, -2);
@@ -1336,6 +1358,19 @@ function THREEv() {
   }
   /* Sink bowl and faucet, in a group whose +z points to the front */
   function bowl(g, a, z0, z1, y, D, mt, tap) {
+    if (fine) {
+      const kit = { bx, cyl, mats };
+      FIT.sink(g, kit, mt, -a, a, z0, z1, y, D, mt === mats.por ? 2.4 : 0.9);
+      FIT.faucet(
+        g,
+        kit,
+        K.P.style.handle === 'none' ? mats.steel : mats.hnd,
+        y + K.topThick(),
+        z0 - 2,
+        tap || 1,
+      );
+      return;
+    }
     const zc = (z0 + z1) / 2;
     bx(g, mt, 2 * a, 0.2, z1 - z0, 0, y - D, zc);
     for (const q of [-1, 1]) bx(g, mt, 0.2, D, z1 - z0, q * (a + 0.1), y - D / 2, zc);
@@ -1386,12 +1421,14 @@ function THREEv() {
         a = van ? 8.5 : Math.min(i.w - 6, 30) / 2,
         z0 = -d + (van ? 5 : 4.5),
         z1 = d - (van ? 4 : 3);
-      hole = [
-        [-a, z0],
-        [a, z0],
-        [a, z1],
-        [-a, z1],
-      ];
+      hole = fine
+        ? FIT.rounded(-a, a, z0, z1, van ? 2.4 : 0.9)
+        : [
+            [-a, z0],
+            [a, z0],
+            [a, z1],
+            [-a, z1],
+          ];
       bowl(g, a, z0, z1, y, van ? 5.5 : 9, van ? mats.por : mats.steel, van ? 0.55 : 1);
     }
     if (t === 'farmsink') {
@@ -1472,6 +1509,42 @@ function THREEv() {
       );
     });
   }
+  /* The picture outside, on a pane at the back of the opening. For the 3D view and the older photo
+     engine aim() moves it for the camera; the newer engine does so itself for every ray. */
+  function view(g, f, o, ops) {
+    const m = viewMat(OUT.outsideOf(o.i, K.P.opts)?.pic);
+    if (!m) return;
+    const q = new T.Mesh(new T.PlaneGeometry(o.b - o.a, o.y1 - o.y0), m);
+    q.position.set(o.u, (o.y0 + o.y1) / 2, Math.min(0.05 - f.t, -4.35));
+    q.userData.view = {
+      f,
+      o,
+      r: OUT.standing(o, ops, K.P.opts, m.userData.ratio),
+    };
+    g.add(q);
+    look(q);
+    if (!fine) panes.push(q);
+  }
+  function look(q, c) {
+    const { f, o, r } = q.userData.view,
+      uv = q.geometry.attributes.uv,
+      p = c?.position,
+      eye = p && {
+        s: GEO.along(f, p.x, p.z) - f.len / 2,
+        z: p.y,
+        d: GEO.off(f, p.x, p.z) - q.position.z,
+      };
+    [
+      [o.a, o.y1],
+      [o.b, o.y1],
+      [o.a, o.y0],
+      [o.b, o.y0],
+    ].forEach(([s, z], n) => uv.setXY(n, ...OUT.seen(r, s, z, eye)));
+    uv.needsUpdate = true;
+  }
+  const aim = (c) => {
+    for (const q of panes) look(q, c);
+  };
   const onFace = (f, x, y) => {
     const s = GEO.along(f, x, y);
     return s > 0 && s < f.len;
@@ -1550,6 +1623,7 @@ function THREEv() {
       bx(g, m, k, h + k, 0.8, o.a - k / 2, yc + k / 2, 0.4);
       bx(g, m, k, h + k, 0.8, o.b + k / 2, yc + k / 2, 0.4);
       bx(g, m, w, k, 0.8, o.u, o.y1 + k / 2, 0.4);
+      if (o.i.type === 'window' && body && !f.wall) view(g, f, o, ops);
       if (o.i.type === 'opening') {
         /* lining of the opening */
         if (body)
@@ -1562,6 +1636,10 @@ function THREEv() {
       } else if (o.i.type === 'window') {
         bx(g, m, w + 2 * k + 1, 1.2, 1.8, o.u, o.y0 - 0.6, 0.9);
         if (!body) continue;
+        if (fine) {
+          FIT.sashes(g, { bx, mats }, o);
+          continue;
+        }
         const f = 1.6;
         bx(g, m, f, h, 2, o.a + f / 2, yc, -2.4);
         bx(g, m, f, h, 2, o.b - f / 2, yc, -2.4);
@@ -1740,7 +1818,9 @@ function THREEv() {
   let floors = [];
   /* the backsplash, and the outlines of 4" strips in the room */
   let splash = [],
-    strips = [];
+    strips = [],
+    /* pictures outside the windows of the 3D view */
+    panes = [];
   const bounds = () => {
     const R = K.P.room,
       X = [0, R.w, ...floors.flat().map((q) => q.x)],
@@ -1758,7 +1838,29 @@ function THREEv() {
     }
     root = new T.Group();
     scene.add(root);
+    assemble();
+    const R = K.P.room,
+      B = bounds(),
+      S = Math.max(B.x1 - B.x0, B.y1 - B.y0),
+      [cx, cy] = [(B.x0 + B.x1) / 2, (B.y0 + B.y1) / 2],
+      q = facing();
+    sun.target.position.set(cx, 20, cy);
+    sun.position.set(
+      cx + (q[0] * 0.55 + q[1] * 0.35) * S * 1.2,
+      R.h + S * 1.05,
+      cy + (q[1] * 0.55 - q[0] * 0.35) * S * 1.2,
+    );
+    const c = sun.shadow.camera;
+    c.left = c.bottom = -S;
+    c.right = c.top = S;
+    c.near = 1;
+    c.far = S * 5;
+    c.updateProjectionMatrix();
+  }
+  /* Walls, floor, ceiling and everything in the plan, into `root` */
+  function assemble() {
     walls = [];
+    if (!fine) panes = [];
     seed = 9;
     const R = K.P.room;
     F = K.faces().filter((f) => !f.open);
@@ -1807,22 +1909,24 @@ function THREEv() {
       }
     }
     for (const i of K.P.items) if (i.type === 'top') counter(i);
-    const B = bounds(),
-      S = Math.max(B.x1 - B.x0, B.y1 - B.y0),
-      [cx, cy] = [(B.x0 + B.x1) / 2, (B.y0 + B.y1) / 2],
-      q = facing();
-    sun.target.position.set(cx, 20, cy);
-    sun.position.set(
-      cx + (q[0] * 0.55 + q[1] * 0.35) * S * 1.2,
-      R.h + S * 1.05,
-      cy + (q[1] * 0.55 - q[0] * 0.35) * S * 1.2,
-    );
-    const c = sun.shadow.camera;
-    c.left = c.bottom = -S;
-    c.right = c.top = S;
-    c.near = 1;
-    c.far = S * 5;
-    c.updateProjectionMatrix();
+  }
+  /* The same kitchen with the details that only a photo shows. The 3D view never uses it. */
+  let fine = false,
+    closeUp = { key: '' };
+  function detailed() {
+    if (closeUp.key === built) return closeUp;
+    closeUp.root?.traverse((o) => o.geometry?.dispose());
+    const plain = [root, walls, ceil];
+    root = new T.Group();
+    fine = true;
+    try {
+      assemble();
+      closeUp = { key: built, root, walls, ceil };
+    } finally {
+      fine = false;
+      [root, walls, ceil] = plain;
+    }
+    return closeUp;
   }
   /* stands with its back against a wall */
   const backed = (i) => F.some((f) => GEO.sameRot(f.rot, i.rot) && K.touches(i, f));
@@ -1855,6 +1959,7 @@ function THREEv() {
       const { n, c, inner } = w.userData;
       w.visible = inner || within || (p.x - c[0]) * n[0] + (p.z - c[1]) * n[1] > -0.5;
     }
+    aim(c0);
     ceil.visible = p.y < R.h && (R.pts ? within : walls.every((w) => w.visible));
   }
   function draw() {
@@ -2049,26 +2154,43 @@ function THREEv() {
         at = (t, q = 0) => (I.long ? [I.cx + t, I.cy + q] : [I.cx + q, I.cy + t]);
       /* fruit bowl */
       const [bx0, by0] = at(L > 50 ? -L * 0.14 : 0),
-        bs = 2.3,
-        rim = 2.87 * bs;
-      jobs.push(put('wooden_bowl_02', bx0, I.top, by0, { s: bs }));
-      [
-        [2.6, 0.8, 0.5],
-        [-2.4, 1.2, 0.5],
-        [0.6, -2.6, 0.5],
-        [0, 0.3, 0.62],
-        [-1.6, -1.7, 0.98],
-        [1.7, -1.3, 1.02],
-        [0.2, 2.1, 1.04],
-        [0.1, 0, 1.42],
-      ].forEach(([a, b, h], k) =>
-        jobs.push(
-          put('lemon', bx0 + a, I.top + rim * h * 0.62 + 0.5, by0 + b, {
-            s: 0.95,
-            ry: k * 1.9,
-            rx: k * 0.7,
-          }),
-        ),
+        bs = 2.3;
+      jobs.push(
+        put('wooden_bowl_02', bx0, I.top, by0, { s: bs }).then(async (b) => {
+          if (!b || !(await get('lemon'))) return;
+          b.traverse(
+            (o) => o.material && (o.material.userData.photo = { color: [0.72, 0.8, 0.86] }),
+          );
+          /* let the lemons fall into the bowl one after the other */
+          b.updateMatrixWorld(true);
+          const rc = new T.Raycaster(),
+            down = new T.Vector3(0, -1, 0),
+            floor = (x, z) => {
+              rc.set(new T.Vector3(x, I.top + 30, z), down);
+              return rc.intersectObject(b, true)[0]?.point.y ?? -Infinity;
+            },
+            lies = [];
+          for (const [k, [a, c]] of [
+            [1.5, 0.7],
+            [-1.6, 0.8],
+            [0.2, -1.7],
+            [0.1, 0.4],
+            [-1.1, -0.6],
+            [1.2, -0.9],
+          ].entries()) {
+            const y = EXTRA.drop(bx0 + a, by0 + c, 1.12, floor, lies);
+            if (y === null) continue;
+            lies.push([bx0 + a, y, by0 + c, 1.12]);
+            const o = await put('lemon', bx0 + a, 0, by0 + c, {
+              s: 0.95,
+              ry: k * 1.9,
+              rx: k * 0.7,
+            });
+            /* a model stands on its own lowest point: move its middle to the ball */
+            const q = new T.Box3().setFromObject(o).getCenter(new T.Vector3());
+            o.position.set(2 * (bx0 + a) - q.x, y - q.y, 2 * (by0 + c) - q.z);
+          }
+        }),
       );
       if (L > 50) {
         const [vx, vy] = at(L * 0.2, 1);
@@ -2130,6 +2252,7 @@ function THREEv() {
           1e9,
         ),
       used = new Set();
+    const tap = K.P.style.handle === 'none' ? mats.steel : mats.hnd;
     const spot = (f, w) => {
         const a = spots
           .filter((i) => !used.has(i) && i.w >= w && !K.isCorner(i))
@@ -2160,22 +2283,51 @@ function THREEv() {
           c.position.y = 4.85;
         }),
       );
-      if (A.w >= 18) {
+      if (A.w >= 15) {
+        const [p, q] = loc(A, -A.w / 2 + 3.4, -A.d / 2 + 8.5),
+          s = EXTRA.spoons();
+        s.position.set(p, y, q);
+        g.add(s);
+      }
+      if (A.w >= 24) {
         const [c, d] = loc(A, A.w / 2 - 4.5, -A.d / 2 + 6.5);
         jobs.push(put('ceramic_vase_01', c, y, d, { s: 0.55 }));
       }
     }
     const B = spot((i) => near(i, ['sink', 'farmsink']), 12);
+    /* soap next to the faucet, and what a bathroom needs */
+    for (const i of K.P.items) {
+      if (!['sink', 'farmsink', 'vanitycombo'].includes(i.type) || !backed(i)) continue;
+      const y = K.workTop(i),
+        van = i.d <= 21,
+        [a, b] = loc(i, van ? 5.5 : 6.5, -i.d / 2 + 2.7),
+        s = EXTRA.soap(tap);
+      s.position.set(a, y, b);
+      s.rotation.y = yaw(i) - 0.5;
+      if (van) s.scale.setScalar(0.85);
+      g.add(s);
+      const f = F.find((f) => GEO.sameRot(f.rot, i.rot) && K.touches(i, f)),
+        over = K.P.items.some(
+          (q) =>
+            q !== i &&
+            q.z + q.h > y + 10 &&
+            Math.hypot(q.x - i.x, q.y - i.y) < (q.w + i.w) / 2 &&
+            K.touches(q, f),
+        );
+      if (!van || over) continue;
+      const h = Math.min(36, f.h - y - 16),
+        w = Math.min(i.w + 2, 30);
+      if (h < 20) continue;
+      const m = EXTRA.mirror(w, h, tap),
+        [p, q] = loc(i, 0, -i.d / 2);
+      m.position.set(p, y + 9 + h / 2, q);
+      m.rotation.y = yaw(i);
+      g.add(m);
+    }
     if (B) {
       const y = K.workTop(B),
         [a, b] = loc(B, 0, -B.d / 2 + 7);
       jobs.push(put('potted_plant_04', a, y, b, { s: 1.05, ry: 2 }));
-    }
-    const D = spot((i) => -near(i, ['range']), 15);
-    if (D) {
-      const y = K.workTop(D),
-        [a, b] = loc(D, 0, -D.d / 2 + 9);
-      jobs.push(put('food_pears_asian_01', a, y, b, { s: 1.05, ry: 1 }));
     }
     /* a plant on the floor in an empty corner */
     const co = (
@@ -2204,24 +2356,17 @@ function THREEv() {
   }
   let cam2 = null;
   /* ----- Lights: sun and sky through the windows, ceiling cans, strips under the wall cabinets, pendants ----- */
-  function area(g, col, I, w, h, p, t) {
-    const l = new T.RectAreaLight(col, I, w, h);
-    l.position.set(...p);
-    g.add(l);
-    l.lookAt(...t);
-    return l;
-  }
   /* Middle of a window, on the room side of the wall */
   const pane = (w) => [w.x - (GEO.sind(w.rot) * w.d) / 2, w.y + (GEO.cosd(w.rot) * w.d) / 2];
   /* Windows that let daylight in: those in the outside walls */
   const outer = (i) => i.type === 'window' && !GEO.hostOf(i, F)?.wall;
   /* Try several sun positions and keep the one whose light falls where the camera sees it */
-  function sunny(g, wins, dir, c) {
+  function sunny(wins, dir, c) {
     const ms = [];
-    scene.updateMatrixWorld();
+    root.updateMatrixWorld();
     c.updateMatrixWorld();
-    scene.traverse((o) => {
-      if (o.isMesh && o.material !== mats.gls) ms.push(o);
+    root.traverse((o) => {
+      if (o.isMesh && o.material !== mats.gls && !o.userData.view) ms.push(o);
     });
     const rc = new T.Raycaster(),
       eye = c.position,
@@ -2257,36 +2402,43 @@ function THREEv() {
           if (!best || v > best.v) best = { v, d };
         }
     }
-    const s = new T.DirectionalLight('#ffe3c0', 14);
-    s.position.copy(best.d).multiplyScalar(-200);
-    g.add(s, s.target);
+    return best.d.multiplyScalar(-1).toArray();
   }
+  /* Gives the lamps (see photo/lights.js), the sun, and the parts of the lamps that can be seen */
   function lighting(night, lamps, c) {
     const g = new T.Group(),
+      lights = [],
       R = K.P.room,
       wins = K.P.items.filter(outer),
-      glow = (c, k) =>
-        new T.MeshStandardMaterial({ color: '#000', emissive: c, emissiveIntensity: k });
+      glow = (l, n = 0) => {
+        const m = new T.MeshStandardMaterial({ color: '#000', emissive: '#fff' });
+        m.emissive.setRGB(...l.color);
+        m.userData.photo = { light: n || -1 };
+        return m;
+      };
     const dir = (r) => [-GEO.sind(r), GEO.cosd(r)];
     for (const w of wins) {
       const n = dir(w.rot),
-        [x, y] = pane(w),
-        z = w.z + w.h / 2;
-      area(
-        g,
-        night ? '#5f7fc4' : '#dfeaff',
-        night ? 0.25 : 9,
-        w.w - 3,
-        w.h - 3,
-        [x - n[0] * 1.1, z, y - n[1] * 1.1],
-        [x + n[0] * 50, z - 6, y + n[1] * 50],
+        [x, y] = pane(w);
+      lights.push(
+        rect({
+          kind: 'sky',
+          pos: [x - n[0] * 1.1, w.z + w.h / 2, y - n[1] * 1.1],
+          n: [n[0], 0, n[1]],
+          u: [n[1], 0, -n[0]],
+          w: w.w - 3,
+          h: w.h - 3,
+          color: night ? '#5f7fc4' : '#dfeaff',
+          power: night ? 0.25 : 9,
+        }),
       );
     }
-    if (wins.length && !night) sunny(g, wins, dir, c);
-    const nx = Math.max(1, Math.round(R.w / 68)),
-      ny = Math.max(1, Math.round(R.d / 68)),
-      rim = new T.MeshStandardMaterial({ color: '#f6f6f4', roughness: 0.5 }),
-      em = glow('#ffe2bd', night ? 14 : 9);
+    const sun = wins.length && !night ? sunlight(sunny(wins, dir, c), '#ffe6c8', 6) : null;
+    /* a lamp every 68 inches; fewer in a whole floor, because the engine knows 64 lights */
+    const step = Math.max(68, Math.sqrt((R.w * R.d) / 32)),
+      nx = Math.max(1, Math.round(R.w / step)),
+      ny = Math.max(1, Math.round(R.d / step)),
+      rim = new T.MeshStandardMaterial({ color: '#f6f6f4', roughness: 0.5 });
     for (let i = 0; i < nx; i++)
       for (let j = 0; j < ny; j++) {
         const x = ((i + 0.5) * R.w) / nx,
@@ -2302,22 +2454,20 @@ function THREEv() {
           lamps.some((l) => Math.hypot(l[0] - x, l[2] - y) < 16)
         )
           continue;
-        const l = area(
-          g,
-          '#ffe6cb',
-          night ? 62 : 36,
-          4.4,
-          4.4,
-          [x, R.h - 0.35, y],
-          [x, 0, y + 0.01],
-        );
-        l.isCircular = true;
-        const o = new T.Mesh(new T.TorusGeometry(2.75, 0.3, 10, 40), rim);
+        const l = disc({
+          pos: [x, R.h - 0.35, y],
+          r: 2.2,
+          color: '#ffe6cb',
+          power: night ? 62 : 36,
+        });
+        lights.push(l);
+        const o = new T.Mesh(new T.TorusGeometry(2.55, 0.36, 10, 40), rim);
         o.rotation.x = Math.PI / 2;
         o.position.set(x, R.h - 0.1, y);
-        const d = new T.Mesh(new T.CircleGeometry(2.6, 32), em);
+        const d = new T.Mesh(new T.CircleGeometry(2.2, 32), glow(l, lights.length));
         d.rotation.x = Math.PI / 2;
-        d.position.set(x, R.h - 0.08, y);
+        d.position.set(...l.pos);
+        o.userData.can = d.userData.can = true;
         g.add(o, d);
       }
     /* strips: one per run of wall cabinets */
@@ -2355,26 +2505,29 @@ function THREEv() {
       } else runs.push({ rot: i.rot, u0: u - i.w / 2, u1: u + i.w / 2, z: i.z, d: i.d, i, u });
     }
     for (const r of runs) {
-      const a = (r.rot * Math.PI) / 180,
-        k = (r.u0 + r.u1) / 2 - r.u,
-        [x, y] = K.toWorld(r.i, k, r.d / 2 - 3.2),
-        l = new T.RectAreaLight('#ffd9ad', night ? 34 : 20, r.u1 - r.u0 - 2, 1.1);
-      l.position.set(x, r.z - 0.25, y);
-      l.rotation.set(-Math.PI / 2, -a, 0, 'YXZ');
-      g.add(l);
+      const k = (r.u0 + r.u1) / 2 - r.u,
+        [x, y] = K.toWorld(r.i, k, r.d / 2 - 3.2);
+      lights.push(
+        rect({
+          pos: [x, r.z - 0.25, y],
+          n: [0, -1, 0],
+          u: [GEO.cosd(r.rot), 0, GEO.sind(r.rot)],
+          w: r.u1 - r.u0 - 2,
+          h: 1.1,
+          color: '#ffd9ad',
+          power: night ? 26 : 9,
+        }),
+      );
     }
     for (const [x, y, z, s] of lamps) {
-      const l = area(
-        g,
-        '#ffddb6',
-        night ? 30 : 15,
-        9 * s,
-        9 * s,
-        [x, y + 2.2 * s, z],
-        [x, 0, z + 0.01],
-      );
-      l.isCircular = true;
-      const b = new T.Mesh(new T.SphereGeometry(1.7 * s, 20, 14), glow('#ffdcae', night ? 16 : 9));
+      const l = disc({
+        pos: [x, y + 2.2 * s, z],
+        r: 4.5 * s,
+        color: '#ffddb6',
+        power: night ? 30 : 15,
+      });
+      lights.push(l);
+      const b = new T.Mesh(new T.SphereGeometry(1.7 * s, 20, 14), glow(l));
       b.position.set(x, y + 4.6 * s, z);
       g.add(b);
     }
@@ -2382,13 +2535,54 @@ function THREEv() {
     const q = facing(),
       at = [R.w / 2 + q[0] * R.w * 0.36, R.d / 2 + q[1] * R.d * 0.36],
       [fx, fy] = R.pts ? inner(...at, 20) : at,
-      from = [fx, R.h - 3, fy];
-    area(g, '#fff1e0', night ? 0.5 : wins.length ? 1.2 : 2.4, R.w * 0.5, R.d * 0.32, from, [
-      R.w / 2 - q[0] * R.w * 0.25,
-      20,
-      R.d / 2 - q[1] * R.d * 0.25,
-    ]);
-    return g;
+      from = new T.Vector3(fx, R.h - 3, fy),
+      n = new T.Vector3(R.w / 2 - q[0] * R.w * 0.25, 20, R.d / 2 - q[1] * R.d * 0.25)
+        .sub(from)
+        .normalize(),
+      u = new T.Vector3(0, 1, 0).cross(n).normalize();
+    lights.push(
+      rect({
+        kind: 'soft',
+        pos: from.toArray(),
+        n: n.toArray(),
+        u: u.toArray(),
+        w: R.w * 0.5,
+        h: R.d * 0.32,
+        color: '#fff1e0',
+        power: night ? 0.4 : wins.length ? 1 : 2,
+      }),
+    );
+    return { g, lights, sun };
+  }
+  /* The same lamps for the older engine */
+  function areaLights({ g, lights, sun }) {
+    const a = new T.Group();
+    a.add(g);
+    for (const l of lights) {
+      const k = Math.max(...l.color),
+        q = new T.RectAreaLight('#fff', k, l.w, l.h);
+      q.color.setRGB(...l.color.map((v) => v / k));
+      q.isCircular = l.kind === 1;
+      q.matrixAutoUpdate = false;
+      /* its light leaves towards -z */
+      q.matrix.makeBasis(
+        new T.Vector3(...l.u).normalize(),
+        new T.Vector3(...l.v).normalize().negate(),
+        new T.Vector3(...l.n).negate(),
+      );
+      q.matrix.setPosition(...l.pos);
+      q.matrix.decompose(q.position, q.quaternion, q.scale);
+      q.scale.set(1, 1, 1);
+      q.matrixAutoUpdate = true;
+      a.add(q);
+    }
+    if (sun) {
+      const s = new T.DirectionalLight('#fff', 1);
+      s.color.setRGB(...sun.color);
+      s.position.set(...sun.dir).multiplyScalar(200);
+      a.add(s, s.target);
+    }
+    return a;
   }
   /* ----- Camera: a 24 mm lens at chest height, kept level so vertical lines stay vertical ----- */
   function shot(mode, asp) {
@@ -2517,7 +2711,7 @@ function THREEv() {
   const skyMap = () =>
     (sky ??= import('three/examples/jsm/loaders/RGBELoader.js')
       .then(({ RGBELoader }) =>
-        new RGBELoader().loadAsync(PH + 'HDRIs/hdr/2k/suburban_garden_2k.hdr'),
+        new RGBELoader().loadAsync(PH + 'HDRIs/hdr/2k/charolettenbrunn_park_2k.hdr'),
       )
       .then((t) => {
         t.mapping = T.EquirectangularReflectionMapping;
@@ -2543,9 +2737,11 @@ function THREEv() {
     }));
   const FS = `varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`;
   /* development of the photo: exposure, film curve, a little bloom and vignette */
+  /* the same film curve as photo/shader-develop.js */
   const DEV = `varying vec2 vUv;uniform sampler2D map,glow;uniform vec3 ev;uniform float bloom;
-vec3 curve(vec3 c){c*=ev;float l=dot(c,vec3(.2126,.7152,.0722));float k=.76;vec3 x=max(c-k,0.);vec3 t=mix(c,k+(1.-k)*(1.-exp(-x/(1.-k)*.62)),step(k,c));float lt=l>k?k+(1.-k)*(1.-exp(-(l-k)/(1.-k)*.62)):l;vec3 h=c*(lt/max(l,1e-4));return mix(t,min(h,vec3(1.)),.35);}
-void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rgb,bloom);c=curve(c);c=mix(c*12.92,1.055*pow(max(c,vec3(1e-6)),vec3(1./2.4))-.055,step(.0031308,c));c=mix(c,c*c*(3.-2.*c),.16);float g=dot(c,vec3(.2126,.7152,.0722));c=mix(vec3(g),c,1.02);vec2 d=vUv-.5;c*=1.-dot(d,d)*.2;gl_FragColor=vec4(clamp(c,0.,1.),1.);}`;
+vec3 bend(vec3 x){vec3 t=max(x-.55,0.)/.45;return min(min(x,vec3(.55))+.45*t*(1.+t/40.)/(1.+t),vec3(1.));}
+vec3 curve(vec3 c){c*=ev;float l=dot(c,vec3(.2126,.7152,.0722));return mix(bend(c),min(c*(bend(vec3(l)).x/max(l,1e-4)),vec3(1.)),.5);}
+void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rgb,bloom);c=curve(c);c=mix(c*12.92,1.055*pow(max(c,vec3(1e-6)),vec3(1./2.4))-.055,step(.0031308,c));c=mix(c,c*c*(3.-2.*c),.12);vec2 d=vUv-.5;c*=1.-dot(d,d)*.2;gl_FragColor=vec4(clamp(c,0.,1.),1.);}`;
   const BLUR = `varying vec2 vUv;uniform sampler2D map;uniform vec2 d;uniform float cut;void main(){vec3 s=vec3(0.);float w=0.;for(int i=-14;i<=14;i++){float k=exp(-float(i*i)/70.);vec3 c=max(texture2D(map,vUv+d*float(i)).rgb,0.);if(cut>0.)c=min(c,vec3(cut));s+=c*k;w+=k;}gl_FragColor=vec4(s/w,1.);}`;
   function lab(r, W, H) {
     const sc = new T.Scene(),
@@ -2594,25 +2790,6 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
         pass(dev, null);
       },
     };
-  }
-  /* Expose and white-balance for the light, not for the picture: radiance divided by surface colour. A dark kitchen stays dark, and door colours stay true. */
-  function meter(b, alb, key) {
-    const v = [],
-      m = [0, 0, 0];
-    for (let i = 0; i < b.length; i += 4 * 61) {
-      const a = [alb[i] / 255, alb[i + 1] / 255, alb[i + 2] / 255];
-      if (Math.min(...a) < 0.06 || Math.min(...a) > 0.995) continue;
-      const q = [b[i] / a[0], b[i + 1] / a[1], b[i + 2] / a[2]],
-        l = 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2];
-      if (!(l > 1e-5 && l < 1e3)) continue;
-      v.push(l);
-      for (let k = 0; k < 3; k++) m[k] += q[k] / l;
-    }
-    if (!v.length) return [1, 1, 1];
-    v.sort((x, y) => x - y);
-    const e = key / v[(v.length * 0.6) | 0],
-      w = m.map((x) => x / v.length);
-    return w.map((x) => e * Math.pow(x, key < 0.6 ? -0.55 : -0.8));
   }
   /* colour and surface direction of every pixel, so the denoiser keeps edges and wood grain sharp */
   function guides(r, cm, W, H) {
@@ -2717,26 +2894,195 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
     t.needsUpdate = true;
     return t;
   }
+  /* ----- The fast engine, on WebGPU: see photo/tracer.js ----- */
+  let tracer = null,
+    /* how often the graphics card was lost while a photo was being made */
+    losses = 0;
+  const fast = async () => {
+    const t = await (tracer ??= (async () => {
+      if (!navigator.gpu || losses > 1) return null;
+      const { openTracer } = await import('./photo/tracer.js');
+      return openTracer(losses > 0);
+    })().catch((e) => {
+      console.warn('photo engine', e);
+      return null;
+    }));
+    if (!t?.dead) return t;
+    tracer = null;
+    return fast();
+  };
+  /* Gets the photo engine ready while the person still looks at the kitchen. soon: a photo is about to
+     be asked for, so also fetch what it needs from the internet. */
+  async function prepare(soon) {
+    if (soon) skyMap();
+    const t = await fast();
+    if (soon) t?.filter();
+  }
+  /* The kitchen as the 3D view draws it, in the frame of the photo, until the first light is there */
+  function sketch(c, canvas) {
+    const size = rnd.getSize(new T.Vector2()),
+      ratio = rnd.getPixelRatio();
+    rnd.setPixelRatio(1);
+    rnd.setSize(canvas.width, canvas.height, false);
+    sync(c);
+    rnd.render(scene, c);
+    canvas.getContext('2d', { willReadFrequently: true }).drawImage(rnd.domElement, 0, 0);
+    rnd.setPixelRatio(ratio);
+    rnd.setSize(size.x, size.y, false);
+    draw();
+  }
+  let stages = { key: '' };
+  /* Everything in the room for this photo: added objects, lamps and which walls are left out */
+  async function setting(o, c, night) {
+    cam2 = [c.position.x, c.position.z];
+    const inside = c.position.y < K.P.room.h && GEO.inRoom(K.P.room, cam2[0], cam2[1]),
+      key = JSON.stringify([built, o.decor, o.decor && cam2]),
+      hdr = skyMap();
+    if (stages.key !== key) stages = { key, g: o.decor ? await props() : null };
+    await Promise.allSettled([...pend]);
+    const stage = stages.g;
+    return {
+      inside,
+      hdr: await hdr,
+      stage,
+      light: lighting(night, stage?.userData.lamps || [], c),
+    };
+  }
+  /* What the photo engine must know about a material beyond what three.js does */
+  const describe = (night) => (m) =>
+    m === mats.gls
+      ? { glass: true, color: [0.96, 0.98, 0.97] }
+      : m === mats.ceil
+        ? { emit: night ? [0.02, 0.017, 0.013] : [0.046, 0.041, 0.034], color: [0.86, 0.86, 0.85] }
+        : m === mats.steel
+          ? { brushed: true }
+          : m.userData.photo?.view
+            ? { ...m.userData.photo, emit: night ? [0.03, 0.04, 0.065] : [1.25, 1.25, 1.25] }
+            : m.userData.photo;
+  async function shootFast(t, el, o, cb, my) {
+    /* the browser tests ask for a very small photo */
+    const q = o.plan || (losses && o.q === 'best' ? QUALITY.good : QUALITY[o.q] || QUALITY.good),
+      night = o.time === 'night',
+      gone = () => job !== my,
+      c = shot(o.view, q.w / q.h),
+      canvas = document.createElement('canvas');
+    canvas.width = q.w;
+    canvas.height = q.h;
+    sketch(c, canvas);
+    el.replaceChildren(canvas);
+    my.canvas = canvas;
+    t.filter();
+    const { inside, hdr, stage, light } = await setting(o, c, night);
+    if (gone()) return;
+    performance.mark('photo:loaded');
+    cb('light', 0);
+    const D = detailed(),
+      p = c.position;
+    D.ceil.visible = inside;
+    for (const w of D.walls)
+      w.visible =
+        inside ||
+        w.userData.inner ||
+        (p.x - w.userData.c[0]) * w.userData.n[0] + (p.z - w.userData.c[1]) * w.userData.n[1] >
+          -0.5;
+    /* no ceiling, no lamps in it */
+    for (const m of light.g.children) if (m.userData.can) m.visible = inside;
+    const roots = [D.root, light.g, ...(stage ? [stage] : [])],
+      seen = [D.ceil, ...D.walls].map((w) => +w.visible).join('');
+    for (const g of roots) g.updateMatrixWorld(true);
+    const { meshes, mats: list, textures } = collect(roots, { describe: describe(night) });
+    await t.ready;
+    await t.setScene({ key: stages.key + seen + light.lights.length, meshes: () => meshes });
+    const ids = await t.setTextures(textures);
+    if (gone()) return;
+    t.setMaterials(list.map((m) => ({ ...m, tex: m.tex.map((i) => (i < 0 ? 0 : ids[i])) })));
+    t.setLights(light.lights);
+    t.setSky(
+      hdr && {
+        id: hdr.uuid,
+        data: hdr.image.data,
+        width: hdr.image.width,
+        height: hdr.image.height,
+      },
+    );
+    performance.mark('photo:ready');
+    c.updateMatrixWorld();
+    const e = c.matrixWorld.elements,
+      plain = !inside || !hdr;
+    const done = await t.shoot(
+      {
+        inv: new T.Matrix4().multiplyMatrices(c.matrixWorld, c.projectionMatrixInverse).elements,
+        eye: p.toArray(),
+        pixel: (2 * Math.tan((c.fov * Math.PI) / 360)) / q.h,
+        right: [e[0], e[1], e[2]],
+        up: [e[4], e[5], e[6]],
+        ahead: [-e[8], -e[9], -e[10]],
+        sun: light.sun?.dir ?? [0, 1, 0],
+        sunSize: 0.022,
+        sunLight: light.sun?.color ?? [0, 0, 0],
+        inside,
+        plain,
+        back: plain
+          ? new T.Color(night ? '#0b1424' : inside ? '#e8f1f7' : '#dbe4e9').toArray()
+          : night
+            ? [0.012, 0.018, 0.034]
+            : [1, 1, 1],
+        turn: (o.sky || 0) / (2 * Math.PI),
+        sky: inside ? 3.2 : 1,
+        skyMax: 12,
+        outside: night ? 1 : 0.3,
+      },
+      q,
+      canvas,
+      night ? KEY.night : KEY.day,
+      cb,
+      () => !gone(),
+    );
+    if (gone()) return;
+    if (!done) throw new Error('lost');
+    my.info = () => done;
+    finish(canvas, cb, my);
+  }
+  function finish(canvas, cb, my) {
+    my.done = true;
+    cb('done', 1);
+  }
   async function startRender(el, o, cb) {
     stopRender();
-    const my = (job = { live: true }),
-      gone = () => !my.live;
+    const my = (job = { live: true });
+    cb('load', 0);
+    build();
+    for (;;) {
+      const t = await fast();
+      if (job !== my) return;
+      if (!t) {
+        await shootOld(el, o, cb, my);
+        return;
+      }
+      try {
+        await shootFast(t, el, o, cb, my);
+        return;
+      } catch (e) {
+        if (job !== my) return;
+        console.warn('photo engine', e);
+        /* the graphics card was lost or is full: once more with a fresh start, then the older engine */
+        losses++;
+        t.close();
+      }
+    }
+  }
+  async function shootOld(el, o, cb, my) {
+    const gone = () => !my.live;
     let undo = () => {};
     try {
-      cb('load', 0);
-      build();
-      const [W, H, N, TS] = QUAL[o.q] || QUAL.good,
+      const [W, H, N, TS] = o.plan
+          ? [o.plan.w, o.plan.h, o.plan.least, 256]
+          : QUAL[o.q] || QUAL.good,
         night = o.time === 'night',
         { WebGLPathTracer } = await import('three-gpu-pathtracer/build/index.module.js');
       const c = shot(o.view, W / H);
-      cam2 = [c.position.x, c.position.z];
-      const inside = c.position.y < K.P.room.h && GEO.inRoom(K.P.room, cam2[0], cam2[1]);
       denoiser();
-      const [hdr, stage] = await Promise.all([
-        skyMap(),
-        o.decor ? props() : null,
-        Promise.allSettled([...pend]),
-      ]);
+      const { inside, hdr, stage, light } = await setting(o, c, night);
       if (gone()) return;
       const r = new T.WebGLRenderer({
         antialias: false,
@@ -2751,7 +3097,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
       el.replaceChildren(r.domElement);
       const extra = new T.Group();
       if (stage) extra.add(stage);
-      extra.add(lighting(night, stage?.userData.lamps || [], c));
+      extra.add(areaLights(light));
       const old = {
         bg: scene.background,
         env: scene.environmentIntensity,
@@ -2761,8 +3107,19 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
         sun: sun.visible,
         vis: walls.map((w) => w.visible),
         cv: ceil.visible,
+        panes: panes.map((q) => [q, q.material]),
       };
       scene.add(extra);
+      aim(c);
+      for (const [q, m] of old.panes) {
+        q.material = new T.MeshStandardMaterial({
+          color: '#000',
+          emissive: '#fff',
+          emissiveMap: m.map,
+          emissiveIntensity: night ? 0.03 : 1.5,
+        });
+        q.material.castShadow = false;
+      }
       undo = () => {
         undo = () => {};
         scene.remove(extra);
@@ -2774,6 +3131,10 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
         sun.visible = old.sun;
         walls.forEach((w, i) => (w.visible = old.vis[i]));
         ceil.visible = old.cv;
+        for (const [q, m] of old.panes) {
+          q.material.dispose();
+          q.material = m;
+        }
       };
       my.undo = () => undo();
       if (inside) {
@@ -2836,7 +3197,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
       draw();
       const L = lab(r, W, H),
         buf = new Float32Array(W * H * 4),
-        key = night ? 0.55 : 0.8;
+        key = night ? KEY.night : KEY.day;
       let ev = [1, 1, 1],
         metered = 0,
         clean = null;
@@ -2846,7 +3207,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
         const u = await denoiser();
         if (!u || gone()) return false;
         grab();
-        ev = meter(buf, G.alb, key);
+        ev = meter(buf, G.alb, key, 4 * 61, 255, true);
         const inp = new Float32Array(buf.length),
           k = [...ev, 1];
         for (let i = 0; i < buf.length; i++) {
@@ -2882,7 +3243,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
             if (n >= 1) {
               if (n >= 2 && metered < 3 && n >= metered * 3) {
                 grab();
-                ev = meter(buf, G.alb, key);
+                ev = meter(buf, G.alb, key, 4 * 61, 255, true);
                 metered++;
               }
               if (!clean) L.show(pt.target.texture, ev);
@@ -2896,13 +3257,12 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
             cb('clean', 1);
             if (!(await tidy()) && !gone()) {
               grab();
-              ev = meter(buf, G.alb, key);
+              ev = meter(buf, G.alb, key, 4 * 61, 255, true);
               L.show(pt.target.texture, ev);
             }
             if (gone()) return;
-            my.done = true;
             next.stop();
-            cb('done', 1);
+            finish(r.domElement, cb, my);
             return;
           }
         } catch (e) {
@@ -2959,6 +3319,15 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
         cam.aspect = (el.clientWidth || 800) / (el.clientHeight || 600);
         cam.updateProjectionMatrix();
       }
+      if (first) {
+        const idle = globalThis.requestIdleCallback ?? ((f) => setTimeout(f, 1500));
+        idle(() => prepare(false), { timeout: 4000 });
+        /* the mouse reaches the Render button a moment before the click */
+        for (const e of ['pointerover', 'focusin'])
+          document.addEventListener(e, ({ target }) => {
+            if (target.closest?.('[data-act="render"]')) prepare(true);
+          });
+      }
       if (first || this.fresh) {
         this.fresh = false;
         setCam('auto');
@@ -3000,7 +3369,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
     },
     startRender,
     stopRender,
-    renderImage: (t = 'image/png') => job?.r?.domElement.toDataURL(t, 0.88),
+    renderImage: (t = 'image/png') => (job?.canvas ?? job?.r?.domElement)?.toDataURL(t, 0.88),
     get job() {
       return job;
     },
