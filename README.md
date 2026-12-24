@@ -30,7 +30,12 @@ Building needs two free tools:
 - [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the C++
   compiler and a Windows SDK (needs admin rights)
 
-The version comes from `apps/desktop/package.json`. Raise it for every installer you give to someone.
+### Releases
+
+Every push to `main` runs the checks on GitHub. If they pass, GitHub builds the installer and publishes
+it under Releases with the next number: 0.2.0, 0.2.1, 0.2.2 and so on. If a check fails, nothing is
+published. The numbers come from the release tags, so nobody has to edit a file. For a bigger step, such
+as 0.3.0, set that version in `apps/desktop/package.json` before the push.
 
 The installed app reads prices and projects at start from
 `%APPDATA%\com.cabinetstudio.desktop\private`: `linecraft-prices.txt` and `projects.json`, in the same

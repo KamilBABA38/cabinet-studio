@@ -4,7 +4,8 @@ Cabinet Studio'yu normal bir Windows programı gibi kurabilirsiniz. Windows 10 v
 
 ## Kurma
 
-1. `Cabinet Studio Setup 0.1.0.exe` dosyasına çift tıklayın.
+1. GitHub'da projenin **Releases** sayfasından en yeni `Cabinet-Studio-Setup` dosyasını indirip çift
+   tıklayın.
 2. Windows "Windows bilgisayarınızı korudu" diye uyarabilir, çünkü dosya henüz imzalı değil.
    **Ek bilgi**ye, sonra **Yine de çalıştır**a basın. Bunu yalnızca dosyayı kendiniz yaptıysanız veya
    güvendiğiniz birinden aldıysanız yapın.
@@ -55,5 +56,8 @@ pnpm package
 ```
 
 Dosya `apps\desktop\dist` klasörüne gelir. Komut, içine fiyat veya proje karışırsa durur ve dosyayı
-siler. Birine yeni bir dosya vermeden önce `apps/desktop/package.json` içindeki `version` sayısını
-büyütün.
+siler.
+
+Bunu elle yapmanız gerekmez: `main` dalına her gönderimde (push) GitHub testleri çalıştırır, kurulum
+dosyasını yapar ve sıradaki sürüm numarasıyla **Releases** sayfasına koyar. Test geçmezse yeni sürüm
+çıkmaz.

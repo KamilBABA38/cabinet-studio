@@ -10,7 +10,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A release that has started is always finished.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -44,3 +45,39 @@ jobs:
         with:
           name: playwright-report
           path: playwright-report/
+
+  # Every push to main that passes the checks becomes a release with the next version number.
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [check, e2e]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            apps/desktop/src-tauri/target
+          key: tauri-${{ runner.os }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock') }}
+      - run: pnpm install --frozen-lockfile
+      - id: prepare
+        run: node apps/desktop/src/prepare-release.js "$env:RUNNER_TEMP/notes.md"
+      - run: pnpm package
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.prepare.outputs.version }}
+        run: |
+          $file = "$env:RUNNER_TEMP/Cabinet-Studio-Setup-$env:VERSION.exe"
+          Copy-Item "apps/desktop/dist/Cabinet Studio Setup $env:VERSION.exe" $file
+          gh release create "v$env:VERSION" $file --target "$env:GITHUB_SHA" --title "Cabinet Studio $env:VERSION" --notes-file "$env:RUNNER_TEMP/notes.md" --latest
