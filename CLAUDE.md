@@ -20,14 +20,21 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
   objects ([decision 8](docs/decisions/0008-own-photo-engine.md)). `three-gpu-pathtracer` is only the
   fallback. `bench/render.mjs` measures photos and saves pictures of made-up kitchens.
 - The designer's interface is English. The owner sells in the USA and only uses LineCraft Cabinetry.
-- `apps/designer/private/` holds confidential partner prices and customer projects. Never commit,
-  print, publish or upload it, or a `pnpm build` result, which contains it.
+- `apps/designer/private/` holds confidential partner prices and customer projects. The owner wants the
+  prices (`linecraft-prices.txt`) in Git and in the Windows app, so the GitHub repository must stay
+  private: never make it public, and never print the prices or put them anywhere else. Never commit or
+  upload the projects (`projects.json`) or a `pnpm build` result, which contains them.
 - `src/moldings.js`: which fronts a molding runs along, its profile and mitres, and which cabinets
   hold an accessory; pure and unit-tested. A molding with `on` follows its cabinets.
 - `src/doorstyles.js`: prices per door style and which cabinets stand in one piece; pure and
   unit-tested. An item with its own style has `color`; without it, it follows `P.style.color`. Ask
   `doorOf(item)` in `core.js`, never `P.style.color`, for the style of a cabinet or molding.
-- `src/geometry.js`: walls at any angle and snapping, pure and unit-tested. `src/materials.js`: the
+- `src/backup.js`: all projects in one file; bringing one back never replaces a project. Pure and
+  unit-tested.
+- `src/mirror.js`: the whole design as in a mirror; `src/costs.js`: the user's own lines on the quote.
+  Both pure and unit-tested.
+- `src/geometry.js`: walls at any angle and snapping; `src/shapes.js`: the L, U and box of the Walls
+  group; both pure and unit-tested. `src/materials.js`: the
   user's countertops, tiles and floors made from photos (IndexedDB, shared by all projects).
 - Colours in `styles.css` and in drawings are CSS variables with a light and a dark value; print is
   always light.

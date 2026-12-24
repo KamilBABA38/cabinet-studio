@@ -3,11 +3,13 @@ import { defineConfig } from 'vite';
 
 const source = (name) => fileURLToPath(new URL(`src/${name}`, import.meta.url));
 
-/** `vite build --mode desktop` makes the page for apps/desktop: it must not contain private files. */
+/** `vite build --mode desktop` makes the page for apps/desktop: of the private files it may contain
+ *  only the prices. */
 const noPrivateFiles = {
   name: 'no-private-files',
   load(id) {
-    if (/[\\/]private[\\/]/.test(id)) this.error(`The desktop app must not contain ${id}`);
+    if (/[\\/]private[\\/](?!linecraft-prices\.txt(\?|$))/.test(id))
+      this.error(`The desktop app must not contain ${id}`);
   },
 };
 

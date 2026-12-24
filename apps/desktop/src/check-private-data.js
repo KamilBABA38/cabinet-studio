@@ -1,9 +1,10 @@
-/* Fails if anything from the owner's private folder is inside the given files.
-   It never prints a price or a project, only where it found one.
+/* Fails if a saved project, the owner's company details or saved catalog prices are inside the given
+   files. The partner price list may be inside: the owner wants it in the app.
+   It never prints what it found, only where.
 
    node src/check-private-data.js [--private <folder>] <file or folder>... */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, parse } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const PRIVATE = fileURLToPath(new URL('../../designer/private', import.meta.url));
@@ -23,15 +24,12 @@ function pieces(text) {
  * Texts that may not appear anywhere, each with a name that is safe to print.
  * @returns {{ name: string, text: string }[]}
  */
-export function privateTexts({ prices = '', projects = '' }) {
+export function privateTexts(projects = '') {
   const found = [];
   const add = (name, text) => {
     const short = bytes(plain(text));
     if (short.length >= 6) found.push({ name, text: short });
   };
-  prices.split(/\r?\n/).forEach((line, n) => {
-    if (/\|.*[1-9]/.test(line)) add(`linecraft-prices.txt line ${n + 1}`, line);
-  });
   if (projects) {
     for (const [key, value] of Object.entries(JSON.parse(projects))) {
       const data = JSON.parse(value);
@@ -62,9 +60,8 @@ export function findPrivate(content, texts) {
 }
 
 export function readPrivate(folder = PRIVATE) {
-  const read = (name) =>
-    existsSync(join(folder, name)) ? readFileSync(join(folder, name), 'utf8') : '';
-  return privateTexts({ prices: read('linecraft-prices.txt'), projects: read('projects.json') });
+  const file = join(folder, 'projects.json');
+  return privateTexts(existsSync(file) ? readFileSync(file, 'utf8') : '');
 }
 
 export function listFiles(path) {
@@ -79,9 +76,7 @@ export function checkFiles(paths, texts) {
   const files = paths.flatMap(listFiles);
   if (files.length === 0) throw new Error('There was nothing to check.');
   const problems = files.flatMap((file) => {
-    const { base } = parse(file);
-    if (base === 'linecraft-prices.txt' || base === 'projects.json')
-      return [`${file} is a private file`];
+    if (basename(file) === 'projects.json') return [`${file} is a private file`];
     const found = findPrivate(readFileSync(file), texts);
     return found.length
       ? [`${file} contains ${found.length} private texts, such as ${found.slice(0, 3).join(', ')}`]

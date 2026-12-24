@@ -1,6 +1,15 @@
 import { readFile } from 'node:fs/promises';
-import type { Page } from '@playwright/test';
-import { expect, PHOTO_TIME, PIXEL, servePhotos, smallPhotos, test } from './fixtures';
+import type { Locator, Page } from '@playwright/test';
+import {
+  expect,
+  fakeRenders,
+  finishRender,
+  PHOTO_TIME,
+  PIXEL,
+  servePhotos,
+  smallPhotos,
+  test,
+} from './fixtures';
 
 test.beforeEach(async ({ page }) => {
   await servePhotos(page);
@@ -18,6 +27,21 @@ function openView(page: Page, name: string) {
 async function newProject(page: Page) {
   await page.getByRole('button', { name: 'Projects' }).click();
   await page.getByRole('button', { name: 'New blank project' }).click();
+}
+
+/** Takes the partner prices out of the catalog, so that only prices set in the test are in a total. */
+async function removeCabinetPrices(page: Page) {
+  await page.evaluate(() => {
+    const catalogs = JSON.parse(localStorage.getItem('kd.catalogs') ?? '[]') as {
+      items: { price: number | null; prices?: object }[];
+    }[];
+    for (const item of catalogs.flatMap(({ items }) => items)) {
+      item.price = null;
+      delete item.prices;
+    }
+    localStorage.setItem('kd.catalogs', JSON.stringify(catalogs));
+  });
+  await page.reload();
 }
 
 function planItems(page: Page) {
@@ -130,20 +154,43 @@ async function dragPlan(page: Page, from: [number, number], to: [number, number]
   await page.mouse.up();
 }
 
+/** Picks the L, U or box and types its size. The next click on the plan places it. */
+async function pickShape(page: Page, name: string, width?: string, depth?: string) {
+  await page.getByRole('button', { name, exact: true }).click();
+  const size = page.locator('#draw');
+  if (width) await size.getByLabel('Width').fill(width);
+  if (depth) await size.getByLabel('Depth').fill(depth);
+}
+
+/** The room and the added walls of the open project. */
+async function roomOf(page: Page) {
+  return page.evaluate(() => {
+    const id = JSON.parse(localStorage.getItem('kd.last') ?? 'null') as string;
+    const projects = JSON.parse(localStorage.getItem('kd.projects') ?? '{}') as Record<
+      string,
+      {
+        room: { w: number; d: number; pts?: { x: number; y: number; open?: boolean }[] };
+        walls: { ax: number; ay: number; bx: number; by: number }[];
+        items: unknown[];
+      }
+    >;
+    const project = projects[id];
+    if (!project) throw new Error('No open project');
+    return { room: project.room, walls: project.walls, items: project.items.length };
+  });
+}
+
 async function drawAngledRoom(page: Page) {
   await newProject(page);
   await page.getByRole('tab', { name: 'Room layout' }).click();
-  await page.getByRole('button', { name: 'Draw room' }).click();
-  for (const [x, y] of [
-    [0, 0],
-    [150, 0],
-    [150, 70],
-    [95, 125],
-    [0, 125],
-    [0, 0],
-  ] as const) {
-    await clickPlan(page, x, y);
-  }
+  await pickShape(page, 'Box', '150', '125');
+  await clickPlan(page, 72, 60);
+  // One more corner in the right wall, then the front right corner moves in.
+  await clickPlan(page, 152, 40);
+  await page.getByRole('button', { name: 'Add a corner' }).click();
+  await dragPlan(page, [150, 62.5], [150, 70]);
+  await dragPlan(page, [150, 125], [95, 125]);
+  await page.keyboard.press('Escape');
 }
 
 test('a room with an angled wall can be drawn and furnished', async ({ page }) => {
@@ -182,7 +229,7 @@ test('a wall takes an exact length and typed lengths draw walls', async ({ page 
   await page.locator('[data-wset=len]').press('Enter');
   await expect(page.locator('[data-wset=len]')).toHaveValue('156"');
 
-  await page.getByRole('button', { name: 'Draw wall' }).click();
+  await page.getByRole('button', { name: 'Straight wall' }).click();
   await clickPlan(page, 60, 60);
   await page.keyboard.type('30');
   await page.keyboard.press('Enter');
@@ -200,7 +247,7 @@ test('walls drawn next to each other are connected and have a floor and elevatio
   await page.locator('#svg').hover();
   for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 200);
   const draw = async (...points: [number, number][]) => {
-    await page.getByRole('button', { name: 'Draw wall' }).click();
+    await page.getByRole('button', { name: 'Straight wall' }).click();
     for (const [x, y] of points) await clickPlan(page, x, y);
     await page.getByRole('button', { name: 'Finish' }).click();
   };
@@ -227,11 +274,10 @@ test('a second room is added and the first one keeps its cabinets', async ({ pag
   await page.locator('#svg').hover();
   for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 200);
   const before = await page.locator('#svg .it').count();
-  await page.getByRole('button', { name: 'Draw room' }).click();
-  await clickPlan(page, 240, 0);
-  await clickPlan(page, 340, 0);
-  await clickPlan(page, 340, 90);
-  await page.getByRole('button', { name: 'Finish' }).click();
+  await pickShape(page, 'L shape');
+  // Turned once, the L has a back and a right wall.
+  await page.keyboard.press('r');
+  await dragPlan(page, [240, 0], [340, 90]);
   await expect(page.locator('#svg .it')).toHaveCount(before);
   await expect(page.locator('#svg .bad')).toHaveCount(0);
   await openView(page, 'Elevations');
@@ -241,18 +287,179 @@ test('a second room is added and the first one keeps its cabinets', async ({ pag
     'Front',
     'Left',
     'Wall A',
+    'Wall B',
   ]);
+  const { room, walls } = await roomOf(page);
+  expect(room.pts).toBeUndefined();
+  // The floor between the walls is 100 by 90 inches, and the walls meet in the middle of both.
+  expect(walls).toMatchObject([
+    { ax: 240, ay: -2.25, bx: 342.25, by: -2.25 },
+    { ax: 342.25, ay: -2.25, bx: 342.25, by: 90 },
+  ]);
+  await openView(page, 'Plan');
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('.vx')).toHaveCount(4);
+  await expect(page.locator('#svg .it')).toHaveCount(before);
+});
+
+for (const [name, corners, names] of [
+  ['L shape', 'L', ['Wall 1', 'Wall 2']],
+  ['U shape', 'U', ['Wall 1', 'Wall 2', 'Wall 3']],
+  ['Box', 'box', ['Back', 'Right', 'Front', 'Left']],
+] as const) {
+  test(`the ${corners} becomes the room of a new project`, async ({ page }) => {
+    await newProject(page);
+    await page.getByRole('tab', { name: 'Room layout' }).click();
+    await pickShape(page, name, `12'6"`, '100 1/2');
+    await expect(page.locator('.sh path')).toHaveCount(names.length);
+    await clickPlan(page, 60, 60);
+    await expect(page.locator('#draw')).toBeHidden();
+    await expect(page.locator('.vx')).toHaveCount(4);
+    const { room, walls } = await roomOf(page);
+    expect([room.w, room.d]).toEqual([150, 100.5]);
+    expect((room.pts ?? []).filter((q) => q.open)).toHaveLength(4 - names.length);
+    expect(walls).toHaveLength(0);
+
+    // Every wall takes an exact length.
+    await clickPlan(page, 75, -2.5);
+    await page.locator('[data-wset=len]').fill("13'");
+    await page.locator('[data-wset=len]').press('Enter');
+    expect((await roomOf(page)).room.w).toBe(156);
+
+    await placeAt(page, 'B24', 60, 14);
+    await expect(page.locator('#svg .bad')).toHaveCount(0);
+    await openView(page, 'Elevations');
+    await expect(page.locator('.wl button')).toHaveText([...names]);
+    await expect(page.locator('#svg .it')).toHaveCount(1);
+    await openView(page, '3D');
+    await expect(page.locator('#gl canvas')).toBeVisible();
+
+    // Cabinet, length and the whole shape: three steps.
+    await openView(page, 'Plan');
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Control+z');
+    const old = await roomOf(page);
+    expect([old.room.w, old.room.d, old.room.pts]).toEqual([144, 120, undefined]);
+  });
+}
+
+test('a shape is dragged from corner to corner, turned with R and stopped with Escape', async ({
+  page,
+}) => {
+  await newProject(page);
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await pickShape(page, 'U shape');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#draw')).toBeHidden();
+  await expect(page.locator('.sh')).toHaveCount(0);
+
+  // Two turns: the U opens to the back. The drag goes from the front right corner.
+  await pickShape(page, 'U shape');
+  await page.keyboard.press('r');
+  await page.getByRole('button', { name: 'Turn (R)' }).click();
+  await dragPlan(page, [130, 100], [20, 10]);
+  const { room } = await roomOf(page);
+  expect([room.w, room.d]).toEqual([110, 90]);
+  expect(room.pts?.map((q) => !!q.open)).toEqual([true, false, false, false]);
+
+  // A number goes into the width, R turns while typing too, and Enter takes the size, then places.
+  await page.getByRole('button', { name: 'L shape', exact: true }).click();
+  await page.keyboard.type('48');
+  await page.keyboard.press('r');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#draw').getByLabel('Width')).toHaveValue('48"');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#draw')).toBeHidden();
+  const added = (await roomOf(page)).walls;
+  expect(added).toHaveLength(2);
+  expect((added[0]?.bx ?? 0) - (added[0]?.ax ?? 0)).toBe(50.25);
+  // Turned once: the second wall goes down from the right end of the first.
+  expect(added[1]?.ax).toBe(added[0]?.bx);
+  await page.keyboard.press('Control+z');
+
+  // The next shape is added, also while there are no cabinets yet.
+  await page.locator('#svg').hover();
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 200);
+  await pickShape(page, 'Box', '60', '48');
+  await clickPlan(page, 200, 60);
+  const after = await roomOf(page);
+  expect(after.room).toEqual(room);
+  expect(after.walls).toHaveLength(4);
+  await page.keyboard.press('Control+z');
+  expect((await roomOf(page)).walls).toHaveLength(0);
+});
+
+test('a U beside the kitchen snaps to its wall, and its walls stay connected', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await page.locator('#svg').hover();
+  for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 200);
+  const before = await roomOf(page),
+    { w, d } = before.room;
+  await pickShape(page, 'U shape');
+  await page.keyboard.press('r');
+  await dragPlan(page, [w + 7, 3], [w + 100, d - 3]);
+  const { room, walls, items } = await roomOf(page);
+  expect(room).toEqual(before.room);
+  expect(items).toBe(before.items);
+  await expect(page.locator('#svg .bad')).toHaveCount(0);
+  // The walls begin at the outside of the kitchen wall, in line with its back and front wall.
+  expect(walls).toHaveLength(3);
+  expect(Math.min(...walls.flatMap((q) => [q.ax, q.bx]))).toBe(w + 4.5);
+  expect(walls.map((q) => q.ay)).toEqual([-2.25, -2.25, d + 2.25]);
+
+  // Moving the wall across keeps the other two connected to it.
+  const x = walls[1]?.ax ?? 0;
+  await dragPlan(page, [x, d / 2], [x + 20, d / 2]);
+  const moved = (await roomOf(page)).walls;
+  expect([moved[0]?.bx, moved[1]?.ax, moved[2]?.ax]).toEqual([x + 20, x + 20, x + 20]);
+
+  await placeAt(page, 'B24', w + 50, 14);
+  await expect(page.locator('#svg .bad')).toHaveCount(0);
+});
+
+test('a room drawn with the older tools opens as it was', async ({ page }) => {
+  const pts = [
+    { x: 0, y: 0 },
+    { x: 150, y: 0 },
+    { x: 150, y: 70 },
+    { x: 95, y: 125, open: true },
+    { x: 0, y: 125 },
+  ];
+  await page.evaluate((outline) => {
+    const all = JSON.parse(localStorage.getItem('kd.projects') ?? '{}') as Record<
+      string,
+      { room: Record<string, unknown>; items: unknown[] }
+    >;
+    for (const project of Object.values(all)) {
+      Object.assign(project.room, { w: 150, d: 125, pts: outline });
+      project.items = [];
+    }
+    localStorage.setItem('kd.projects', JSON.stringify(all));
+  }, pts);
+  await page.reload();
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await expect(page.locator('.vx')).toHaveCount(5);
+  expect((await roomOf(page)).room.pts).toEqual(pts);
+  await page.getByRole('button', { name: 'Back to a rectangle' }).click();
+  await expect(page.locator('.vx')).toHaveCount(4);
+  const { room } = await roomOf(page);
+  expect([room.w, room.d, room.pts]).toEqual([150, 125, undefined]);
 });
 
 test('a room can have only one or two walls', async ({ page }) => {
   await newProject(page);
   await page.getByRole('tab', { name: 'Room layout' }).click();
-  await page.getByRole('button', { name: 'Draw room' }).click();
-  await clickPlan(page, 0, 0);
-  await clickPlan(page, 140, 0);
-  await page.getByRole('button', { name: 'Finish' }).click();
+  await pickShape(page, 'L shape', '140', '90');
+  await clickPlan(page, 72, 60);
+  await openView(page, 'Elevations');
+  await expect(page.locator('.wl button')).toHaveText(['Wall 1', 'Wall 2']);
+  await openView(page, 'Plan');
+  await clickPlan(page, -2.5, 45);
+  await page.getByLabel('No wall here, open side').check();
+  await openView(page, 'Elevations');
+  await expect(page.locator('.wl button')).toHaveText(['Wall 1']);
+  await openView(page, 'Plan');
   // Going on from the open end makes the new wall part of the room.
-  await page.getByRole('button', { name: 'Draw wall' }).click();
+  await page.getByRole('button', { name: 'Straight wall' }).click();
   await clickPlan(page, 140, 0);
   await clickPlan(page, 140, 90);
   await page.getByRole('button', { name: 'Finish' }).click();
@@ -365,6 +572,580 @@ test('a countertop is resized by dragging and by typing', async ({ page }) => {
   await expect(props.getByLabel('Length')).toHaveValue('60"');
   await page.getByRole('button', { name: 'Make it a free piece' }).click();
   await expect(page.locator('#svg .it.top')).toHaveCount(1);
+});
+
+const RIBBON = ['Home', 'Room layout', 'Items', 'Surfaces', 'Annotations', 'Presentation'];
+
+test('countertop sizes are on the plan on every tab and cover no other text', async ({ page }) => {
+  const sizes = page.locator('#svg .cts');
+  const expected = [
+    '18" × 25 1/2"',
+    '36" × 25 1/2"',
+    '36" × 36"',
+    '60" × 25 1/2"',
+    '75" × 25 1/2"',
+  ];
+  for (const theme of ['Dark mode', 'Light mode']) {
+    await page.getByRole('button', { name: theme }).click();
+    for (const tab of RIBBON) {
+      await page.getByRole('tab', { name: tab }).click();
+      expect((await sizes.allTextContents()).sort(), tab).toEqual(expected);
+      const covered = await page.locator('#svg').evaluate((svg) => {
+        // The letters themselves: a line of text has empty space above and below them.
+        const boxes = [...svg.querySelectorAll('text')].map((e) => {
+          const { left, right, top, bottom } = e.getBoundingClientRect();
+          const m = e.getScreenCTM();
+          const upright = !m || Math.abs(m.b) < Math.abs(m.a);
+          const x = upright ? 0 : (right - left) * 0.24;
+          const y = upright ? (bottom - top) * 0.24 : 0;
+          return {
+            text: e.textContent,
+            size: !!e.closest('.cts'),
+            box: { left: left + x, right: right - x, top: top + y, bottom: bottom - y },
+          };
+        });
+        return boxes
+          .filter((a) => a.size)
+          .flatMap((a) =>
+            boxes
+              .filter(
+                (b) =>
+                  a !== b &&
+                  a.box.left < b.box.right &&
+                  b.box.left < a.box.right &&
+                  a.box.top < b.box.bottom &&
+                  b.box.top < a.box.bottom,
+              )
+              .map((b) => `${a.text} over ${b.text}`),
+          );
+      });
+      expect(covered, tab).toEqual([]);
+    }
+  }
+
+  // A size never catches a click: the cabinet under it is selected and dragged as before.
+  await page.getByRole('tab', { name: 'Home' }).click();
+  const island = await sizes.filter({ hasText: '60"' }).boundingBox();
+  const [x, y] = [(island?.x ?? 0) + 8, (island?.y ?? 0) + (island?.height ?? 0) / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 60, { steps: 4 });
+  await page.mouse.up();
+  await expect(page.locator('#svg .it.sel')).toHaveCount(1);
+  await expect(sizes.filter({ hasText: '60"' })).toHaveCount(0);
+  await expect(sizes.filter({ hasText: '30" × 25 1/2"' })).toHaveCount(2);
+  await page.keyboard.press('Control+z');
+  await expect(sizes.filter({ hasText: '60"' })).toHaveCount(1);
+
+  // The size follows the countertop, also a free piece. A selected one shows its large sizes.
+  await page.getByRole('tab', { name: 'Surfaces' }).click();
+  await clickPlan(page, 80, 88);
+  await expect(sizes).toHaveCount(4);
+  await page.locator('#props').getByLabel('Length').fill('72');
+  await page.locator('#props').getByLabel('Length').press('Enter');
+  await page.getByRole('button', { name: 'Make it a free piece' }).click();
+  await page.keyboard.press('Escape');
+  await expect(sizes.filter({ hasText: '72" × 25 1/2"' })).toHaveCount(1);
+
+  // The quote stays as it was.
+  await page.evaluate(() => {
+    window.print = () => undefined;
+    window.confirm = () => true;
+  });
+  await page.getByRole('button', { name: 'Projects' }).focus();
+  await page.getByRole('tab', { name: 'Home' }).click();
+  await page.getByRole('button', { name: 'Print or PDF' }).click();
+  await expect(page.locator('#print svg').first()).toBeAttached();
+  await expect(page.locator('#print .cts')).toHaveCount(0);
+});
+
+/** Presses the mouse wheel like a button, `times` times in one place. */
+async function pressWheel(page: Page, times: number) {
+  for (let n = 0; n < times; n++) {
+    await page.mouse.down({ button: 'middle' });
+    await page.mouse.up({ button: 'middle' });
+  }
+}
+
+test('pressing the mouse wheel twice fits the plan, and dragging it moves the view', async ({
+  page,
+}) => {
+  const svg = page.locator('#svg');
+  const seen = () => svg.getAttribute('viewBox');
+  const fitted = await seen();
+  // Tells whether the browser may start its own scroll mode.
+  await page.evaluate(() => {
+    window.addEventListener('mousedown', (e) => {
+      document.body.dataset.stopped = String(e.defaultPrevented);
+    });
+  });
+  const box = await svg.boundingBox();
+  const [x, y] = [(box?.x ?? 0) + 200, (box?.y ?? 0) + 200];
+  const zoom = async () => {
+    await page.mouse.move(x, y);
+    await page.mouse.wheel(0, -300);
+    await expect.poll(seen).not.toBe(fitted);
+  };
+
+  await zoom();
+  await pressWheel(page, 2);
+  await expect.poll(seen).toBe(fitted);
+  await expect(page.locator('body')).toHaveAttribute('data-stopped', 'true');
+
+  // The same as the button.
+  await zoom();
+  await page.getByRole('button', { name: 'Fit plan' }).click();
+  await expect.poll(seen).toBe(fitted);
+  await expect(page.getByRole('button', { name: 'Fit plan' })).toHaveAttribute('title', /wheel/);
+
+  // One press does nothing; a drag moves the view, also when it follows a press.
+  await zoom();
+  const zoomed = await seen();
+  await pressWheel(page, 1);
+  await page.waitForTimeout(700);
+  expect(await seen()).toBe(zoomed);
+  await pressWheel(page, 1);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(x + 80, y + 40, { steps: 4 });
+  await page.mouse.up({ button: 'middle' });
+  const moved = await seen();
+  expect(moved).not.toBe(zoomed);
+  expect(moved).not.toBe(fitted);
+  expect(moved?.split(' ').slice(2)).toEqual(zoomed?.split(' ').slice(2));
+
+  // The left button does not fit the view.
+  await page.mouse.dblclick(x, y);
+  expect(await seen()).toBe(moved);
+});
+
+test('backsplash tile is measured on the walls and priced by the square foot', async ({ page }) => {
+  // A project from before tile had a price.
+  await page.evaluate(() => {
+    const all = JSON.parse(localStorage.getItem('kd.projects') ?? '{}') as Record<
+      string,
+      { price: { splash?: number } }
+    >;
+    for (const project of Object.values(all)) delete project.price.splash;
+    localStorage.setItem('kd.projects', JSON.stringify(all));
+  });
+  await removeCabinetPrices(page);
+  await openView(page, 'Price list');
+  const total = page.locator('#main .tot tr.g .num'),
+    tile = page.locator('.sheet').first().getByRole('row').filter({ hasText: 'TILE' });
+  await expect(total).toHaveText('$0.00');
+  // By hand: 54" and 36" of counter x 18", 30" x 30" behind the range, and on the window wall
+  // 77" x 18" and 34" x 6.8" below the window: 4137.2 square inches.
+  await expect(tile).toContainText('Subway tile backsplash, 28.7 sq ft');
+  await expect(page.getByLabel('Backsplash tile $/sq ft')).toHaveValue('0');
+
+  for (const [label, value] of [
+    ['Backsplash tile $/sq ft', '10'],
+    ['Counter $/sq ft', '50'],
+    ['Tax %', '10'],
+  ] as const) {
+    await page.getByLabel(label).fill(value);
+    await page.getByLabel(label).press('Enter');
+  }
+  await expect(tile).toContainText('$287.31');
+  // 2,085.16 for the countertop and 287.31 for the tile, plus tax.
+  await expect(total).toHaveText('$2,609.71');
+
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download for Excel' }).click();
+  const csv = await readFile(await (await download).path(), 'utf8');
+  expect(csv).toMatch(/TILE,"?Subway tile backsplash, 28\.7 sq ft"?,.*287\.31/);
+
+  await page.evaluate(() => {
+    window.print = () => undefined;
+  });
+  page.on('dialog', (dialog) => void dialog.accept());
+  await page.getByRole('button', { name: 'Print quote / PDF' }).click();
+  await expect(page.locator('#print')).toContainText('Subway tile backsplash, 28.7 sq ft');
+  await expect(page.locator('#print')).toContainText('$2,609.71');
+
+  await page.getByLabel('Backsplash', { exact: true }).selectOption('none');
+  await expect(tile).toHaveCount(0);
+  await expect(total).toHaveText('$2,293.67');
+});
+
+test('the whole room can be mirrored, and back', async ({ page }) => {
+  const design = () =>
+    page.evaluate(() => {
+      interface Item {
+        code: string;
+        x: number;
+        y: number;
+        hinge: string;
+      }
+      interface Saved {
+        room: { w: number };
+        items: Item[];
+        updated: number;
+      }
+      const all = JSON.parse(localStorage.getItem('kd.projects') ?? '{}') as Record<string, Saved>;
+      const p = Object.values(all).sort((a, b) => b.updated - a.updated)[0];
+      return { w: p?.room.w ?? 0, items: p?.items ?? [] };
+    });
+  const sizes = () => page.locator('#svg text').allTextContents();
+  await placeCabinet(page, 'B24');
+  const before = await design(),
+    warned = await page.locator('#issues .warn, #main .warn').count(),
+    drawn = (await sizes()).sort();
+  expect(before.items.length).toBeGreaterThan(10);
+  await page.getByRole('button', { name: 'Mirror room' }).click();
+  const after = await design();
+  expect(after.items.map((i) => [i.code, Math.round(after.w - i.x), Math.round(i.y)])).toEqual(
+    before.items.map((i) => [i.code, Math.round(i.x), Math.round(i.y)]),
+  );
+  expect(await page.locator('#issues .warn, #main .warn').count()).toBe(warned);
+  expect((await sizes()).sort()).toEqual(drawn);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  expect((await design()).items).toEqual(before.items);
+});
+
+test('a door size typed while a cabinet is being placed starts a door', async ({ page }) => {
+  await newProject(page);
+  await page.getByPlaceholder('Search code').fill('B24');
+  await page.locator('.card[data-code="B24"]').click();
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await page.getByPlaceholder('Search code').fill('B24');
+  await page.locator('.card[data-code="B24"]').click();
+  const width = page.locator('#ribbon input[data-ui="door.w"]');
+  await width.fill('30');
+  await width.press('Enter');
+  await expect(page.locator('#hint')).toContainText('DOOR30: click where you want it');
+});
+
+test('a discount lowers the total before tax and is on the quote', async ({ page }) => {
+  await removeCabinetPrices(page);
+  await openView(page, 'Price list');
+  const total = page.locator('#main .tot tr.g .num').first();
+  await expect(page.getByLabel('Discount %')).toHaveValue('0');
+  await expect(page.locator('#main .tot').first()).not.toContainText('Discount');
+  for (const [label, value] of [
+    ['Counter $/sq ft', '50'],
+    ['Tax %', '10'],
+    ['Delivery $', '100'],
+  ] as const) {
+    await page.getByLabel(label).fill(value);
+    await page.getByLabel(label).press('Enter');
+  }
+  // 2,085.16 for the countertop, 208.52 tax, 100 delivery.
+  await expect(total).toHaveText('$2,393.67');
+  await page.getByLabel('Discount %').fill('20');
+  await page.getByLabel('Discount %').press('Enter');
+  await expect(page.locator('#main .tot').first()).toContainText('Discount 20%');
+  await expect(page.locator('#main .tot').first()).toContainText('−$417.03');
+  await expect(page.locator('#main .tot').first()).toContainText('Tax 10%');
+  // 1,668.13 plus 166.81 tax, plus delivery without a discount.
+  await expect(total).toHaveText('$1,934.94');
+
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download for Excel' }).click();
+  expect(await readFile(await (await download).path(), 'utf8')).toMatch(/Discount 20%.*-417\.03/);
+
+  await page.evaluate(() => {
+    window.print = () => undefined;
+  });
+  page.on('dialog', (dialog) => void dialog.accept());
+  await page.getByRole('button', { name: 'Print quote / PDF' }).click();
+  await expect(page.locator('#print')).toContainText('Discount 20%');
+  await expect(page.locator('#print')).toContainText('$1,934.94');
+});
+
+test('typing goes on in the next field, and one click is enough after typing', async ({ page }) => {
+  await openView(page, 'Price list');
+  // With the mouse and the keyboard of a person: fill() and click() would find the new field again.
+  const press = async (field: Locator) => {
+    await field.scrollIntoViewIfNeeded();
+    const box = await field.boundingBox();
+    if (!box) throw new Error('The field is not on the page.');
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  };
+  const customer = page.locator('[data-set="customer"]');
+  const address = page.locator('[data-set="address"]');
+  const tax = page.getByLabel('Tax %');
+  await press(customer);
+  await page.keyboard.type('Ann');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('12 Road');
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.type('Ben');
+  await press(address);
+  await page.keyboard.press('End');
+  await page.keyboard.type(' West');
+  await press(tax);
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('7');
+  await expect(customer).toHaveValue('Ben');
+  await expect(address).toHaveValue('12 Road West');
+
+  const assembled = page.locator('[data-set="opts.asm"]');
+  await expect(assembled).not.toBeChecked();
+  await press(assembled);
+  await expect(assembled).toBeChecked();
+  await expect(tax).toHaveValue('7');
+  await press(tax);
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('8');
+  await press(page.getByRole('navigation').getByRole('button', { name: 'Plan' }));
+  await expect(page.locator('#svg')).toBeVisible();
+  await openView(page, 'Price list');
+  await expect(tax).toHaveValue('8');
+});
+
+test('the countertop list has every piece and no prices', async ({ page }) => {
+  await page.evaluate(() => {
+    window.print = () => undefined;
+  });
+  await openView(page, 'Price list');
+  await page.getByLabel('Counter $/sq ft').fill('50');
+  await page.getByLabel('Counter $/sq ft').press('Enter');
+  await page.getByRole('button', { name: 'Print countertop list' }).click();
+  const paper = page.locator('#print'),
+    rows = paper.locator('tbody tr');
+  await expect(rows.first()).toContainText('36" × 36" corner');
+  await expect(rows.filter({ hasText: '60" × 25 1/2"' })).toContainText('13, 14');
+  await expect(rows.filter({ hasText: '75" × 25 1/2"' })).toContainText('36" sink base');
+  await expect(paper).not.toContainText('$');
+  // The pieces add up to what the price list charges for.
+  const feet = (await rows.locator('td:last-child').allTextContents()).map(Number);
+  const total = feet.pop() ?? 0;
+  expect(Math.abs(feet.reduce((a, b) => a + b, 0) - total)).toBeLessThan(0.3);
+  await expect(page.locator('#main .sheet').first()).toContainText(`${total.toFixed(1)} sq ft`);
+});
+
+test('own costs are on the quote, with or without tax', async ({ page }) => {
+  await removeCabinetPrices(page);
+  await openView(page, 'Price list');
+  const totals = page.locator('#main .tot').first(),
+    rows = page.locator('#main .cost');
+  for (const [label, value] of [
+    ['Counter $/sq ft', '50'],
+    ['Tax %', '10'],
+    ['Discount %', '20'],
+  ] as const) {
+    await page.getByLabel(label).fill(value);
+    await page.getByLabel(label).press('Enter');
+  }
+  await expect(totals.locator('tr.g .num')).toHaveText('$1,834.94');
+  await page.getByRole('button', { name: 'Add a cost' }).click();
+  await expect(rows.first().getByLabel('Name of the cost')).toBeFocused();
+  await rows.first().getByLabel('Name of the cost').fill('Remove the <b>old</b> kitchen');
+  await rows.first().getByLabel('Name of the cost').press('Enter');
+  await rows.first().getByLabel('Amount in dollars').fill('$1,000');
+  await rows.first().getByLabel('Amount in dollars').press('Enter');
+  await expect(totals.locator('tr.g .num')).toHaveText('$2,834.94');
+  await expect(totals).toContainText('Remove the <b>old</b> kitchen');
+  await rows.first().getByLabel('Taxed').check();
+  await expect(totals.locator('tr.g .num')).toHaveText('$2,934.94');
+  await page.getByRole('button', { name: 'Add a cost' }).click();
+  await rows.nth(1).getByLabel('Amount in dollars').fill('-34.94');
+  await rows.nth(1).getByLabel('Amount in dollars').press('Enter');
+  await expect(totals.locator('tr.g .num')).toHaveText('$2,900.00');
+
+  await page.reload();
+  await openView(page, 'Price list');
+  await expect(totals.locator('tr.g .num')).toHaveText('$2,900.00');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download for Excel' }).click();
+  const csv = await readFile(await (await download).path(), 'utf8');
+  expect(csv).toMatch(/old<\/b> kitchen.*1000\.00/);
+  expect(csv).toMatch(/Other.*-34\.94/);
+  await rows.first().getByRole('button', { name: 'Remove this cost' }).click();
+  await rows.first().getByRole('button', { name: 'Remove this cost' }).click();
+  await expect(rows).toHaveCount(0);
+  await expect(totals.locator('tr.g .num')).toHaveText('$1,834.94');
+});
+
+test('the quote has the logo and the text of the company', async ({ page }) => {
+  await page.evaluate(() => {
+    window.print = () => undefined;
+    window.confirm = () => true;
+  });
+  await openView(page, 'Price list');
+  const print = async () => {
+    await page.getByRole('button', { name: 'Print quote / PDF' }).click();
+    await expect(page.locator('#print')).toContainText('Item list');
+  };
+  await print();
+  await expect(page.locator('#print .hd img')).toHaveCount(0);
+  await expect(page.locator('#print .terms')).toHaveCount(0);
+
+  const logo = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = [1200, 300];
+    canvas.getContext('2d')?.fillRect(100, 100, 900, 100);
+    return canvas.toDataURL().split(',')[1] ?? '';
+  });
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Choose a logo' }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: 'logo.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(logo, 'base64'),
+  });
+  await expect(page.locator('#main .logo img')).toBeVisible();
+  await page
+    .getByLabel('Text on the quote')
+    .fill('Half now, half on delivery.\n<b>Valid 30 days</b>');
+  await page.getByLabel('Text on the quote').blur();
+
+  await page.reload();
+  await page.evaluate(() => {
+    window.print = () => undefined;
+    window.confirm = () => true;
+  });
+  await openView(page, 'Price list');
+  await print();
+  const size = await page
+    .locator('#print .hd img')
+    .evaluate((i: HTMLImageElement) => [i.naturalWidth, i.naturalHeight]);
+  expect(size).toEqual([600, 150]);
+  await expect(page.locator('#print .terms')).toHaveText(
+    'Half now, half on delivery.\n<b>Valid 30 days</b>',
+  );
+  await page.emulateMedia({ media: 'print' });
+  const box = await page.locator('#print .hd img').boundingBox();
+  expect(box?.height).toBeLessThanOrEqual(80);
+  expect((box?.width ?? 0) / (box?.height ?? 1)).toBeCloseTo(4, 1);
+  await page.emulateMedia({ media: 'screen' });
+
+  await page.getByRole('button', { name: 'Remove logo' }).click();
+  await print();
+  await expect(page.locator('#print .hd img')).toHaveCount(0);
+});
+
+test('all projects go into one file and come back in another browser', async ({
+  page,
+  browser,
+}) => {
+  await openView(page, 'Price list');
+  const company = page.locator('[data-sset="company"]');
+  await company.fill('Test Kitchens');
+  await company.blur();
+  await openView(page, 'Plan');
+  await page.getByLabel('Project name').fill('First kitchen');
+  await page.getByLabel('Project name').press('Enter');
+  await newProject(page);
+  await page.getByLabel('Project name').fill('Second kitchen');
+  await page.getByLabel('Project name').press('Enter');
+  await placeCabinet(page, 'B24');
+  await page.getByRole('button', { name: 'Projects' }).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Back up all projects' }).click();
+  const file = await (await download).path();
+
+  const other = await browser.newContext();
+  const there = await other.newPage();
+  await servePhotos(there);
+  await there.addInitScript(() => {
+    if (localStorage.getItem('kd.projects') === null) localStorage.setItem('kd.projects', '{}');
+  });
+  await there.goto(page.url());
+  const open = async () => {
+    await there.getByRole('button', { name: 'Projects' }).click();
+    const chooser = there.waitForEvent('filechooser');
+    await there.getByRole('button', { name: 'Open from file' }).click();
+    await (await chooser).setFiles(file);
+  };
+  await open();
+  await expect(there.locator('#toast')).toContainText('2 projects added');
+  expect(await there.evaluate(() => localStorage.getItem('kd.settings'))).toContain(
+    'Test Kitchens',
+  );
+  const rows = there.locator('#modal tbody tr');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.filter({ hasText: 'First kitchen' })).toContainText('20 items');
+  await rows.filter({ hasText: 'Second kitchen' }).getByRole('button', { name: 'Open' }).click();
+  await expect(planItems(there)).toHaveCount(1);
+
+  // The version that was changed here stays, and the one from the backup is added beside it.
+  await there.getByLabel('Project name').fill('Second kitchen, changed');
+  await there.getByLabel('Project name').press('Enter');
+  await open();
+  await expect(there.locator('#toast')).toContainText('1 was already here');
+  await expect(rows.filter({ hasText: 'Second kitchen, changed' })).toHaveCount(1);
+  await expect(rows.filter({ hasText: 'Second kitchen (from backup)' })).toHaveCount(1);
+  await other.close();
+});
+
+test('opening an older file asks before it replaces later work', async ({ page }) => {
+  await newProject(page);
+  await placeCabinet(page, 'B24');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save file' }).click();
+  const file = await (await download).path();
+  await placeCabinet(page, 'B30');
+  const drawn = await planItems(page).count();
+  expect(drawn).toBe(2);
+  const open = async (yes: boolean) => {
+    page.once('dialog', (dialog) => {
+      expect(dialog.message()).toContain('newer changes');
+      void (yes ? dialog.accept() : dialog.dismiss());
+    });
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Open file' }).click();
+    await (await chooser).setFiles(file);
+  };
+  await open(false);
+  await expect(page.getByLabel('Project name')).toHaveValue('New project (from file)');
+  await expect(planItems(page)).toHaveCount(1);
+  await page.getByRole('button', { name: 'Projects' }).click();
+  const mine = page.locator('#modal tbody tr').filter({ hasText: '2 items' });
+  await mine.getByRole('button', { name: 'Open' }).click();
+  await expect(planItems(page)).toHaveCount(2);
+  await open(true);
+  await expect(page.getByLabel('Project name')).toHaveValue('New project');
+  await expect(planItems(page)).toHaveCount(1);
+});
+
+test('a 4" backsplash is part of the countertop', async ({ page }) => {
+  const splash = page.getByLabel('Backsplash', { exact: true }),
+    row = (code: string) =>
+      page.locator('.sheet').first().getByRole('row').filter({ hasText: code });
+  await removeCabinetPrices(page);
+  await openView(page, 'Price list');
+  for (const label of ['Backsplash tile $/sq ft', 'Counter $/sq ft']) {
+    await page.getByLabel(label).fill('50');
+    await page.getByLabel(label).press('Enter');
+  }
+  await expect(row('COUNTER')).toContainText('Marble, 41.7 sq ft');
+  await splash.selectOption({ label: '4" countertop' });
+  // By hand: 54" and 36" beside the range and 111" on the window wall, 4" high: 5.6 sq ft more.
+  await expect(row('COUNTER')).toContainText('Marble, 47.3 sq ft, with 4" backsplash');
+  await expect(row('COUNTER')).toContainText('$2,364.32');
+  await expect(row('TILE')).toHaveCount(0);
+  await expect(page.locator('.tot tr.g .num')).toHaveText('$2,364.32');
+
+  await openView(page, 'Elevations');
+  await expect(page.locator('#svg .strip')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Left', exact: true }).click();
+  await expect(page.locator('#svg .strip')).toHaveCount(1);
+  await expect(page.locator('#svg .strip')).toHaveAttribute('width', '111');
+
+  await openView(page, '3D');
+  const canvas = page.locator('#gl canvas');
+  await expect(canvas).toBeVisible();
+  const strip = await canvas.screenshot();
+  await splash.selectOption('none');
+  await expect(async () => {
+    expect((await canvas.screenshot()).equals(strip)).toBe(false);
+  }).toPass();
+});
+
+test('a 4" backsplash follows a separate countertop piece', async ({ page }) => {
+  await newProject(page);
+  await page.getByRole('tab', { name: 'Surfaces' }).click();
+  await page.getByLabel('Backsplash', { exact: true }).selectOption('4in');
+  await page.getByRole('button', { name: 'Add piece' }).click();
+  await clickPlan(page, 72, 8);
+  await expect(page.locator('#svg .it.top')).toHaveCount(1);
+  await openView(page, 'Price list');
+  // 48" x 25 1/2" and 48" x 4".
+  await expect(page.locator('#main')).toContainText('White quartz, 9.8 sq ft, with 4" backsplash');
 });
 
 test('moldings and accessories are part of the design and of the price list', async ({ page }) => {
@@ -587,7 +1368,7 @@ test('a photo render starts in an angled room', async ({ page }) => {
   await placeCabinet(page, 'B24');
   await page.getByRole('button', { name: 'Add window' }).click();
   await clickPlan(page, 40, 1);
-  await page.getByRole('button', { name: 'Render' }).click();
+  await page.getByRole('button', { name: 'Render', exact: true }).click();
   // Shown once the whole scene is built. Preparing the graphics card after that can take a minute.
   await expect(page.locator('#pts')).toContainText(/Setting up the lights|Calculating light/, {
     timeout: 60_000,
@@ -628,7 +1409,7 @@ for (const engine of ['the engine of this computer', 'no WebGPU']) {
     await openView(page, 'Plan');
     const before = await saved();
 
-    await page.getByRole('button', { name: 'Render' }).click();
+    await page.getByRole('button', { name: 'Render', exact: true }).click();
     await expect(page.locator('#pts')).toContainText('Done', { timeout: PHOTO_TIME });
     const download = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Save image' }).click();
@@ -651,7 +1432,7 @@ test('a photo can be stopped and started again', async ({ page }) => {
   test.setTimeout(PHOTO_TIME * 1.2);
   await smallPhotos(page);
   await page.reload();
-  await page.getByRole('button', { name: 'Render' }).click();
+  await page.getByRole('button', { name: 'Render', exact: true }).click();
   await expect(page.locator('#pts')).not.toBeEmpty();
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(page.locator('#pt')).toHaveCount(0);
@@ -663,7 +1444,7 @@ test('a photo can be stopped and started again', async ({ page }) => {
     expect((await canvas.screenshot()).equals(overview)).toBe(false);
   }).toPass();
 
-  await page.getByRole('button', { name: 'Render' }).click();
+  await page.getByRole('button', { name: 'Render', exact: true }).click();
   // Another choice starts the photo anew.
   await page.getByLabel('Light').selectOption('night');
   await expect(page.locator('#pts')).toContainText('Done', { timeout: PHOTO_TIME });
@@ -681,6 +1462,29 @@ test('elevations and the 3D view draw the kitchen', async ({ page }) => {
   await expect(async () => {
     expect((await canvas.screenshot()).equals(overview)).toBe(false);
   }).toPass();
+});
+
+test('pressing the mouse wheel twice in 3D goes back to the overview', async ({ page }) => {
+  test.slow(); // GitHub's computers have no graphics card.
+  await openView(page, '3D');
+  await expect(page.locator('#gl canvas')).toBeVisible();
+  const save = page.locator('#main').getByRole('button', { name: 'Save this view' });
+  await save.click();
+  await page.getByRole('button', { name: 'Inside' }).click();
+  await save.click();
+  await page.locator('#gl canvas').hover();
+  await pressWheel(page, 2);
+  await save.click();
+  const [overview, inside, last] = await savedViews(page);
+  expect(inside?.pos).not.toEqual(overview?.pos);
+  expect(last?.pos).toEqual(overview?.pos);
+  expect(last?.target).toEqual(overview?.target);
+
+  // The elevations always fill the window, so there it changes nothing.
+  await openView(page, 'Elevations');
+  await page.locator('#svg').hover();
+  await pressWheel(page, 2);
+  await expect(page.locator('#svg[data-k=elev]')).toBeVisible();
 });
 
 test('a narrow walkway gives a warning until the island is moved away', async ({ page }) => {
@@ -779,6 +1583,7 @@ async function pricedKitchen(page: Page) {
   await setNumber(page, 'Markup %', '37');
   await setNumber(page, 'Tax %', '8.25');
   await setNumber(page, 'Counter $/sq ft', '59');
+  await setNumber(page, 'Backsplash tile $/sq ft', '23');
   await setNumber(page, 'Delivery $', '321');
   await setNumber(page, 'Installation $', '876');
 }
@@ -1118,7 +1923,233 @@ test('the quote has new pictures of the ticked views', async ({ page }) => {
   });
 });
 
-test('a quote without saved views has no pictures', async ({ page }) => {
+/** Opens the Render window and waits until the invented picture is finished. */
+async function makeRender(page: Page) {
+  // The button does nothing while the 3D part is still loading.
+  await openView(page, '3D');
+  await expect(page.locator('#gl canvas')).toBeVisible({ timeout: 20_000 });
+  await page.getByRole('button', { name: 'Render', exact: true }).click();
+  await expect(page.locator('#pt canvas')).toBeVisible();
+  await expect(page.locator('#rnsave')).toHaveText('Save to quote');
+  await expect(page.locator('#rnsave')).toBeDisabled();
+  await finishRender(page);
+}
+
+const closeWindow = (page: Page) =>
+  page.locator('#modal').getByRole('button', { name: 'Close' }).click();
+
+async function saveRender(page: Page) {
+  await makeRender(page);
+  await page.getByRole('button', { name: 'Save to quote' }).click();
+  await expect(page.locator('#rnsave')).toHaveText(/Saved to quote/);
+  await expect(page.locator('#rnsave')).toBeDisabled();
+  await expect(page.locator('#toast')).toContainText('is saved in the quote');
+  await closeWindow(page);
+}
+
+/** How many pictures of renders are kept on this computer. */
+const keptPictures = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<number>((done, fail) => {
+        const open = indexedDB.open('cabinet-studio-renders', 1);
+        open.onupgradeneeded = () =>
+          open.result.createObjectStore('pictures', { keyPath: 'id' }) as unknown;
+        open.onerror = () => {
+          fail(new Error('The pictures could not be read.'));
+        };
+        open.onsuccess = () => {
+          const count = open.result.transaction('pictures').objectStore('pictures').count();
+          count.onsuccess = () => {
+            open.result.close();
+            done(count.result);
+          };
+        };
+      }),
+  );
+
+test('only renders that were saved are in the quote, and they stay there', async ({ page }) => {
+  test.slow(); // GitHub's computers have no graphics card.
+  await fakeRenders(page);
+  await page.reload();
+  await countPrints(page);
+  const files: string[] = [];
+  page.on('download', (file) => files.push(file.suggestedFilename()));
+
+  // A finished render that was not saved leaves no trace.
+  await makeRender(page);
+  await closeWindow(page);
+  expect(await printQuote(page)).toEqual([]);
+
+  await saveRender(page);
+  await saveRender(page);
+  expect(files).toEqual([]);
+  const names = page.getByLabel('Name of the render');
+  await expect(names.nth(0)).toHaveValue('Render 1');
+  await names.nth(1).fill('Evening');
+  await names.nth(1).press('Enter');
+  await page.locator('#main').getByRole('button', { name: 'Save this view' }).click();
+  const printed = await printQuote(page);
+  expect(printed.map(({ name, width }) => [name, width])).toEqual([
+    ['Render 1', 1600],
+    ['Evening', 1600],
+    ['View 1', 1600],
+  ]);
+
+  // The plan has no strip, so the Presentation tab leads to it.
+  await page.reload();
+  await page.getByRole('tab', { name: 'Presentation' }).click();
+  await page.getByRole('button', { name: 'Saved renders' }).click();
+  await expect(names.nth(1)).toHaveValue('Evening');
+  await expect(page.locator('.vp img[src^="data:"]')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Show this render' }).nth(1).click();
+  await expect(page.locator('#modal h2')).toHaveText('Evening');
+  await expect(page.locator('#modal img')).toBeVisible();
+  await closeWindow(page);
+
+  await page.getByLabel('Show in quote').nth(0).uncheck();
+  await countPrints(page);
+  const again = await printQuote(page);
+  expect(again.map(({ name }) => name)).toEqual(['Evening', 'View 1']);
+  // Compared here, because a failed comparison of the pictures would print them.
+  expect(again[0]?.src === printed[1]?.src).toBe(true);
+});
+
+test('a render from before a change is marked in the app, not on the quote', async ({ page }) => {
+  test.slow(); // GitHub's computers have no graphics card.
+  await fakeRenders(page);
+  await page.reload();
+  await countPrints(page);
+  await saveRender(page);
+  const old = page.locator('.vw').getByText('Older than the design');
+  await expect(old).toHaveCount(0);
+  // The customer's name does not change the picture.
+  await page.getByLabel('Project name').fill('Smith kitchen');
+  await page.getByLabel('Project name').press('Enter');
+  await expect(old).toHaveCount(0);
+
+  await page.locator('[data-act="style"][data-k="color"][data-v="SW"]').click();
+  await expect(old).toBeVisible();
+  expect((await printQuote(page)).map(({ name }) => name)).toEqual(['Render 1']);
+  await expect(page.locator('#print')).not.toContainText('Older');
+
+  await page.reload();
+  await openView(page, '3D');
+  await expect(old).toBeVisible();
+  await page.locator('[data-act="style"][data-k="color"][data-v="SE"]').click();
+  await expect(old).toHaveCount(0);
+});
+
+test('saved renders travel in the file and are deleted when nobody uses them', async ({ page }) => {
+  test.slow(); // GitHub's computers have no graphics card.
+  await fakeRenders(page);
+  await page.reload();
+  await saveRender(page);
+  await saveRender(page);
+  const cards = page.getByLabel('Name of the render');
+  await page.locator('.vw').nth(0).getByRole('button', { name: 'Delete' }).click();
+  await expect(cards).toHaveCount(1);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(cards).toHaveCount(2);
+  await expect(page.locator('.vp img[src^="data:"]')).toHaveCount(2);
+  await page.locator('.vw').nth(0).getByRole('button', { name: 'Delete' }).click();
+  await expect(cards).toHaveCount(1);
+  expect(await keptPictures(page)).toBe(2);
+  // Undo ends with the reload, so the deleted picture goes too.
+  await page.reload();
+  await expect.poll(() => keptPictures(page)).toBe(1);
+
+  await page.getByRole('tab', { name: 'Home' }).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save file' }).click();
+  const file = await readFile(await (await download).path());
+
+  // A copy shares the picture. It stays until the last project that uses it is deleted.
+  await openView(page, '3D');
+  await page.getByRole('button', { name: 'Projects' }).click();
+  await page.locator('#modal').getByRole('button', { name: 'Copy' }).click();
+  await expect(cards).toHaveCount(1);
+  await page.evaluate(() => {
+    window.confirm = () => true;
+  });
+  await page.getByRole('button', { name: 'Projects' }).click();
+  await page.locator('#modal').getByRole('button', { name: 'Delete' }).click();
+  await expect(page.locator('#modal').getByRole('button', { name: 'Delete' })).toHaveCount(0);
+  expect(await keptPictures(page)).toBe(1);
+  await page.locator('#modal').getByRole('button', { name: 'New blank project' }).click();
+  await page.getByRole('button', { name: 'Projects' }).click();
+  await page.locator('#modal').getByRole('button', { name: 'Delete' }).click();
+  await expect.poll(() => keptPictures(page)).toBe(0);
+
+  // The file brings the picture to a computer that never had it.
+  await page.reload();
+  await page.getByRole('button', { name: 'Projects' }).click();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Open from file' }).click();
+  await (
+    await chooser
+  ).setFiles({ name: 'kitchen.json', mimeType: 'application/json', buffer: file });
+  await expect(planItems(page)).toHaveCount(20);
+  await countPrints(page);
+  expect((await printQuote(page)).map(({ name, width }) => [name, width])).toEqual([
+    ['Render 2', 1600],
+  ]);
+  await openView(page, '3D');
+  await expect(page.locator('.vp img[src^="data:"]')).toHaveCount(1);
+});
+
+test('a render that does not fit on the computer leaves the project as it was', async ({
+  page,
+}) => {
+  await fakeRenders(page);
+  await page.reload();
+  const { origin } = new URL(page.url());
+  const browser = await page.context().newCDPSession(page);
+  const room = (size: { quotaSize?: number }) =>
+    browser.send('Storage.overrideQuotaForOrigin', { origin, ...size });
+  await room({ quotaSize: 1000 });
+  await makeRender(page);
+  const save = page.getByRole('button', { name: 'Save to quote' });
+  await save.click();
+  await expect(page.locator('#toast')).toContainText('no room left for the picture');
+  await expect(page.locator('#toast')).toContainText('Your project is safe');
+
+  // Projects are kept in another place, which can be full as well.
+  await room({});
+  await page.evaluate(() => {
+    for (let size = 2 ** 22; size >= 1; size /= 2)
+      try {
+        localStorage.setItem(`filler${String(size)}`, 'x'.repeat(size));
+        localStorage.setItem(`filler${String(size)}b`, 'x'.repeat(size));
+      } catch {
+        // Too large: the next one is half of it.
+      }
+  });
+  await save.click();
+  await expect(page.locator('#rnsave')).toHaveText('Save to quote');
+  await expect(page.locator('#toast')).toContainText('no room left for the picture');
+  await expect(page.getByLabel('Name of the render')).toHaveCount(0);
+
+  // With room again the same button works, and nothing is there twice.
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith('filler')) localStorage.removeItem(key);
+  });
+  await save.click();
+  await expect(page.locator('#rnsave')).toHaveText(/Saved to quote/);
+  await closeWindow(page);
+  await expect(page.getByLabel('Name of the render')).toHaveCount(1);
+  await page.reload();
+  await expect(planItems(page)).toHaveCount(20);
+});
+
+test('a quote without saved views and renders has no pictures', async ({ page }) => {
+  // Downloading a picture does not put it into the quote.
+  await openView(page, '3D');
+  await expect(page.locator('#gl canvas')).toBeVisible({ timeout: 20_000 });
+  const download = page.waitForEvent('download');
+  await page.locator('#main').getByRole('button', { name: 'Download picture' }).click();
+  expect((await download).suggestedFilename()).toBe('Sample kitchen-3d.jpg');
   await page.getByRole('tab', { name: 'Presentation' }).click();
   await countPrints(page);
   expect(await printQuote(page)).toEqual([]);

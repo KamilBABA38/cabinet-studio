@@ -141,29 +141,64 @@ export function openRoom(p, depth = 120, other = false) {
   }
   return clockwise(c);
 }
-/* The walls around outline p, as lines [a, b] through their middle, so that the space between them
-   keeps the size of p. Open sides get no wall. */
-export function roomWalls(p, t = WALL) {
-  const n = p.length,
-    L = p.map((a, j) => {
-      const b = p[(j + 1) % n],
-        l = Math.hypot(b.x - a.x, b.y - a.y),
-        u = [(b.x - a.x) / l, (b.y - a.y) / l],
-        o = a.open ? 0 : t / 2;
-      return { u, x: a.x + u[1] * o, y: a.y - u[0] * o, open: a.open };
-    }),
-    V = p.map((a, j) => {
-      const A = L[(j + n - 1) % n],
-        B = L[j],
-        s = A.u[0] * B.u[1] - A.u[1] * B.u[0];
-      if (Math.abs(s) < 0.02)
-        return A.open
-          ? { x: B.x, y: B.y }
-          : { x: a.x + A.u[1] * (t / 2), y: a.y - A.u[0] * (t / 2) };
-      const k = ((B.x - A.x) * B.u[1] - (B.y - A.y) * B.u[0]) / s;
-      return { x: A.x + A.u[0] * k, y: A.y + A.u[1] * k };
-    });
-  return V.map((a, j) => [a, V[(j + 1) % n]]).filter((_, j) => !p[j].open);
+/* The smallest closed rooms that walls make together, as [outline, walls]. Rooms can share a wall. */
+function closedRooms(walls) {
+  let all = walls;
+  /* walls with a loose end close nothing */
+  for (let n = -1; n !== all.length;) {
+    n = all.length;
+    all = all.filter((w) =>
+      ['a', 'b'].every((e) => endsAt(all, { x: w[e + 'x'], y: w[e + 'y'] }, w.id).length),
+    );
+  }
+  const steps = all.flatMap((w) => [
+      { w, e: 'a', o: 'b' },
+      { w, e: 'b', o: 'a' },
+    ]),
+    from = (s) => ({ x: s.w[s.e + 'x'], y: s.w[s.e + 'y'] }),
+    to = (s) => ({ x: s.w[s.o + 'x'], y: s.w[s.o + 'y'] }),
+    rot = (s) => degrees(to(s).x - from(s).x, to(s).y - from(s).y),
+    done = new Set(),
+    out = [];
+  for (const s0 of steps) {
+    if (done.has(s0)) continue;
+    const p = [];
+    /* turn right as sharply as possible at every corner: clockwise around the nearest floor */
+    for (let s = s0; !done.has(s);) {
+      done.add(s);
+      p.push(s);
+      const turn = (q) => norm(rot(q) - rot(s) + 180);
+      s = steps
+        .filter((q) => q.w !== s.w && near(from(q), to(s)))
+        .reduce((m, q) => (turn(q) > turn(m) ? q : m));
+    }
+    const o = p.map(from);
+    if (area2(o) > 0 && !tangled(o)) out.push([o, p.map((s) => s.w)]);
+  }
+  return out;
+}
+/* Walls that face one open floor, from corner p of wall w. hand: the floor lies on the right (1) or on
+   the left (-1). Walls that are not in `left` have their floor already, but can also be the side of
+   this one. Returns the corners and the walls. */
+function openWalls(all, left, w, p, hand) {
+  const pts = [p],
+    walls = [];
+  for (let n = endsAt([w], p)[0]; n;) {
+    walls.push(n.w);
+    const a = pts.at(-1),
+      q = { x: n.w[n.o + 'x'], y: n.w[n.o + 'y'] },
+      way = degrees(q.x - a.x, q.y - a.y);
+    pts.push(q);
+    n = endsAt(all, q)
+      .filter((m) => !walls.includes(m.w))
+      .map((m) => ({
+        ...m,
+        turn: hand * (norm(degrees(m.w[m.o + 'x'] - q.x, m.w[m.o + 'y'] - q.y) - way + 180) - 180),
+      }))
+      .filter((m) => left.has(m.w) || m.turn > 10)
+      .sort((m, k) => k.turn - m.turn)[0];
+  }
+  return { pts, walls, ok: walls.every((m) => left.has(m)) || area2(pts) * hand > 0 };
 }
 /* Walls that stand outside the room are a room of their own: connected ones share one floor.
    Returns a list of outlines like room.pts. */
@@ -177,22 +212,31 @@ export function wallFloors(P) {
       }),
     ),
     out = [];
+  const outside = [...left];
+  for (const [f, all] of closedRooms(outside)) {
+    out.push(f);
+    for (const w of all) left.delete(w);
+  }
   while (left.size) {
-    const free = [...left],
-      ends = (w) => [
-        { x: w.ax, y: w.ay },
-        { x: w.bx, y: w.by },
-      ],
-      next = (p) => endsAt(free, p).filter((n) => left.has(n.w)),
-      /* begin at a loose end when there is one */
-      w0 = free.find((w) => ends(w).some((p) => next(p).length === 1)) ?? free[0],
-      p = [ends(w0).find((q) => next(q).length === 1) ?? ends(w0)[0]];
-    for (let n = next(p[0])[0]; n; n = next(p.at(-1))[0]) {
-      left.delete(n.w);
-      p.push({ x: n.w[n.o + 'x'], y: n.w[n.o + 'y'] });
-    }
-    const loop = p.length > 3 && near(p[0], p.at(-1));
-    let f = loop ? clockwise(p.slice(0, -1)) : openRoom(p);
+    /* begin at a loose end when there is one */
+    const start = [...left].flatMap((w) => [
+        { w, p: { x: w.ax, y: w.ay } },
+        { w, p: { x: w.bx, y: w.by } },
+      ]),
+      { w: w0, p: p0 } =
+        start.find((q) => endsAt(outside, q.p).length === 1) ??
+        start.find((q) => endsAt([...left], q.p).length === 1) ??
+        start[0],
+      [best] = [
+        openWalls(outside, left, w0, p0, 1),
+        openWalls(outside, left, w0, p0, -1),
+        openWalls([...left], left, w0, p0, 1),
+      ]
+        .filter((q) => q.ok)
+        .sort((q, k) => k.walls.length - q.walls.length),
+      p = best.pts;
+    for (const w of best.walls) left.delete(w);
+    let f = openRoom(p);
     if (p.length === 2) {
       /* the side with cabinets, or else the one away from the room */
       const a = face(p[0], p[1], {}),

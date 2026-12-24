@@ -1,0 +1,68 @@
+/* The whole design seen in a mirror: left becomes right. Pure and unit-tested.
+   The room keeps its place and size, so x becomes the width of the room minus x. */
+import { clockwise } from './geometry.js';
+import { textWidth } from './topsizes.js';
+
+const round = (n) => Math.round(n * 1e6) / 1e6 + 0;
+const turned = (deg) => (((round(deg) % 360) + 360) % 360) + 0;
+
+/* Exchanges two fields, also when only one of them is there */
+function swap(o, a, b) {
+  const { [a]: x, [b]: y, ...rest } = o;
+  if (y !== undefined) rest[a] = y;
+  if (x !== undefined) rest[b] = x;
+  return rest;
+}
+
+/* Corner cabinets are the same in the mirror, only a quarter turn further: their corner is at the back
+   left of the item. All others keep their back at the wall and change sides. */
+function item(i, flip, isCorner) {
+  const corner = isCorner(i),
+    n = swap({ ...i, x: flip(i.x), rot: turned((corner ? 90 : 0) - i.rot) }, 'tl', 'tr');
+  /* a cabinet without a side is hinged on the left */
+  if (i.hinge || i.src === 'cab') n.hinge = i.hinge === 'R' ? 'L' : 'R';
+  if (i.ct && !corner) n.ct = swap(i.ct, 'l', 'r');
+  if (corner && i.w !== i.d) [n.w, n.d] = [i.d, i.w];
+  return n;
+}
+
+function note(n, flip) {
+  if (n.k === 'dim') return { ...n, x: flip(n.x), x2: flip(n.x2), o: 0 - n.o };
+  if (n.k === 'arrow') return { ...n, x: flip(n.x), x2: flip(n.x2) };
+  /* a text begins at its left end */
+  const w = Math.max(
+    ...String(n.t ?? '')
+      .split('\n')
+      .map((q) => textWidth(q, n.fs || 5)),
+  );
+  return { ...n, x: round(flip(n.x) - w) };
+}
+
+function corners(pts, flip) {
+  const p = clockwise(pts.map((q) => ({ ...q, x: flip(q.x) }))),
+    /* wall 1 starts at the back left corner */
+    k = p.reduce((m, q, j) => (q.x + q.y < p[m].x + p[m].y - 0.01 ? j : m), 0);
+  return [...p.slice(k), ...p.slice(0, k)];
+}
+
+/**
+ * @param {object} P the project
+ * @param {(item: object) => boolean} isCorner
+ */
+export function mirrored(P, isCorner) {
+  const flip = (x) => round(P.room.w - x),
+    n = {
+      ...P,
+      items: P.items.map((i) => item(i, flip, isCorner)),
+      walls: P.walls.map((w) => ({ ...w, ax: flip(w.bx), ay: w.by, bx: flip(w.ax), by: w.ay })),
+      notes: P.notes.map((q) => note(q, flip)),
+    };
+  if (P.room.pts) n.room = { ...P.room, pts: corners(P.room.pts, flip) };
+  if (P.views)
+    n.views = P.views.map((v) => ({
+      ...v,
+      pos: [flip(v.pos[0]), v.pos[1], v.pos[2]],
+      target: [flip(v.target[0]), v.target[1], v.target[2]],
+    }));
+  return n;
+}

@@ -23,5 +23,6 @@ The earlier first slice stays in `apps/studio` as the reference for the typed pa
 - The designer uses inches as floating point numbers and plain JavaScript, unlike `packages/`. Move a
   rule into a package when it needs real change, with tests that pin today's behaviour first.
 - Photo textures, props, sky and the denoiser's weights still load from the internet.
-- Partner prices and projects live in `apps/designer/private/`, outside Git. A build contains them.
+- Partner prices and projects live in `apps/designer/private/`. A build contains them. Projects are
+  outside Git; the prices are in it since [decision 4](0004-tauri-desktop-app.md) was changed.
 - Saved data keeps its `kd.` localStorage keys and version 4 project format.

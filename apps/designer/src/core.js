@@ -1,3 +1,5 @@
+import * as B from './backsplash.js';
+import { addProjects, isBackup, losesWork, makeBackup } from './backup.js';
 import * as C from './clearance.js';
 import * as G from './geometry.js';
 import * as GR from './group.js';
@@ -6,11 +8,27 @@ import * as D from './doorstyles.js';
 import { LC_DATE, LC_REV, lineCraftItems } from './linecraft.js';
 import * as M from './moldings.js';
 import { accessoryText, orderList } from './orderlist.js';
-import { largePicture, moveViews, nextName, readViews } from './views.js';
+import {
+  dropUnused,
+  isFull,
+  isRenderPicture,
+  loadPictures,
+  lookOf,
+  quoteLayout,
+  readRenders,
+  savePictures,
+} from './renders.js';
+import * as SH from './shapes.js';
+import { dashes, placeSizes, quad, textWidth } from './topsizes.js';
+import { moveViews, nextName, readViews } from './views.js';
+import { mirrored } from './mirror.js';
+import { amount, readCosts, splitCosts } from './costs.js';
+import { wheelClicks } from './wheelclick.js';
 import {
   MATS,
   cutPhoto,
   isMaterial,
+  isPicture,
   loadImage,
   loadMaterials,
   removeMaterial,
@@ -424,6 +442,7 @@ const STYLE = {
     ['none', ['Yok', 'None']],
     ['subway', ['Metro fayans', 'Subway tile']],
     ['slab', ['Tezgâhla aynı', 'Same as counter']],
+    [B.STRIP, '4" countertop'],
   ],
 };
 const STYLE_L = {
@@ -502,7 +521,17 @@ function blank(name) {
       splash: 'subway',
     },
     opts: { counter: true, toe: true, crown: false, ctO: 1.5, ctT: 1.5 },
-    price: { styleUp: 0, mult: 1, markup: 0, tax: 0, counter: 0, delivery: 0, install: 0 },
+    price: {
+      styleUp: 0,
+      mult: 1,
+      markup: 0,
+      tax: 0,
+      counter: 0,
+      splash: 0,
+      disc: 0,
+      delivery: 0,
+      install: 0,
+    },
     updated: Date.now(),
   };
 }
@@ -622,6 +651,7 @@ const ui = {
   crown: 'CM',
   px: 0.2,
   step: 15,
+  shape: { w: 144, d: 120 },
   win: { w: 36, h: 42, z: 38 },
   door: { w: 32, h: 80 },
   top: { w: 48, d: 25.5 },
@@ -634,8 +664,9 @@ function save() {
   P.updated = Date.now();
   const a = store.get('projects', {});
   a[P.id] = P;
-  store.set('projects', a);
+  const ok = store.set('projects', a);
   store.set('last', P.id);
+  return ok;
 }
 function followMolds() {
   if (P.items.some((i) => M.isMold(i) && i.on))
@@ -655,9 +686,10 @@ function commit() {
     if (undoS.length > 80) undoS.shift();
     redoS.length = 0;
   }
-  save();
+  const ok = save();
   snap0 = JSON.stringify(P);
   render();
+  return ok;
 }
 function travel(a, b) {
   if (!a.length) return;
@@ -678,7 +710,6 @@ function openProject(p) {
   undoS.length = redoS.length = 0;
   save();
   snap0 = JSON.stringify(P);
-  K.shot = null;
   K.view?.reset();
   render();
 }
@@ -946,10 +977,10 @@ function warnProps(i) {
     )}${list.length > 6 ? `<p class="mut">And ${list.length - 6} more.</p>` : ''}<button class="bare" data-act="tab" data-v="notes">Change the limits</button></section>`;
 }
 /* The same warnings on the plan: the narrow place with its size, or the two spaces that cross */
-function warnSVG() {
+function warnSVG(warnings) {
   const p = ui.px,
     pt = (q) => `${q[0]} ${q[1]}`;
-  return C.mergeWarnings(allWarnings())
+  return warnings
     .map((w) => {
       if (w.k !== 'gap')
         return `<g class="cw"><path class="z" d="${w.zones.map((z) => `M${poly(z)}Z`).join('')}"/><circle cx="${w.at[0]}" cy="${w.at[1]}" r="${9 * p}"/><text x="${w.at[0]}" y="${w.at[1] + 5 * p}" text-anchor="middle" style="font-size:${14 * p}px">!</text></g>`;
@@ -1212,6 +1243,30 @@ function counterPoly(i) {
     [-w - h.l, d + o],
   ];
 }
+/* The pieces of the backsplash. The price, the 3D view and the elevations all use these. */
+function splash() {
+  const F = faces(),
+    on = P.opts.counter;
+  return B.backsplash({
+    style: P.style.splash,
+    faces: F,
+    opens: (f) => opensOn(f, F),
+    thick: topThick(),
+    items: P.items.map((i) => {
+      const free = i.type === 'top',
+        own = free || on ? counterPoly(i) : null,
+        top = own ? i : on && !free ? coveredBy(i) : null;
+      return {
+        ...i,
+        work: top ? workTop(top) : null,
+        top: own && own.map((q) => toWorld(i, ...q)),
+        mat: i.cmat || P.style.counter,
+        upper: layerOf(i) === 'upper',
+        corner: isCorner(i),
+      };
+    }),
+  });
+}
 const crowned = (i) =>
   i.src === 'cab' &&
   (UPPER.has(i.type) || TALLT.has(i.type)) &&
@@ -1448,16 +1503,25 @@ function calc() {
     cost += r.cu * r.qty;
     if (r.unit == null) missing += r.qty;
   }
-  const sqft =
+  /* the 4" strip is countertop; full height in the countertop's material has no price of its own */
+  const wall = B.splashArea(splash()),
+    low = P.style.splash === B.STRIP ? wall : 0,
+    tileSqft = low || P.style.splash === 'slab' ? 0 : wall,
+    tile = tileSqft * (pr.splash || 0),
+    sqft =
       P.items.reduce((a, i) => {
         const p = P.opts.counter || i.type === 'top' ? counterPoly(i) : null;
         return a + (p ? area(p) : 0);
-      }, 0) / 144,
+      }, 0) /
+        144 +
+      low,
     counter = sqft * pr.counter;
   const apps = P.items.filter((i) => i.src === 'app'),
     appT = apps.reduce((a, i) => a + (i.price || 0), 0),
-    goods = cab + counter + appT,
-    tax = (goods * pr.tax) / 100;
+    goods = cab + counter + tile + appT,
+    disc = (goods * Math.min(100, Math.max(0, pr.disc || 0))) / 100,
+    costs = splitCosts(P.costs),
+    tax = ((goods - disc + costs.taxedSum) * pr.tax) / 100;
   return {
     rows,
     /* everything that is not a cabinet: accessories, moldings, extras */
@@ -1467,12 +1531,18 @@ function calc() {
     cab,
     missing,
     sqft,
+    /* the part of sqft that is the 4" strip */
+    low,
     counter,
+    tileSqft,
+    tile,
     apps,
     appT,
     goods,
+    disc,
+    costs,
     tax,
-    total: goods + tax + pr.delivery + pr.install,
+    total: goods - disc + costs.taxedSum + tax + pr.delivery + pr.install + costs.freeSum,
     styles: D.stylesIn(rows, kitchen),
   };
 }
@@ -1767,8 +1837,8 @@ function wallsSVG(print, F) {
   const R = P.room,
     T = G.WALL;
   let s = print ? '' : gridSVG();
-  /* the old room steps back while a new one is drawn */
-  if (ui.tool?.k === 'room') s += '<g opacity=".3">';
+  /* the old room steps back while a new one takes its place */
+  if (ui.tool?.cur?.room && !print) s += '<g opacity=".3">';
   if (!R.pts)
     s += `<path d="M${-T} ${-T}H${R.w + T}V${R.d + T}H${-T}ZM0 0V${R.d}H${R.w}V0Z" fill="var(--wall)" fill-rule="evenodd"/>${print ? `<rect width="${R.w}" height="${R.d}" fill="var(--paper)"/>` : ''}`;
   else {
@@ -1805,7 +1875,7 @@ function wallsSVG(print, F) {
       const [x, y] = G.at(f, Math.min(9, f.len / 2), -f.t / 2);
       s += `<text x="${x}" y="${y + 1.3}" text-anchor="middle" style="font-size:3.8px;font-weight:700;fill:var(--paper)">${wallName(f, F).replace(/^Wall |,.*/g, '')}</text>`;
     }
-  if (ui.tool?.k === 'room') return s + '</g>';
+  if (ui.tool?.cur?.room && !print) return s + '</g>';
   if (ui.tab === 'room' && !print)
     for (const f of F) {
       if (f.key.endsWith(':b')) continue;
@@ -1813,6 +1883,117 @@ function wallsSVG(print, F) {
       s += `<path class="wh ${ui.wsel === f.key ? 'on' : ''}" data-w="${f.key}" d="M${poly([a, b])}" stroke-width="${f.t + 2}"/>`;
     }
   return s;
+}
+/* The places found last: they stay the same while only the view moves */
+const sizeSpots = { key: '', spots: [] };
+/* Every countertop piece: a corner or a piece of its own, or all cabinets in line under it */
+function topPieces() {
+  const pieces = [],
+    done = new Set();
+  for (const i of P.items) {
+    if (done.has(i) || !(i.type === 'top' || P.opts.counter) || !counterPoly(i)) continue;
+    const T = topRun(i),
+      own = !T || T.corner,
+      items = T?.items || [i],
+      [w, d] = own ? [i.w, i.d] : [T.x1 - T.x0, T.y1 - T.y0];
+    for (const q of items) done.add(q);
+    pieces.push({ i, T, own, items, w, d });
+  }
+  return pieces;
+}
+/* Length and depth of every countertop piece, on the piece. The selected one has its large sizes. */
+function topSizesSVG(taken, warnings) {
+  const pieces = [];
+  for (const { i, T, own, items, w, d } of topPieces()) {
+    if (
+      ui.sel
+        ? i.type === 'top' && ui.sel === i.id && !ui.more.length
+        : items.some((q) => q.id === ui.tsel)
+    )
+      continue;
+    pieces.push({
+      x: i.x,
+      y: i.y,
+      rot: i.rot,
+      off: dimmed(i),
+      text: `${fmt(w)} × ${fmt(d)}`,
+      poly: own
+        ? counterPoly(i)
+        : [
+            [T.x0, T.y0],
+            [T.x1, T.y0],
+            [T.x1, T.y1],
+            [T.x0, T.y1],
+          ],
+    });
+  }
+  const p = ui.px,
+    marks = warnings.map((w) =>
+      w.k === 'gap'
+        ? quad(
+            (w.p[0] + w.q[0]) / 2,
+            (w.p[1] + w.q[1]) / 2,
+            fmt(w.d).length * 7.5 * p + 9 * p,
+            20 * p,
+          )
+        : quad(...w.at, 19 * p, 19 * p),
+    ),
+    notes = P.notes.map((n) => {
+      const fs = n.fs || 5,
+        text = n.k === 'dim' ? fmt(Math.hypot(n.x2 - n.x, n.y2 - n.y)) : String(n.t || ''),
+        rows = text.split('\n'),
+        w = Math.max(...rows.map((q) => textWidth(q, fs)));
+      if (n.k === 'dim') {
+        const l = Math.hypot(n.x2 - n.x, n.y2 - n.y) || 1;
+        return quad(
+          (n.x + n.x2) / 2 - ((n.y2 - n.y) / l) * n.o,
+          (n.y + n.y2) / 2 + ((n.x2 - n.x) / l) * n.o,
+          w,
+          11,
+          G.degrees(n.x2 - n.x, n.y2 - n.y),
+        );
+      }
+      const x = n.k === 'arrow' ? n.x2 + (n.x2 < n.x ? -1 : 1) * (1.5 + w / 2) : n.x + w / 2,
+        y = n.k === 'arrow' ? n.y2 + 1.6 : n.y,
+        h = rows.length * fs * 1.25;
+      return quad(x, y - fs + h / 2, w, h);
+    }),
+    solid = P.items.filter((i) => !M.isMold(i) && !OPEN.has(i.type)),
+    edge = solid
+      .filter((i) => i.type !== 'top')
+      .flatMap((i) => {
+        const w = i.w / 2,
+          d = i.d / 2,
+          l = legOf(i),
+          line = !l
+            ? [
+                [-w, d],
+                [w, d],
+              ]
+            : [[w, l - d], ...(LTYPE[i.type] ? [[l - w, l - d]] : []), [l - w, d]];
+        return line
+          .map((q) => toWorld(i, ...q))
+          .flatMap((q, k, a) => (k ? dashes(a[k - 1], q) : []));
+      }),
+    around = {
+      taken: [...taken, ...marks, ...notes],
+      busy: [
+        ...solid.filter((i) => layerOf(i) === 'upper').flatMap(worldQuads),
+        ...warnings
+          .flatMap((w) => w.zones || [])
+          .map((z) => z.map((q) => [q.x ?? q[0], q.y ?? q[1]])),
+      ],
+      lines: edge,
+      solid: [...solid.flatMap(worldQuads), ...P.walls.map((w) => G.wallQuad(w, P.walls))],
+    },
+    key = JSON.stringify([pieces, around]);
+  if (key !== sizeSpots.key) Object.assign(sizeSpots, { key, spots: placeSizes(pieces, around) });
+  return pieces
+    .map((t, k) => {
+      const { x, y, rot, fs } = sizeSpots.spots[k];
+      return `<g class="cts ${t.off ? 'off' : ''}" transform="translate(${x} ${y}) rotate(${rot})"><text text-anchor="middle" y="${fs * 0.36}" style="font-size:${fs}px">${t.text}</text></g>`;
+    })
+    .join('');
 }
 /* Corner handles, countertop handles, notes and the wall being drawn */
 function overSVG() {
@@ -1840,10 +2021,10 @@ function overSVG() {
   else if (T) s += edges(T.i, T.x0, T.x1, T.y0, T.y1, 'tz', T.wall ? 'lrf' : 'lrbf');
   const t = ui.tool;
   if (!t) return s;
+  if (SH.isShape(t.k)) return s + shapeSVG(t);
   const pts = [...t.pts, ...(t.cur ? [t.cur] : [])];
-  if (t.k === 'room' || t.k === 'wall') {
-    if (pts.length > 1)
-      s += `<path class="dr" d="M${poly(pts)}" stroke-width="${t.k === 'room' ? 2 * p + 1.5 : G.WALL}"/>`;
+  if (t.k === 'wall') {
+    if (pts.length > 1) s += `<path class="dr" d="M${poly(pts)}" stroke-width="${G.WALL}"/>`;
     for (let j = 1; j < pts.length; j++) {
       const a = pts[j - 1],
         b = pts[j],
@@ -1852,12 +2033,21 @@ function overSVG() {
       s += label((a.x + b.x) / 2, (a.y + b.y) / 2, fmt(l), j === pts.length - 1);
     }
     t.pts.forEach((q, j) => {
-      s += `<circle class="vx ${t.k === 'room' && !j && t.pts.length > 2 ? 'end' : ''}" cx="${q.x}" cy="${q.y}" r="${j ? r * 0.7 : r * 1.2}" style="pointer-events:none"/>`;
+      s += `<circle class="vx" cx="${q.x}" cy="${q.y}" r="${j ? r * 0.7 : r * 1.2}" style="pointer-events:none"/>`;
     });
   } else if (pts.length > 1) s += noteSVG(draft(t), true);
   if (t.cur?.snap) s += `<circle class="jn" cx="${t.cur.x}" cy="${t.cur.y}" r="${r * 1.7}"/>`;
   if (t.cur) s += `<circle class="cu" cx="${t.cur.x}" cy="${t.cur.y}" r="${3 * p}"/>`;
   return s;
+}
+/* An L, U or box before it is placed: its floor, the walls it will get and its sizes */
+function shapeSVG(t) {
+  const b = t.cur;
+  if (!b) return '';
+  const W = b.walls.map((w, j) => ({ id: j, t: G.WALL, ...w })),
+    m = G.WALL + 14 * ui.px,
+    ink = `stroke-width="${1.5 * ui.px}"`;
+  return `<g class="sh"><rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.d}" ${ink} stroke-dasharray="${6 * ui.px} ${4 * ui.px}"/>${W.map((w) => `<path d="M${poly(G.wallQuad(w, W))}Z"/>`).join('')}</g>${label(b.x + b.w / 2, b.y - m, fmt(b.w), true)}${label(b.x - G.WALL - 26 * ui.px, b.y + b.d / 2, fmt(b.d), true)}`;
 }
 /* Outline of a selected countertop with its size. Every side can be dragged. */
 function edges(i, x0, x1, y0, y1, k, sides) {
@@ -1933,7 +2123,9 @@ function planSVG(print) {
     F = faces(),
     bad = print ? new Set() : conflicts(),
     two = twoTone(),
-    num = numbers();
+    num = numbers(),
+    /* codes and dimensions that the countertop sizes stay away from */
+    taken = [];
   let s = wallsSVG(print, F);
   const ord = { open: 0, base: 1, tall: 2, upper: 3 },
     lay = (i) => (i.type === 'top' ? 1.5 : ord[layerOf(i)]),
@@ -1994,6 +2186,16 @@ function planSVG(print) {
       cx = q[0];
       cy = q[1];
     }
+    if (!nl)
+      taken.push(
+        quad(
+          cx + (n && vert ? 0.12 * fs : 0),
+          cy + (n && !vert ? 0.12 * fs : 0),
+          textWidth(lab, fs) * 1.15,
+          fs * (n ? 1.75 : 0.9),
+          vert ? 90 : 0,
+        ),
+      );
     const tx = nl
       ? ''
       : `<g transform="translate(${cx} ${cy})${vert ? ' rotate(-90)' : ''}"><text text-anchor="middle" y="${n ? 0 : fs * 0.35}" style="font-size:${fs}px;font-weight:600">${esc(lab)}</text>${n ? `<text text-anchor="middle" y="${fs * 0.95}" style="font-size:${fs * 0.8}px;fill:var(--blue)">${n}</text>` : ''}</g>`;
@@ -2007,8 +2209,15 @@ function planSVG(print) {
       g += `<rect class="over" x="${-w}" y="${-d}" width="${i.w}" height="${i.d}"/>`;
     s += `<g class="it ${two && isCab(i) ? 'tone' : ''} ${l === 'open' ? 'open' : up ? 'upper' : ''} ${i.src === 'app' ? 'app' : ''} ${i.type === 'top' ? 'top' : ''} ${bad.has(i.id) ? 'bad' : ''} ${isSel(i.id) && !print ? 'sel' : ''} ${off ? 'off' : ''}" data-id="${i.id}" ${i === ui.ghost ? 'style="opacity:.6;pointer-events:none"' : ''}><g ${two && isCab(i) ? tone(i) : ''} transform="translate(${i.x} ${i.y}) rotate(${i.rot})">${g}</g>${tx}</g>`;
   }
-  const up = ui.layer === 'upper' && !print;
+  const up = ui.layer === 'upper' && !print,
+    /* walls inside the room have their dimensions where countertops can be */
+    keep = (f, segs, at) => {
+      for (const [a, b] of segs)
+        taken.push(quad(...G.at(f, (a + b) / 2, -at - 3), textWidth(fmt(b - a), 4.4), 5, f.rot));
+    };
   for (const f of F) {
+    /* only the sizes of the shape that takes the place of this room */
+    if (ui.tool?.cur?.room && !print) break;
     const r = runs(f, up),
       t = f.t,
       shown = sel(),
@@ -2019,7 +2228,11 @@ function planSVG(print) {
           ? openRuns(f, F)
           : [];
     if (f.wall) {
-      if (f.key.endsWith(':a') || r.length) s += dimsOn(f, r.length ? r : [[0, f.len]], t + 4);
+      if (f.key.endsWith(':a') || r.length) {
+        const segs = r.length ? r : [[0, f.len]];
+        s += dimsOn(f, segs, t + 4);
+        keep(f, segs, t + 4);
+      }
       continue;
     }
     if (f.open) {
@@ -2033,7 +2246,9 @@ function planSVG(print) {
       s += `<g class="od">${dimsOn(f, o, t + (last && (r.length || !R.pts) ? 25 : 16))}</g>`;
   }
   for (const n of P.notes) s += noteSVG(n);
-  return s + (print ? '' : warnSVG() + overSVG());
+  if (print) return s;
+  const warnings = C.mergeWarnings(allWarnings());
+  return s + topSizesSVG(taken, warnings) + warnSVG(warnings) + overSVG();
 }
 /* A molding from above: its real outline, and a wider invisible one that is easy to click */
 function moldPlan(i, print, off) {
@@ -2099,6 +2314,10 @@ function elevSVG(f) {
       : '');
   const g = (i, w, x) =>
     `<g class="it ${two && isCab(i) ? 'tone' : ''} ${isSel(i.id) ? 'sel' : ''}" data-id="${i.id}" style="cursor:pointer" transform="translate(${u(i) - w / 2} ${H - i.z - i.h})">${two && isCab(i) ? `<g ${tone(i)}>${x}</g>` : x}</g>`;
+  if (P.style.splash === B.STRIP)
+    for (const q of splash())
+      if (q.key === f.key)
+        a += `<rect class="st strip" x="${q.a}" y="${H - q.y1}" width="${q.b - q.a}" height="${q.y1 - q.y0}"/>`;
   const ops = opensOn(f);
   for (const i of ops) {
     o += g(i, i.w, frontSVG(i));
@@ -2186,6 +2405,7 @@ export const K = {
   fronts,
   layerOf,
   counterPoly,
+  splash,
   toWorld,
   box,
   touches,
@@ -2200,7 +2420,6 @@ export const K = {
   ext,
   L,
   toast,
-  shot: null,
   view: null,
   failed: false,
   /* a promise that ends when the 3D engine is loaded, or failed to load */
@@ -2239,14 +2458,16 @@ const IC = {
   paste: 'M6 4H4v13h12V4h-2M7 2.5h6v3H7zM7 10h6M7 13h4',
   dup: 'M3 5h6v10H3zM11 5h6v10h-6zM14 8v4M12 10h4',
   rot: 'M16 10a6 6 0 1 1-2-4.5M14 2v4h-4',
+  mirror: 'M10 2v16M8 5L2.5 15H8zM12 5l5.5 10H12z',
   del: 'M4 6h12M8 6V3.5h4V6M5.5 6l1 11h7l1-11',
   fit: 'M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4M7 7h6v6H7z',
   quote: 'M5 2.5h7l3 3v12H5zM8 9h4M8 12h4M8 15h2',
   list: 'M3 4h2v2H3zM3 9h2v2H3zM3 14h2v2H3zM8 5h9M8 10h9M8 15h9',
   sheet: 'M3 3h14v14H3zM3 8h14M3 12.5h14M8 3v14',
-  room: 'M3 3h14v8h-6v6H3z',
-  wall: 'M2.5 15L9 6l3 4 5.5-6',
-  rect: 'M3 4.5h14v11H3z',
+  wall: 'M2 8h16v4H2z',
+  wallL: 'M3 3h14v4H7v10H3z',
+  wallU: 'M3 3h14v14h-4V7H7v10H3z',
+  wallBox: 'M3 3h14v14H3zM7 7h6v6H7z',
   window: 'M3 3h14v14H3zM10 3v14M3 10h14',
   door: 'M5 17V3h10v14M2 17h16M12.3 10v1',
   opening: 'M4 17V4h12v13M1.5 17H4M16 17h2.5',
@@ -2329,25 +2550,29 @@ function ribbonHTML() {
           }) +
           tb('del', 'Delete', 'del', { dis: !any, tip: 'Delete' }),
       ) +
-      grp('View', tb('fit', 'Fit plan', 'fit')) +
+      grp(
+        'Room',
+        tb('mirror', 'Mirror room', 'mirror', {
+          tip: 'The whole design as in a mirror: left becomes right',
+        }),
+      ) +
+      grp('View', tb('fit', 'Fit plan', 'fit', { tip: 'Or press the mouse wheel twice' })) +
       grp('Quote', tb('print', 'Print or PDF', 'quote')),
     room: () =>
       grp(
         'Walls',
-        tb('tool', 'Draw room', 'room', {
-          v: 'room',
-          on: k === 'room',
-          tip: 'Click each corner of the room',
+        tb('tool', 'Straight wall', 'wall', {
+          v: 'wall',
+          on: k === 'wall',
+          tip: 'A wall inside the room, or outside it with its own floor',
         }) +
-          tb('tool', 'Draw wall', 'wall', {
-            v: 'wall',
-            on: k === 'wall',
-            tip: 'A wall inside the room, or outside it with its own floor',
-          }) +
-          tb('rectroom', 'Rectangle', 'rect', {
-            dis: !P.room.pts,
-            tip: 'Back to a plain rectangular room',
-          }) +
+          [
+            ['l', 'L shape', 'wallL', 'Two walls that meet in a corner'],
+            ['u', 'U shape', 'wallU', 'Three walls, open on one side'],
+            ['box', 'Box', 'wallBox', 'A closed room with four walls'],
+          ]
+            .map(([v, text, icon, tip]) => tb('tool', text, icon, { v, on: k === v, tip }))
+            .join('') +
           usel(
             'Angles',
             'data-ui="step" data-k="num"',
@@ -2456,7 +2681,11 @@ function ribbonHTML() {
           tb('cam3', 'From above', 'down', { v: 'top' }) +
           tb('viewadd', 'Save this view', 'keep', { dis: ui.view !== '3d' }),
       ) +
-      grp('Photo', tb('render', 'Realistic photo', 'render')) +
+      grp(
+        'Photo',
+        tb('render', 'Realistic photo', 'render') +
+          (P.renders && ui.view !== '3d' ? tb('rnshow', 'Saved renders', 'photo') : ''),
+      ) +
       grp('Customer', tb('print', 'Print quote', 'quote')) +
       grp(
         'Order and installer list, no prices',
@@ -2521,7 +2750,7 @@ function renderMain() {
   if (ui.view !== '3d') K.view?.detach();
   if (ui.view === 'plan') {
     if (!$('#svg[data-k=plan]'))
-      m.innerHTML = `<svg id="svg" data-k="plan"></svg><div class="float tl" id="lay"></div><div class="float tr"><button data-act="fit">${L('Sığdır', 'Fit')}</button></div><div class="float bl" id="hint"></div><div class="float bc" id="draw"></div>`;
+      m.innerHTML = `<svg id="svg" data-k="plan"></svg><div class="float tl" id="lay"></div><div class="float tr"><button data-act="fit" title="Or press the mouse wheel twice">${L('Sığdır', 'Fit')}</button></div><div class="float bl" id="hint"></div><div class="float bc" id="draw"></div>`;
     renderDraw();
     $('#lay').innerHTML = [
       ['all', L('Hepsi', 'All')],
@@ -2552,7 +2781,10 @@ function renderMain() {
         ['eye', L('İçeriden', 'Inside')],
         ['top', L('Kuşbakışı', 'Top')],
       ]
-        .map(([k, l]) => `<button data-act="cam" data-v="${k}">${l}</button>`)
+        .map(
+          ([k, l]) =>
+            `<button data-act="cam" data-v="${k}" ${k === 'auto' ? 'title="Or press the mouse wheel twice"' : ''}>${l}</button>`,
+        )
         .join(
           '',
         )}</div><div class="float tr"><button data-act="viewadd">Save this view</button><button data-act="shot">${L('Resmi indir', 'Download picture')}</button></div><div class="float bl">${L('Sol tuş: çevir. Sağ tuş: kaydır. Tekerlek: yaklaş. Dolaba tıkla: seç.', 'Left drag: orbit. Right drag: pan. Wheel: zoom. Click a cabinet: select.')}</div>`;
@@ -2565,9 +2797,11 @@ function renderMain() {
   else m.innerHTML = catalogHTML();
 }
 /* ========== Saved 3D views ========== */
-/* The project keeps only the cameras (views.js). Small pictures are made when the strip is shown. */
+/* The project keeps only the cameras (views.js). Small pictures are made when the strip is shown.
+   Saved photo renders (renders.js) stand before them in the same strip. */
 const viewPics = { key: '', src: {}, timer: 0 };
 const viewsHTML = () =>
+  rendersHTML() +
   (P.views || [])
     .map(
       (v) =>
@@ -2580,19 +2814,20 @@ function renderViews() {
   /* leave it alone when nothing changed, so that typing is not interrupted */
   if (e.h !== h) e.innerHTML = e.h = h;
   showViewPics();
+  loadThumbs();
   const key = JSON.stringify([
     P.id,
     (P.views || []).map((v) => [v.id, v.pos, v.target, v.fov, v.asp]),
     [P.items, P.room, P.walls, P.style, P.opts, K.matRev, S.theme],
   ]);
-  if (!K.view || !h || key === viewPics.key) return;
+  if (!K.view || !P.views || key === viewPics.key) return;
   viewPics.key = key;
   clearTimeout(viewPics.timer);
   viewPics.timer = setTimeout(makeViewPics, 150, key);
 }
 function showViewPics() {
   for (const e of document.querySelectorAll('#views .vw')) {
-    const src = viewPics.src[e.dataset.id];
+    const src = viewPics.src[e.dataset.id] ?? thumbs.get(e.dataset.id);
     if (src) e.querySelector('img').src = src;
   }
 }
@@ -2607,7 +2842,8 @@ async function makeViewPics(key) {
     if (!K.view.loading) return;
   }
 }
-const viewOf = (e) => P.views?.find((v) => v.id === e.closest('.vw').dataset.id);
+const viewOf = (e) =>
+  [...(P.renders || []), ...(P.views || [])].find((v) => v.id === e.closest('.vw').dataset.id);
 function viewChange(k, t) {
   const v = viewOf(t);
   if (!v) return;
@@ -2641,11 +2877,124 @@ async function quotePictures() {
   }
 }
 function quotePicturesHTML(a) {
-  const big = largePicture(a.length, !!K.shot);
+  const n = a.filter((q) => q.render).length,
+    { big, tight } = quoteLayout(n, a.length - n);
   return a.length
-    ? `<div class="vs">${a.map((q, n) => `<figure${n === big ? ' class="big"' : ''}><img src="${q.src}" alt=""><figcaption>${esc(q.name)}</figcaption></figure>`).join('')}</div>`
+    ? `<div class="vs${tight ? ' tight' : ''}">${a.map((q, n) => `<figure${big[n] ? ' class="big"' : ''}><img src="${q.src}" alt=""><figcaption>${esc(q.name)}</figcaption></figure>`).join('')}</div>`
     : '';
 }
+/* ========== Photo renders saved in the quote ========== */
+/* The render in the Render window. look: the design when it was started; picture: gives the finished
+   picture, null until it is ready; state: '', 'saving' or 'saved' */
+let shot = null;
+/* Small pictures by id; null: the picture is not on this computer */
+const thumbs = new Map();
+const lookNow = () => lookOf(P, usedMaterials());
+const rendersHTML = () => {
+  if (!P.renders) return '';
+  const now = lookNow();
+  return P.renders
+    .map((r) => {
+      const mark =
+        thumbs.get(r.id) === null
+          ? [
+              'Picture not found',
+              'This picture is not on this computer, so the quote cannot show it.',
+            ]
+          : r.look !== now
+            ? [
+                'Older than the design',
+                'The design changed after this render was made. This is not shown on the quote.',
+              ]
+            : null;
+      return `<div class="vw" data-id="${esc(r.id)}"><button class="vp" data-act="rnopen" aria-label="Show this render" title="Show this render"><img alt="">${mark ? `<span title="${mark[1]}">${mark[0]}</span>` : ''}</button><div><input data-vset="name" aria-label="Name of the render" maxlength="60" value="${esc(r.name)}"><label class="row"><input type="checkbox" data-vset="quote" ${r.quote ? 'checked' : ''}>Show in quote</label><div class="row"><button class="dan" data-act="rndel">Delete</button></div></div></div>`;
+    })
+    .join('');
+};
+async function loadThumbs() {
+  const ids = (P.renders || []).map((r) => r.id).filter((id) => !thumbs.has(id));
+  if (!ids.length) return;
+  try {
+    const a = await loadPictures(ids);
+    ids.forEach((id, n) => thumbs.set(id, a[n]?.thumb ?? null));
+  } catch (e) {
+    console.error(e);
+    return;
+  }
+  /* again, because a missing picture changes the strip */
+  if ($('#views')) renderViews();
+}
+const NO_ROOM =
+  'This computer has no room left for the picture, so it was not saved. Your project is safe. Free some space, then try again.';
+/* Puts the finished render into the quote */
+async function saveRender() {
+  const my = shot,
+    project = P.id;
+  if (!my?.picture || my.state) return;
+  my.state = 'saving';
+  showSaved();
+  try {
+    const id = uid(),
+      { src, thumb } = cutPhoto(
+        await loadImage(my.picture()),
+        { x: 0, y: 0, w: 1, h: 1 },
+        1920,
+        320,
+      );
+    await savePictures([{ id, src, thumb }]);
+    if (P.id !== project) return;
+    thumbs.set(id, thumb);
+    const all = P.renders || [],
+      r = { id, name: nextName(all, 'Render'), quote: true, look: my.look };
+    P.renders = [...all, r];
+    if (!commit()) {
+      ACT.undo();
+      throw new DOMException('', 'QuotaExceededError');
+    }
+    my.state = 'saved';
+    showSaved();
+    toast(`${r.name} is saved in the quote.`);
+  } catch (e) {
+    my.state = '';
+    showSaved();
+    toast(isFull(e) ? NO_ROOM : 'The picture could not be saved. Your project is safe.');
+  }
+}
+function showSaved() {
+  const b = $('#rnsave');
+  if (!b) return;
+  const { picture, state } = shot;
+  b.disabled = !picture || state !== '';
+  b.textContent =
+    { saving: 'Saving\u2026', saved: 'Saved to quote \u2713' }[state] || 'Save to quote';
+  if (picture)
+    $('#pts').textContent =
+      state === 'saved'
+        ? 'Done. This picture is in the quote.'
+        : 'Done. Press "Save to quote" to show this picture in the quote.';
+}
+/* The ticked renders for the printed quote. null: do not print. */
+async function quoteRenders() {
+  const all = (P.renders || []).filter((r) => r.quote),
+    id = P.id,
+    a = await loadPictures(all.map((r) => r.id)).catch(() => []),
+    found = all.flatMap(({ name }, n) => (a[n] ? [{ render: true, name, src: a[n].src }] : []));
+  if (P.id !== id) return null;
+  return found.length === all.length ||
+    confirm(
+      'Some saved renders are not on this computer, so they will be missing in the quote. Print anyway?',
+    )
+    ? found
+    : null;
+}
+/* Pictures that no project uses any more. Undo can still bring back those of this session. */
+const tidyPictures = () =>
+  dropUnused([
+    JSON.stringify(store.get('projects', {})),
+    JSON.stringify(P),
+    ...undoS,
+    ...redoS,
+  ]).catch(() => {});
 function drawPlan() {
   const s = $('#svg[data-k=plan]');
   if (!s) return;
@@ -2659,12 +3008,9 @@ function drawPlan() {
   const T = ui.tool;
   $('#hint').textContent = T
     ? {
-        room:
-          T.pts.length > 2
-            ? 'Click the first corner to close the room. Or press Finish to leave the last side open.'
-            : T.pts.length > 1
-              ? 'Click the next corner, or press Finish: a room can have only one or two walls.'
-              : 'Click each corner of the room. Type a number for an exact length. Shift: any angle.',
+        l: 'Click to place it at this size, or press and drag from corner to corner. R: turn. Esc to cancel.',
+        u: 'Click to place it at this size, or press and drag from corner to corner. R: turn. Esc to cancel.',
+        box: 'Click to place it at this size, or press and drag from corner to corner. Esc to cancel.',
         wall: 'Click where the wall starts and ends. Start or end on another wall to connect them. Enter finishes. Shift: any angle.',
         note: 'Click where the text goes.',
         arrow: 'Click what the arrow points at, then where the text goes.',
@@ -2703,7 +3049,12 @@ function renderDraw() {
   if (!d) return;
   d.style.display = t ? '' : 'none';
   if (!t) return;
-  const w = t.k === 'room' || t.k === 'wall';
+  if (SH.isShape(t.k)) {
+    d.innerHTML = `<label class="ui"><span>Width</span><input id="dw" data-shape="w" autocomplete="off"></label><label class="ui"><span>Depth</span><input id="dd" data-shape="d" autocomplete="off"></label>${t.k === 'box' ? '' : '<button data-act="toolturn">Turn (R)</button>'}<button data-act="toolstop">Cancel</button>`;
+    liveDraw();
+    return;
+  }
+  const w = t.k === 'wall';
   d.innerHTML = `${w && t.pts.length ? `<label class="ui"><span>Length</span><input id="dl" autocomplete="off"></label>${t.pts.length > 1 ? '<label class="ui"><span>Corner angle</span><input id="da" autocomplete="off"></label>' : ''}<button data-act="tooladd">Add wall</button>` : ''}${t.pts.length ? '<button data-act="toolback">Undo corner</button>' : ''}${w && t.pts.length > 1 ? '<button class="pri" data-act="toolend">Finish</button>' : ''}<button data-act="toolstop">Cancel</button>`;
   liveDraw();
 }
@@ -2714,6 +3065,10 @@ function liveDraw() {
       const e = $(id);
       if (e && document.activeElement !== e) e.value = v;
     };
+  if (t && SH.isShape(t.k)) {
+    put('#dw', fmt((t.cur || ui.shape).w));
+    put('#dd', fmt((t.cur || ui.shape).d));
+  }
   if (!a || !t.cur) return;
   put('#dl', fmt(Math.hypot(t.cur.x - a.x, t.cur.y - a.y)));
   const z = t.pts.at(-2);
@@ -2765,7 +3120,7 @@ function renderProps() {
   } else if (!h) {
     const R = P.room;
     h = `${bad.size ? `<div class="warn">${L(`${bad.size} parça çakışıyor ya da odaya sığmıyor. Planda kırmızı görünüyorlar.`, `${bad.size} items overlap or do not fit. They are red on the plan.`)}</div>` : ''}${warnProps()}
-  <section><h3>${L('Oda', 'Room')}</h3><div class="f">${R.pts ? `<span>Walls</span><div>${solid().filter((f) => !f.wall).length}</div>` : len(L('Genişlik', 'Width'), 'room.w', R.w) + len(L('Derinlik', 'Depth'), 'room.d', R.d)}${len(L('Tavan', 'Ceiling'), 'room.h', R.h)}<span>Cabinet top</span><select data-set="room.top" data-k="num" aria-label="Cabinet top line">${[84, 90, 96].map((v) => opt(v, v + '"', R.top)).join('')}</select></div><p class="mut" style="font-size:12.5px;margin:8px 0 0">${L(`12'6" ya da 34 1/2 gibi yazabilirsin.`, `You can type 12'6" or 34 1/2.`)}</p></section>
+  <section><h3>${L('Oda', 'Room')}</h3><div class="f">${R.pts ? `<span>Walls</span><div>${solid().filter((f) => !f.wall).length}</div>` : len(L('Genişlik', 'Width'), 'room.w', R.w) + len(L('Derinlik', 'Depth'), 'room.d', R.d)}${len(L('Tavan', 'Ceiling'), 'room.h', R.h)}<span>Cabinet top</span><select data-set="room.top" data-k="num" aria-label="Cabinet top line">${[84, 90, 96].map((v) => opt(v, v + '"', R.top)).join('')}</select></div><p class="mut" style="font-size:12.5px;margin:8px 0 0">${L(`12'6" ya da 34 1/2 gibi yazabilirsin.`, `You can type 12'6" or 34 1/2.`)}</p>${R.pts && ui.tab === 'room' ? '<div class="row" style="margin-top:12px"><button data-act="rectroom" title="Four square walls around the room">Back to a rectangle</button></div>' : ''}</section>
   <section><h3>${L('Görünüm', 'Finishes')}</h3><div style="display:grid;gap:11px">${Object.entries(
     STYLE,
   )
@@ -2971,12 +3326,18 @@ function wallProps() {
 }
 /* The door styles in the price list, by name */
 const doorNames = (c) => c.styles.map(doorName).join(', ');
+/* What the countertop and tile lines say in the price list, the quote and the file for Excel */
+const counterText = (c) => c.sqft.toFixed(1) + ' sq ft' + (c.low ? ', with 4" backsplash' : ''),
+  /* a photo that is gone is drawn as plain tile */
+  tileText = (c) =>
+    `${styleOf('splash')[0] === 'none' ? 'Tile' : pair(styleOf('splash')[1])} backsplash, ${c.tileSqft.toFixed(1)} sq ft`;
 function rowsHTML(c, pub) {
   /* a column for the door style, only when there is something to tell apart */
   const two = c.styles.length > 1,
     gap = two ? '<td></td>' : '';
   return `<table><thead><tr><th>${L('No', 'No')}</th><th>${L('Kod', 'Code')}</th><th>${L('Açıklama', 'Description')}</th>${two ? '<th>Door style</th>' : ''}<th>${L('Ölçü (G×Y×D)', 'Size (W×H×D)')}</th><th class="num">${L('Adet', 'Qty')}</th>${pub ? '' : `<th class="num">${L('Liste', 'List')}</th>`}<th class="num">${L('Birim', 'Unit')}</th><th class="num">${L('Toplam', 'Total')}</th>${pub ? '' : '<th></th>'}</tr></thead><tbody>${c.rows.map((r) => `<tr><td class="mut">${r.nums.join(', ')}</td><td><b>${esc(r.code)}</b></td><td>${esc(nm(r))}${r.note ? `<br><small class="mut">${esc(r.note)}</small>` : ''}</td>${two ? `<td>${r.style ? esc(doorName(r.style)) : ''}</td>` : ''}<td>${r.size ? r.size.map(fmt).join(' × ') : ''}</td><td class="num">${r.qty}</td>${pub ? '' : `<td class="num">${r.list == null ? '' : usd(r.list)}</td>`}<td class="num">${r.unit == null ? (pub || !hasPrices(activeCat()) ? '' : `<span style="color:var(--red)">no price</span>`) : usd(r.unit)}</td><td class="num">${r.unit == null ? '' : usd(r.total)}</td>${pub ? '' : `<td>${r.key.startsWith('x|') ? `<button class="bare dan" data-act="unextra" data-v="${esc(r.code)}" aria-label="${L('Çıkar', 'Remove')}">✕</button>` : ''}</td>`}</tr>`).join('')}
- ${c.sqft && (!pub || P.price.counter) ? `<tr><td></td><td><b>${L('TEZGÂH', 'COUNTER')}</b></td><td>${esc(pair(styleOf('counter')[1]))}, ${c.sqft.toFixed(1)} sq ft</td>${gap}<td></td><td class="num">1</td>${pub ? '' : '<td></td>'}<td class="num">${usd(P.price.counter)}/sq ft</td><td class="num">${usd(c.counter)}</td>${pub ? '' : '<td></td>'}</tr>` : ''}
+ ${c.sqft && (!pub || P.price.counter) ? `<tr><td></td><td><b>${L('TEZGÂH', 'COUNTER')}</b></td><td>${esc(pair(styleOf('counter')[1]))}, ${counterText(c)}</td>${gap}<td></td><td class="num">1</td>${pub ? '' : '<td></td>'}<td class="num">${usd(P.price.counter)}/sq ft</td><td class="num">${usd(c.counter)}</td>${pub ? '' : '<td></td>'}</tr>` : ''}
+ ${c.tileSqft && (!pub || P.price.splash) ? `<tr><td></td><td><b>TILE</b></td><td>${esc(tileText(c))}</td>${gap}<td></td><td class="num">1</td>${pub ? '' : '<td></td>'}<td class="num">${usd(P.price.splash || 0)}/sq ft</td><td class="num">${usd(c.tile)}</td>${pub ? '' : '<td></td>'}</tr>` : ''}
  ${c.apps
    .filter((a) => a.price)
    .map(
@@ -2985,8 +3346,11 @@ function rowsHTML(c, pub) {
    )
    .join('')}</tbody></table>`;
 }
+const discText = () => `Discount ${Math.min(100, P.price.disc)}%`;
+const costRows = (a) =>
+  a.map((q) => `<tr><td>${esc(q.text)}</td><td class="num">${usd(q.amt)}</td></tr>`).join('');
 const totHTML = (c) =>
-  `<table class="tot"><tr><td>${L('Ürünler', 'Products')}</td><td class="num">${usd(c.goods)}</td></tr>${P.price.tax ? `<tr><td>${L('Vergi', 'Tax')} %${P.price.tax}</td><td class="num">${usd(c.tax)}</td></tr>` : ''}${P.price.delivery ? `<tr><td>${L('Teslimat', 'Delivery')}</td><td class="num">${usd(P.price.delivery)}</td></tr>` : ''}${P.price.install ? `<tr><td>${L('Montaj', 'Installation')}</td><td class="num">${usd(P.price.install)}</td></tr>` : ''}<tr class="g"><td>${L('Toplam', 'Total')}</td><td class="num">${usd(c.total)}</td></tr></table>`;
+  `<table class="tot"><tr><td>${L('Ürünler', 'Products')}</td><td class="num">${usd(c.goods)}</td></tr>${c.disc ? `<tr><td>${discText()}</td><td class="num">−${usd(c.disc)}</td></tr>` : ''}${costRows(c.costs.taxed)}${P.price.tax ? `<tr><td>${L('Vergi', 'Tax')} ${P.price.tax}%</td><td class="num">${usd(c.tax)}</td></tr>` : ''}${P.price.delivery ? `<tr><td>${L('Teslimat', 'Delivery')}</td><td class="num">${usd(P.price.delivery)}</td></tr>` : ''}${P.price.install ? `<tr><td>${L('Montaj', 'Installation')}</td><td class="num">${usd(P.price.install)}</td></tr>` : ''}${costRows(c.costs.free)}<tr class="g"><td>${L('Toplam', 'Total')}</td><td class="num">${usd(c.total)}</td></tr></table>`;
 function listHTML() {
   const c = calc(),
     p = P.price,
@@ -2994,11 +3358,22 @@ function listHTML() {
   return `<div class="page"><div class="row" style="justify-content:space-between;margin-bottom:14px"><h2 style="margin:0;font-size:21px">${L('Fiyat listesi', 'Price list')}</h2><div class="row"><button data-act="csv">${L('Excel için indir (CSV)', 'Download for Excel (CSV)')}</button><button class="pri" data-act="print">${L('Teklifi yazdır / PDF', 'Print quote / PDF')}</button></div></div>
  <p style="margin:0 0 12px">Door style: <b>${esc(doorNames(c))}</b>${cat.items.some((i) => i.asm) ? `, <b>${P.opts.asm ? 'assembled' : 'flat pack'}</b>` : ''}</p>
  ${!hasPrices(cat) ? `<div class="note" style="margin-bottom:14px">No prices loaded yet, so this list shows codes, sizes and quantities only. LineCraft shows prices to partners after login. Paste your price list on the Catalog tab and it fills in here.</div>` : c.missing ? `<div class="warn">${c.missing} items have no price for ${esc(doorNames(c))}. The total is incomplete.</div>` : ''}
- <div class="sheet">${rowsHTML(c)}</div><div class="two"><div class="sheet"><h3>${L('Müşteri ve firma', 'Customer and company')}</h3><div class="f"><span>${L('Müşteri', 'Customer')}</span><input data-set="customer" value="${esc(P.customer)}"><span>${L('Adres', 'Address')}</span><input data-set="address" value="${esc(P.address)}"><span>${L('Firma adın', 'Your company')}</span><input data-sset="company" value="${esc(S.company)}"><span>${L('Telefonun', 'Your phone')}</span><input data-sset="phone" value="${esc(S.phone)}"></div>
- <h3 style="margin-top:20px">${L('Fiyat ayarları', 'Pricing')}</h3>${cat.items.some((i) => i.asm) ? `<label class="row" style="margin-bottom:10px"><input type="checkbox" data-set="opts.asm" data-k="bool" ${P.opts.asm ? 'checked' : ''}>Order cabinets assembled (adds $25 or $50 each)</label>` : ''}<div class="f">${numf(L('Alış çarpanı', 'Cost multiplier'), 'price.mult', p.mult)}${numf('Style upcharge %', 'price.styleUp', p.styleUp)}${numf(L('Kâr %', 'Markup %'), 'price.markup', p.markup)}${numf(L('Vergi %', 'Tax %'), 'price.tax', p.tax)}${numf(L('Tezgâh $/sq ft', 'Counter $/sq ft'), 'price.counter', p.counter)}${numf(L('Teslimat $', 'Delivery $'), 'price.delivery', p.delivery)}${numf(L('Montaj $', 'Installation $'), 'price.install', p.install)}</div>
- <p class="mut" style="font-size:12.5px;margin:10px 0 0">${L('Alış çarpanı: liste fiyatının yüzde kaçını ödediğin. Yarı fiyata alıyorsan 0.5 yaz. Vergi, teslimat ve montaja uygulanmaz.', 'Cost multiplier: what you pay relative to list. At half price, enter 0.5. Tax is not applied to delivery or installation.')}${cat.id === 'linecraft' ? ' LineCraft prices here are already your partner prices, so keep it at 1.' : ''}</p></div>
- <div class="sheet">${totHTML(c)}<div style="border-top:1px solid var(--line);margin-top:12px;padding-top:10px" class="mut"><small>${L('Sadece sen görürsün, teklifte çıkmaz', 'Only you see this; not on the quote')}</small><table class="tot"><tr><td>${L('Kabinet alış maliyeti', 'Cabinet cost')}</td><td class="num">${usd(c.cost)}</td></tr><tr><td>${L('Kabinet kârı', 'Cabinet profit')}</td><td class="num">${usd(c.cab - c.cost)}</td></tr></table></div></div></div>${c.rows.length ? `<div class="two">${compareHTML()}${orderHTML()}</div>` : ''}</div>`;
+ <div class="sheet">${rowsHTML(c)}</div><div class="two"><div class="sheet"><h3>${L('Müşteri ve firma', 'Customer and company')}</h3><div class="f"><span>${L('Müşteri', 'Customer')}</span><input data-set="customer" value="${esc(P.customer)}"><span>${L('Adres', 'Address')}</span><input data-set="address" value="${esc(P.address)}"><span>${L('Firma adın', 'Your company')}</span><input data-sset="company" value="${esc(S.company)}"><span>${L('Telefonun', 'Your phone')}</span><input data-sset="phone" value="${esc(S.phone)}"><span>Logo</span><div class="logo">${logoHTML()}<button data-act="logo">${logoHTML() ? 'Change' : 'Choose a logo'}</button>${logoHTML() ? '<button class="dan" data-act="unlogo">Remove logo</button>' : ''}</div><span>Text on the quote</span><textarea data-sset="terms" aria-label="Text on the quote" rows="3" maxlength="3000" placeholder="Under the total, for example payment terms">${esc(S.terms)}</textarea></div>
+ <h3 style="margin-top:20px">${L('Fiyat ayarları', 'Pricing')}</h3>${cat.items.some((i) => i.asm) ? `<label class="row" style="margin-bottom:10px"><input type="checkbox" data-set="opts.asm" data-k="bool" ${P.opts.asm ? 'checked' : ''}>Order cabinets assembled (adds $25 or $50 each)</label>` : ''}<div class="f">${numf(L('Alış çarpanı', 'Cost multiplier'), 'price.mult', p.mult)}${numf('Style upcharge %', 'price.styleUp', p.styleUp)}${numf(L('Kâr %', 'Markup %'), 'price.markup', p.markup)}${numf('Discount %', 'price.disc', p.disc || 0)}${numf(L('Vergi %', 'Tax %'), 'price.tax', p.tax)}${numf(L('Tezgâh $/sq ft', 'Counter $/sq ft'), 'price.counter', p.counter)}${numf('Backsplash tile $/sq ft', 'price.splash', p.splash || 0)}${numf(L('Teslimat $', 'Delivery $'), 'price.delivery', p.delivery)}${numf(L('Montaj $', 'Installation $'), 'price.install', p.install)}</div>
+ <p class="mut" style="font-size:12.5px;margin:10px 0 0">${L('Alış çarpanı: liste fiyatının yüzde kaçını ödediğin. Yarı fiyata alıyorsan 0.5 yaz. Vergi, teslimat ve montaja uygulanmaz.', 'Cost multiplier: what you pay relative to list. At half price, enter 0.5. Tax is not applied to delivery or installation.')}${cat.id === 'linecraft' ? ' LineCraft prices here are already your partner prices, so keep it at 1.' : ''}</p>
+ <h3 style="margin-top:20px">Other costs</h3>${costsHTML()}</div>
+ <div class="sheet">${totHTML(c)}<div style="border-top:1px solid var(--line);margin-top:12px;padding-top:10px" class="mut"><small>${L('Sadece sen görürsün, teklifte çıkmaz', 'Only you see this; not on the quote')}</small><table class="tot"><tr><td>${L('Kabinet alış maliyeti', 'Cabinet cost')}</td><td class="num">${usd(c.cost)}</td></tr><tr><td>${L('Kabinet kârı', 'Cabinet profit')}</td><td class="num">${usd(c.cab - c.cost)}</td></tr>${c.disc ? `<tr><td>Discount you give</td><td class="num">−${usd(c.disc)}</td></tr>` : ''}</table></div></div></div>${c.rows.length ? `<div class="two">${compareHTML()}${orderHTML()}</div>` : ''}</div>`;
 }
+/* The user's own lines on the quote */
+const costsHTML = () =>
+  `${(P.costs || [])
+    .map(
+      (q) =>
+        `<div class="cost" data-id="${q.id}"><input data-cost="text" aria-label="Name of the cost" maxlength="200" placeholder="For example: remove the old kitchen" value="${esc(q.text)}"><input data-cost="amt" aria-label="Amount in dollars" inputmode="decimal" placeholder="$" value="${q.amt || ''}"><label><input type="checkbox" data-cost="tax" ${q.tax ? 'checked' : ''}>Taxed</label><button class="bare dan" data-act="delcost" data-v="${q.id}" aria-label="Remove this cost">✕</button></div>`,
+    )
+    .join(
+      '',
+    )}<button data-act="addcost">Add a cost</button><p class="mut" style="font-size:12.5px;margin:10px 0 0">Each one gets its own line on the quote. The discount does not lower them. An amount below zero, such as -200, is a credit.</p>`;
 /* The same kitchen in every door style: what the quote says after switching. No cost here. */
 function compareHTML() {
   if (!hasPrices(activeCat())) return '<div></div>';
@@ -3017,7 +3392,7 @@ function compareHTML() {
     )}</tbody></table><p class="mut" style="font-size:12.5px;margin:10px 0 0">What your customer pays: the same total as on the quote, with your markup, tax, delivery and installation.${P.items.some((i) => isDoor(i.color)) ? ' Cabinets with their own door style keep it.' : ''}</p></div>`;
 }
 const orderHTML = () =>
-  `<div class="sheet"><h3>Order and installer list</h3><p style="margin:0 0 12px">Cabinets, hinge sides, accessories, moldings and notes, without any prices.</p><div class="row"><button data-act="orderprint">Print order list / PDF</button><button data-act="ordercsv">Order list for Excel</button></div></div>`;
+  `<div class="sheet"><h3>Order and installer list</h3><p style="margin:0 0 12px">Cabinets, hinge sides, accessories, moldings and notes, without any prices.</p><div class="row"><button data-act="orderprint">Print order list / PDF</button><button data-act="ordercsv">Order list for Excel</button></div><h3 style="margin-top:20px">Countertop list</h3><p style="margin:0 0 12px">For the countertop shop: every piece with its size, material and sink, and the plan. No prices.</p><div class="row"><button data-act="topprint">Print countertop list / PDF</button></div></div>`;
 function catalogHTML() {
   const c = activeCat();
   return `<div class="page"><div class="row" style="justify-content:space-between;margin-bottom:12px"><h2 style="margin:0;font-size:21px">${L('Katalog', 'Catalog')}</h2><button class="pri" data-act="import">Load prices</button></div>
@@ -3051,9 +3426,9 @@ function closeModal() {
 }
 function projectsModal() {
   const a = Object.values(store.get('projects', {})).sort((x, y) => y.updated - x.updated);
-  modal(`<h2>${L('Projeler', 'Projects')}</h2><div class="row" style="margin-bottom:12px"><button class="pri" data-act="newp">${L('Boş proje aç', 'New blank project')}</button><button data-act="demo">${L('Örnek mutfağı aç', 'Open sample kitchen')}</button><button data-act="savefile">${L('Bu projeyi dosyaya kaydet', 'Save this project to a file')}</button><button data-act="openfile">${L('Dosyadan aç', 'Open from file')}</button></div>
+  modal(`<h2>${L('Projeler', 'Projects')}</h2><div class="row" style="margin-bottom:12px"><button class="pri" data-act="newp">${L('Boş proje aç', 'New blank project')}</button><button data-act="demo">${L('Örnek mutfağı aç', 'Open sample kitchen')}</button><button data-act="savefile">${L('Bu projeyi dosyaya kaydet', 'Save this project to a file')}</button><button data-act="openfile">${L('Dosyadan aç', 'Open from file')}</button><button data-act="backup">Back up all projects</button></div>
  <table>${a.map((p) => `<tr><td><b>${esc(p.name)}</b>${p.id === P.id ? ` <span class="mut">${L('(açık)', '(open)')}</span>` : ''}<br><small class="mut">${esc(p.customer || '')} ${new Date(p.updated).toLocaleString(S.lang === 'tr' ? 'tr-TR' : 'en-US')}</small></td><td class="num">${p.items.length} ${L('parça', 'items')}</td><td class="num"><button data-act="openp" data-v="${p.id}">${L('Aç', 'Open')}</button> <button data-act="copyp" data-v="${p.id}">${L('Kopyala', 'Copy')}</button> ${p.id === P.id ? '' : `<button class="dan" data-act="delp" data-v="${p.id}">${L('Sil', 'Delete')}</button>`}</td></tr>`).join('')}</table>
- <p class="mut" style="font-size:13px">${L('Projeler bu bilgisayarda, bu tarayıcıda saklanır. Tarayıcı verisini silersen gider; önemli işleri dosyaya da kaydet.', 'Projects are kept in this browser on this computer. Clearing browser data removes them, so save important work to a file too.')}</p><div class="row" style="justify-content:flex-end"><button data-act="close">${L('Kapat', 'Close')}</button></div>`);
+ <p class="mut" style="font-size:13px">${L('Projeler bu bilgisayarda, bu tarayıcıda saklanır. Tarayıcı verisini silersen gider; önemli işleri dosyaya da kaydet.', 'Projects are kept in this browser on this computer. Clearing browser data removes them, so save important work to a file too.')} <b>Back up all projects</b> puts everything into one file, and <b>Open from file</b> brings it back, here or in Cabinet Studio on another computer. The file has your prices and customers in it, so keep it to yourself.</p><div class="row" style="justify-content:flex-end"><button data-act="close">${L('Kapat', 'Close')}</button></div>`);
 }
 let imp = null;
 function parseTable(t) {
@@ -3241,7 +3616,7 @@ function renderModal() {
     store.get('render', {}),
   ));
   modal(
-    `<div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Render</h2><div class="row"><select data-rnd="view" style="width:auto" aria-label="View">${opt('best', 'Best angle', o.view)}${opt('wall', 'Straight on', o.view)}${opt('mine', 'My 3D view', o.view)}</select><select data-rnd="time" style="width:auto" aria-label="Light">${opt('day', 'Daylight', o.time)}${opt('night', 'Evening', o.time)}</select><select data-rnd="q" style="width:auto" aria-label="Quality">${opt('fast', 'Fast', o.q)}${opt('good', 'Good', o.q)}${opt('best', 'Best', o.q)}</select><label class="row" style="gap:6px"><input type="checkbox" data-rnd="decor" ${o.decor ? 'checked' : ''}>Decor</label><button class="pri" data-act="ptsave">Save image</button><button data-act="close">Close</button></div></div><div id="pt"></div><div style="margin-top:10px"><progress id="ptp" max="1" value="0"></progress><div class="mut" id="pts" style="font-size:13px"></div></div>`,
+    `<div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Render</h2><div class="row"><select data-rnd="view" style="width:auto" aria-label="View">${opt('best', 'Best angle', o.view)}${opt('wall', 'Straight on', o.view)}${opt('mine', 'My 3D view', o.view)}</select><select data-rnd="time" style="width:auto" aria-label="Light">${opt('day', 'Daylight', o.time)}${opt('night', 'Evening', o.time)}</select><select data-rnd="q" style="width:auto" aria-label="Quality">${opt('fast', 'Fast', o.q)}${opt('good', 'Good', o.q)}${opt('best', 'Best', o.q)}</select><label class="row" style="gap:6px"><input type="checkbox" data-rnd="decor" ${o.decor ? 'checked' : ''}>Decor</label><button class="pri" id="rnsave" data-act="rnsave" disabled>Save to quote</button><button data-act="ptsave">Download picture</button><button data-act="close">Close</button></div></div><div id="pt"></div><div style="margin-top:10px"><progress id="ptp" max="1" value="0"></progress><div class="mut" id="pts" style="font-size:13px"></div></div>`,
     true,
   );
   setTimeout(runRender, 60);
@@ -3254,15 +3629,81 @@ function download(name, data, type) {
   a.click();
   if (!data.startsWith?.('data:')) setTimeout(() => URL.revokeObjectURL(u), 4000);
 }
+const count = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
+/* A project from a file, with everything that an older or shorter file does not have */
+function readProject(o) {
+  const b = blank(),
+    p = {
+      ...b,
+      ...o,
+      room: { ...b.room, ...o.room },
+      style: { ...b.style, ...o.style },
+      opts: { ...b.opts, ...o.opts },
+      price: { ...b.price, ...o.price },
+    };
+  if (p.views) p.views = readViews(p.views);
+  if (p.renders) p.renders = readRenders(p.renders);
+  if (!p.renders?.length) delete p.renders;
+  if (p.costs) p.costs = readCosts(p.costs, uid);
+  if (!p.costs?.length) delete p.costs;
+  return p;
+}
+/* What comes with projects from a file. Returns false when there is no room for the pictures. */
+async function takeParts(catalogs, materials, renders) {
+  const list = (a) => (Array.isArray(a) ? a : []);
+  for (const c of list(catalogs))
+    if (c?.items && !CATALOGS.some((q) => q.id === c.id)) {
+      CATALOGS.push(c);
+      saveCats();
+    }
+  for (const m of list(materials)) if (isMaterial(m) && !MATS.has(m.id)) await saveMaterial(m);
+  K.matRev++;
+  const pictures = list(renders).filter(isRenderPicture),
+    kept = await savePictures(pictures).then(
+      () => true,
+      () => false,
+    );
+  for (const { id, thumb } of kept ? pictures : []) thumbs.set(id, thumb);
+  return kept;
+}
+/* The user's own company, on every quote */
+const COMPANY = ['company', 'phone', 'logo', 'terms'];
+async function openBackup(o) {
+  const r = addProjects(
+      store.get('projects', {}),
+      o.projects.filter((p) => Array.isArray(p?.items)),
+      uid,
+    ),
+    here = store.get('projects', {});
+  for (const [id, p] of Object.entries(r.projects))
+    if (!Object.hasOwn(here, id)) r.projects[id] = readProject(p);
+  /* without room nothing has changed, and store.set has said so */
+  if (!store.set('projects', r.projects)) return;
+  for (const k of COMPANY) if (!S[k] && typeof o.company?.[k] === 'string') S[k] = o.company[k];
+  store.set('settings', S);
+  const kept = await takeParts(o.catalogs, o.materials, o.renders);
+  render();
+  projectsModal();
+  toast(
+    `${count(r.added + r.copies, 'project')} added.${r.same ? ` ${r.same} ${r.same === 1 ? 'was' : 'were'} already here.` : ''}${kept ? '' : ' There was no room for the saved renders, so keep the file.'}`,
+  );
+}
 const fileName = (s) => (s || 'proje').replace(/[\\/:*?"<>|]/g, '-').slice(0, 60);
 function runRender() {
   if (!$('#pt')) return;
-  const o = ui.rnd;
+  const o = ui.rnd,
+    my = (shot = { look: lookNow(), picture: null, state: '' });
+  showSaved();
   $('#ptp').value = 0;
   K.view.startRender($('#pt'), o, (s, n, e) => {
     const t = $('#pts');
-    if (!t) return;
+    if (!t || shot !== my) return;
     $('#ptp').value = n;
+    if (s === 'done') {
+      my.picture = () => K.view.renderImage();
+      showSaved();
+      return;
+    }
     t.textContent =
       s === 'load'
         ? 'Loading real materials and objects. The first time takes longer.'
@@ -3272,9 +3713,7 @@ function runRender() {
             : 'Setting up the lights. The first photo on a computer takes longer to start.'
           : s === 'clean'
             ? 'Cleaning up the photo.'
-            : s === 'done'
-              ? 'Done. This photo is also added to the quote.'
-              : 'Could not render: ' + e;
+            : 'Could not render: ' + e;
   });
 }
 const csv = (R) =>
@@ -3370,8 +3809,28 @@ function usedMaterials() {
   const s = JSON.stringify([P.style, P.items.map((i) => i.cmat)]);
   return [...MATS.values()].filter((m) => s.includes(`"u:${m.id}"`));
 }
+const logoHTML = () => (isPicture(S.logo) ? `<img src="${S.logo}" alt="Logo">` : '');
+/* A picture file as a small logo. PNG keeps it transparent. */
+async function useLogo(file) {
+  try {
+    const url = URL.createObjectURL(file),
+      img = await loadImage(url).finally(() => URL.revokeObjectURL(url)),
+      k = Math.min(1, 600 / img.naturalWidth, 300 / img.naturalHeight),
+      c = document.createElement('canvas');
+    if (!img.naturalWidth) throw new Error('This picture could not be read.');
+    c.width = Math.max(1, Math.round(img.naturalWidth * k));
+    c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const old = S.logo;
+    S.logo = c.toDataURL('image/png');
+    if (!store.set('settings', S)) S.logo = old;
+    render();
+  } catch {
+    toast('This picture could not be read.');
+  }
+}
 const printHead = (title) =>
-  `<div class="hd"><div><h1>${esc(S.company || title)}</h1>${esc(S.phone)}</div><div style="text-align:right"><b>${esc(P.name)}</b><br>${esc(P.customer)}<br>${esc(P.address)}<br>${new Date().toLocaleDateString(S.lang === 'tr' ? 'tr-TR' : 'en-US')}</div></div>`;
+  `<div class="hd"><div>${logoHTML()}<h1>${esc(S.company || title)}</h1>${esc(S.phone)}</div><div style="text-align:right"><b>${esc(P.name)}</b><br>${esc(P.customer)}<br>${esc(P.address)}<br>${new Date().toLocaleDateString(S.lang === 'tr' ? 'tr-TR' : 'en-US')}</div></div>`;
 function buildOrderPrint() {
   const { cabinets, parts, finish, two } = orderRows(),
     door = (v) => (two ? [v] : []),
@@ -3407,6 +3866,41 @@ function buildOrderPrint() {
         : ''
     }`;
 }
+/* The plan as on paper, with nothing selected */
+function planPrint() {
+  const v = planBox(true),
+    { sel, more } = ui;
+  ui.sel = null;
+  const s = `<svg class="dw" viewBox="${v.x} ${v.y} ${v.w} ${v.h}">${planSVG(true)}</svg>`;
+  Object.assign(ui, { sel, more });
+  return s;
+}
+/* For the countertop shop: every piece with its size, material and sink, without any price */
+function buildTopPrint() {
+  const c = calc(),
+    num = numbers(),
+    name = (q) => pair(styleOf('counter', q.cmat || P.style.counter)[1]),
+    feet = (n) => (Math.round(n * 10) / 10).toFixed(1),
+    rows = topPieces().map(({ i, items, w, d }, k) => {
+      const sinks = items.filter((q) => /sink/.test(q.type) || q.type === 'vanitycombo'),
+        sqft = items.reduce((a, q) => a + area(counterPoly(q)), 0) / 144;
+      return `<tr><td>${k + 1}</td><td><b>${esc(`${fmt(w)} × ${fmt(d)}`)}</b>${isCorner(i) ? ' corner' : ''}</td><td>${fmt(i.type === 'top' ? i.h : topThick())}</td><td>${esc([...new Set(items.map(name))].join(', '))}</td><td>${items
+        .filter((q) => num.has(q.id))
+        .map((q) => num.get(q.id))
+        .sort((a, b) => a - b)
+        .join(
+          ', ',
+        )}</td><td>${esc(sinks.map((q) => `${fmt(q.w)} ${q.type === 'farmsink' ? 'farm sink' : 'sink'} base`).join(', '))}</td><td class="num">${feet(sqft)}</td></tr>`;
+    });
+  if (!rows.length) return false;
+  $('#print').innerHTML =
+    `${printHead('Countertop list')}<h2>Countertops</h2><table><thead><tr>${['Piece', 'Length × depth', 'Thickness', 'Material', 'On cabinets', 'Sink'].map((h) => `<th>${h}</th>`).join('')}<th class="num">Sq ft</th></tr></thead><tbody>${rows.join('')}${
+      c.low
+        ? `<tr><td></td><td><b>4" backsplash</b></td><td></td><td>${esc(name({}))}</td><td></td><td>${feet((c.low * 144) / 4 / 12)} ft long in total</td><td class="num">${feet(c.low)}</td></tr>`
+        : ''
+    }<tr><td></td><td><b>Total</b></td><td></td><td></td><td></td><td></td><td class="num"><b>${feet(c.sqft)}</b></td></tr></tbody></table><p>The cabinet numbers are the ones on the plan. These sizes come from the design: measure on site before cutting.</p><div class="nb"><h2>Plan</h2>${planPrint()}</div>`;
+  return true;
+}
 function buildPrint(pictures = []) {
   const c = calc(),
     v = planBox(true),
@@ -3417,7 +3911,7 @@ function buildPrint(pictures = []) {
   const { sel, more } = ui;
   ui.sel = null;
   $('#print').innerHTML = `${printHead(L('Teklif', 'Quote'))}
- ${K.shot ? `<img src="${K.shot}" alt="">` : ''}${quotePicturesHTML(pictures)}<h2>${L('Ürün listesi', 'Item list')}: ${esc(doorNames(c))}</h2>${rowsHTML(c, true)}<div class="nb" style="margin:14px 0 0 auto;width:300px">${totHTML(c)}</div>
+ ${quotePicturesHTML(pictures)}<h2>${L('Ürün listesi', 'Item list')}: ${esc(doorNames(c))}</h2>${rowsHTML(c, true)}<div class="nb" style="margin:14px 0 0 auto;width:300px">${totHTML(c)}</div>${S.terms?.trim() ? `<div class="terms">${esc(S.terms.trim())}</div>` : ''}
  <div class="pb"><h2>${L('Plan', 'Floor plan')}</h2><svg class="dw" viewBox="${v.x} ${v.y} ${v.w} ${v.h}">${planSVG(true)}</svg></div>${walls.map((r) => `<div class="nb"><h2>${wallName(r, F)}${r.plain ? ' wall' : ''}</h2><svg class="dw" viewBox="-22 -20 ${r.len + 34} ${r.h + 46}">${elevSVG(r)}</svg></div>`).join('')}`;
   ui.sel = sel;
   ui.more = more;
@@ -3581,9 +4075,108 @@ function startTool(k) {
   ui.placing = ui.ghost = ui.sel = ui.wsel = ui.nsel = null;
   ui.tool = ui.tool?.k === k ? null : { k, pts: [], cur: null };
   render();
+  if (!ui.tool || !SH.isShape(k)) return;
+  const v = (ui.vb ??= planBox());
+  showShape([v.x + v.w / 2, v.y + v.h / 2]);
+}
+/* ----- L, U and box ----- */
+/* The new walls become the room of the project while that is still the empty one it began with, or
+   when they go all around an empty room. Otherwise they are added, and nothing disappears. */
+function takesRoom(b) {
+  const R = P.room,
+    o = G.outline(R),
+    first = blank().room;
+  if (P.items.some((i) => G.inside(o, i.x, i.y) || G.edgeDist(o, i.x, i.y) < 12)) return false;
+  return (
+    (!R.pts &&
+      R.w === first.w &&
+      R.d === first.d &&
+      !P.items.length &&
+      !P.walls.length &&
+      !P.notes.length) ||
+    SH.covers(b, o)
+  );
+}
+/* The shape for the pointer at `at`: dragged there from the corner `from`, or in its typed size */
+function shapeAt(at, from) {
+  const t = ui.tool,
+    solidOn = SH.solidSides(t.k, t.turn),
+    fit = (F) => {
+      const o = { solid: solidOn, F, tol: 12 * ui.px };
+      return from ? SH.dragShape(from, at, o) : SH.moveShape(ui.shape, ...at, o);
+    };
+  let b = fit(solid());
+  const room = takesRoom(b);
+  if (room) b = fit([]);
+  t.at = at;
+  t.from = from;
+  return { ...b, room, walls: SH.shapeWalls(b, solidOn, room ? [] : solid()) };
+}
+function showShape(at = ui.tool.at, from = ui.tool.from) {
+  ui.tool.cur = shapeAt(at, from);
+  liveDraw();
+  drawPlan();
+}
+function placeShape() {
+  const t = ui.tool,
+    b = t.cur;
+  if (b.room) {
+    P.room.pts = SH.shapeRoom(b, SH.solidSides(t.k, t.turn));
+    ui.tool = null;
+    tidyRoom();
+    ui.vb = null;
+    commit();
+    return;
+  }
+  if (!b.walls.length) {
+    toast('There are walls here already. Place it somewhere else.');
+    showShape(t.at, null);
+    return;
+  }
+  const add = b.walls.map((w) => ({ id: uid(), ...w, t: G.WALL, h: null }));
+  P.walls.push(...add);
+  G.joinWalls(
+    P.walls,
+    add.map((w) => w.id),
+  );
+  ui.tool = null;
+  commit();
+}
+/* The pointer was released: a click places the shape, a drag has given it its size */
+function dropShape(d) {
+  if (!ui.tool?.cur) return;
+  const { w, d: depth } = ui.tool.cur;
+  if (d.mv && Math.min(w, depth) < SH.LEAST) {
+    showShape(ui.tool.at, null);
+    if (Math.max(w, depth) >= SH.LEAST) {
+      toast('Drag from one corner to the opposite corner.');
+      return;
+    }
+  }
+  placeShape();
+}
+/* A typed width or depth. The preview follows while typing. */
+function sizeShape(t, done) {
+  const v = parseLen(t.value),
+    k = t.dataset.shape;
+  if (!(v >= SH.LEAST && v <= 2400)) {
+    if (done) {
+      toast(`Enter a size from ${SH.LEAST}" to 200'.`);
+      t.value = fmt(ui.shape[k]);
+    }
+    return;
+  }
+  ui.shape[k] = v;
+  if (done) t.value = fmt(v);
+  /* a large shape needs a wider view */
+  const z = Math.max((ui.shape.w * 1.3) / ui.vb.w, (ui.shape.d * 1.3) / ui.vb.h),
+    { x, y, w, h } = ui.vb;
+  if (z > 1) ui.vb = { x: x - (w * (z - 1)) / 2, y: y - (h * (z - 1)) / 2, w: w * z, h: h * z };
+  showShape(z > 1 ? [x + w / 2, y + h / 2] : ui.tool.at, null);
 }
 /* Where a click would land, with snapping */
 function toolPoint(e) {
+  if (SH.isShape(ui.tool.k)) return shapeAt(pt(e));
   const [x, y] = pt(e),
     t = ui.tool,
     a = t.pts.at(-1),
@@ -3598,7 +4191,7 @@ function toolPoint(e) {
       { x: w.bx, y: w.by },
     ]),
     corners = [...ends, ...G.outline(P.room)];
-  if (t.k !== 'room' && t.k !== 'wall') {
+  if (t.k !== 'wall') {
     if (t.k === 'dim' && t.pts.length === 2) return { x, y };
     const c =
       t.k === 'note'
@@ -3615,7 +4208,6 @@ function toolPoint(e) {
     return c ? { x: c.x, y: c.y } : { x: Math.round(x * 2) / 2, y: Math.round(y * 2) / 2 };
   }
   if (!a) {
-    if (t.k === 'room') return { x: Math.round(x), y: Math.round(y) };
     const c = close(corners);
     if (c) return { x: c.x, y: c.y, snap: true };
     for (const f of solid()) {
@@ -3628,19 +4220,15 @@ function toolPoint(e) {
     }
     return { x: Math.round(x), y: Math.round(y) };
   }
-  if (t.k === 'room' && t.pts.length > 2 && Math.hypot(t.pts[0].x - x, t.pts[0].y - y) < tol * 1.5)
-    return { ...t.pts[0], end: true };
-  if (t.k === 'wall') {
-    /* the corner of another wall: the two become connected */
-    const c = close([...corners, ...t.pts.slice(0, -1)]);
-    if (c && Math.hypot(c.x - a.x, c.y - a.y) > 1) return { x: c.x, y: c.y, snap: true };
-  }
+  /* the corner of another wall: the two become connected */
+  const c = close([...corners, ...t.pts.slice(0, -1)]);
+  if (c && Math.hypot(c.x - a.x, c.y - a.y) > 1) return { x: c.x, y: c.y, snap: true };
   const z = t.pts.at(-2);
   return G.aim(a, x, y, {
     step: e.shiftKey ? 0 : ui.step,
     dir: z ? G.degrees(a.x - z.x, a.y - z.y) : null,
-    guides: t.k === 'room' ? t.pts.slice(0, 1) : [...ends, ...G.outline(P.room)],
-    F: t.k === 'wall' ? solid() : [],
+    guides: [...ends, ...G.outline(P.room)],
+    F: solid(),
     tol,
   });
 }
@@ -3648,8 +4236,7 @@ function toolClick(q) {
   const t = ui.tool,
     a = t.pts.at(-1),
     twice = a && Math.hypot(q.x - a.x, q.y - a.y) < 1;
-  if (t.k === 'room' || t.k === 'wall') {
-    if (q.end) return finishWalls(true);
+  if (t.k === 'wall') {
     if (twice) return t.pts.length > 1 ? finishWalls() : undefined;
     t.pts.push({ x: q.x, y: q.y });
   } else {
@@ -3673,65 +4260,26 @@ function toolClick(q) {
   renderDraw();
   drawPlan();
 }
-function finishWalls(closed) {
-  const t = ui.tool;
-  let p = t.pts;
-  if (t.k === 'wall') {
-    if (p.length < 2) return;
-    ui.tool = null;
-    if (goOn(p)) return;
-    const ids = [];
-    for (let j = 1; j < p.length; j++) {
-      ids.push(uid());
-      P.walls.push({
-        id: ids.at(-1),
-        ax: p[j - 1].x,
-        ay: p[j - 1].y,
-        bx: p[j].x,
-        by: p[j].y,
-        t: G.WALL,
-        h: null,
-      });
-    }
-    G.joinWalls(P.walls, ids);
-    commit();
-    return;
-  }
+function finishWalls() {
+  const p = ui.tool.pts;
   if (p.length < 2) return;
-  const a = p[0],
-    b = p.at(-1);
-  if (Math.hypot(a.x - b.x, a.y - b.y) < 1) {
-    p = p.slice(0, -1);
-    closed = true;
-  }
-  if (p.length < 3 && closed) return;
-  p = closed ? G.clockwise(p.map((q) => ({ ...q }))) : G.openRoom(p);
-  if (G.tangled(p)) {
-    toast(
-      'The walls cross each other or the room is too small. Undo the last corner and try again.',
-    );
-    return;
-  }
-  /* cabinets keep their room: one drawn somewhere else is added to it */
-  const has = (o) => P.items.some((i) => G.inside(o, i.x, i.y));
-  if (has(G.outline(P.room)) && !has(p)) {
-    for (const [a, b] of G.roomWalls(p))
-      P.walls.push({ id: uid(), ax: a.x, ay: a.y, bx: b.x, by: b.y, t: G.WALL, h: null });
-    ui.tool = null;
-    ui.vb = null;
-    commit();
-    toast('Room added. To replace a room, draw the new one around its cabinets.');
-    return;
-  }
-  /* wall 1 starts at the back left corner */
-  const k = p.reduce((m, q, j) => (q.x + q.y < p[m].x + p[m].y - 0.01 ? j : m), 0);
-  P.room.pts = [...p.slice(k), ...p.slice(0, k)];
   ui.tool = null;
-  tidyRoom();
-  ui.vb = null;
+  if (goOn(p)) return;
+  const ids = [];
+  for (let j = 1; j < p.length; j++) {
+    ids.push(uid());
+    P.walls.push({
+      id: ids.at(-1),
+      ax: p[j - 1].x,
+      ay: p[j - 1].y,
+      bx: p[j].x,
+      by: p[j].y,
+      t: G.WALL,
+      h: null,
+    });
+  }
+  G.joinWalls(P.walls, ids);
   commit();
-  if (P.items.length && conflicts().size)
-    toast('New room drawn. Items outside it are red. Undo brings the old room back.');
 }
 /* Walls drawn from an open end of the room go on from that wall and become part of the room */
 function goOn(p) {
@@ -3960,7 +4508,12 @@ const ACT = {
     drawPlan();
   },
   toolend() {
-    finishWalls();
+    if (SH.isShape(ui.tool.k)) placeShape();
+    else if (ui.tool.k === 'wall') finishWalls();
+  },
+  toolturn() {
+    ui.tool.turn = ((ui.tool.turn || 0) + 1) % 4;
+    showShape();
   },
   toolstop() {
     ui.tool = null;
@@ -4165,16 +4718,35 @@ const ACT = {
   },
   shot() {
     if (!K.view) return;
-    const d = K.view.snapshot();
-    K.shot = d;
-    download(fileName(P.name) + '-3d.jpg', d);
+    download(fileName(P.name) + '-3d.jpg', K.view.snapshot());
   },
   ptsave() {
     const d = K.view?.renderImage();
-    if (d) {
-      K.shot = K.view.renderImage('image/jpeg');
-      download(fileName(P.name) + '-render.png', d);
-    }
+    if (d) download(fileName(P.name) + '-render.png', d);
+  },
+  rnsave: saveRender,
+  /* the strip with the saved renders is under the 3D view */
+  rnshow() {
+    ui.view = '3d';
+    render();
+  },
+  async rnopen(b) {
+    const { id, name } = viewOf(b),
+      [p] = await loadPictures([id]).catch(() => []);
+    if (p)
+      modal(
+        `<div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">${esc(name)}</h2><button data-act="close">Close</button></div><img class="rn" src="${p.src}" alt="${esc(name)}">`,
+        true,
+      );
+    else toast('This picture is not on this computer.');
+  },
+  rndel(b) {
+    const r = viewOf(b);
+    if (!r) return;
+    P.renders = P.renders.filter((q) => q !== r);
+    if (!P.renders.length) delete P.renders;
+    commit();
+    toast(`${r.name} is deleted. Undo brings it back.`);
   },
   rot() {
     if (ui.more.length) {
@@ -4186,6 +4758,12 @@ const ACT = {
       rotate(i);
       commit();
     }
+  },
+  mirror() {
+    P = mirrored(P, isCorner);
+    ui.wsel = ui.nsel = ui.tool = ui.placing = null;
+    commit();
+    toast('Mirrored: left is now right. Undo brings it back.');
   },
   del() {
     if (!ui.sel && selTop()) {
@@ -4241,6 +4819,17 @@ const ACT = {
     P.style[b.dataset.k] = b.dataset.v;
     commit();
   },
+  addcost() {
+    const q = { id: uid(), text: '', amt: 0, tax: false };
+    P.costs = [...(P.costs || []), q];
+    commit();
+    $(`.cost[data-id="${q.id}"] input`)?.focus();
+  },
+  delcost(b) {
+    P.costs = P.costs.filter((q) => q.id !== b.dataset.v);
+    if (!P.costs.length) delete P.costs;
+    commit();
+  },
   unextra(b) {
     P.extras = P.extras.filter((e) => e.code !== b.dataset.v);
     commit();
@@ -4257,9 +4846,10 @@ const ACT = {
       return;
     ACT.print.busy = true;
     try {
-      const pictures = await quotePictures();
-      if (!pictures) return;
-      buildPrint(pictures);
+      const views = await quotePictures(),
+        renders = views && (await quoteRenders());
+      if (!renders) return;
+      buildPrint([...renders, ...views]);
       /* paper does not wait for a picture that is still being read */
       await Promise.allSettled([...document.querySelectorAll('#print img')].map((i) => i.decode()));
       window.print();
@@ -4267,9 +4857,30 @@ const ACT = {
       ACT.print.busy = false;
     }
   },
-  orderprint() {
+  async orderprint() {
     buildOrderPrint();
+    await Promise.allSettled([...document.querySelectorAll('#print img')].map((i) => i.decode()));
     window.print();
+  },
+  async topprint() {
+    if (!buildTopPrint()) {
+      toast('This design has no countertops.');
+      return;
+    }
+    await Promise.allSettled([...document.querySelectorAll('#print img')].map((i) => i.decode()));
+    window.print();
+  },
+  logo() {
+    const i = document.createElement('input');
+    i.type = 'file';
+    i.accept = 'image/*';
+    i.onchange = () => i.files[0] && useLogo(i.files[0]);
+    i.click();
+  },
+  unlogo() {
+    delete S.logo;
+    store.set('settings', S);
+    render();
   },
   ordercsv() {
     const { cabinets, parts, finish, two } = orderRows(),
@@ -4326,7 +4937,8 @@ const ACT = {
   csv() {
     const c = calc(),
       /* a column for the door style, only when there is something to tell apart */
-      door = (v) => (c.styles.length > 1 ? [v] : []);
+      door = (v) => (c.styles.length > 1 ? [v] : []),
+      cost = (q) => ['', q.text, ...door(''), '', '', '', '', '', '', q.amt.toFixed(2)];
     download(
       fileName(P.name) + '.csv',
       csv([
@@ -4359,7 +4971,7 @@ const ACT = {
               [
                 '',
                 L('TEZGÂH', 'COUNTER'),
-                c.sqft.toFixed(1) + ' sq ft',
+                counterText(c),
                 ...door(''),
                 '',
                 '',
@@ -4371,13 +4983,21 @@ const ACT = {
               ],
             ]
           : []),
+        ...(c.tileSqft
+          ? [['', 'TILE', tileText(c), ...door(''), '', '', '', 1, '', c.tile.toFixed(2), '']]
+          : []),
         ...c.apps
           .filter((a) => a.price)
           .map((a) => ['', a.code, nm(a), ...door(''), a.w, a.h, a.d, 1, a.price, a.price, '']),
         [],
+        ...(c.disc
+          ? [['', discText(), ...door(''), '', '', '', '', '', '', (-c.disc).toFixed(2)]]
+          : []),
+        ...c.costs.taxed.map(cost),
         ['', L('Vergi', 'Tax'), ...door(''), '', '', '', '', '', '', c.tax.toFixed(2)],
         ['', L('Teslimat', 'Delivery'), ...door(''), '', '', '', '', '', '', P.price.delivery],
         ['', L('Montaj', 'Installation'), ...door(''), '', '', '', '', '', '', P.price.install],
+        ...c.costs.free.map(cost),
         ['', L('TOPLAM', 'TOTAL'), ...door(''), '', '', '', '', '', '', c.total.toFixed(2)],
       ]),
       'text/csv',
@@ -4413,44 +5033,74 @@ const ACT = {
     ) {
       delete a[p.id];
       store.set('projects', a);
+      tidyPictures();
       projectsModal();
     }
   },
-  savefile() {
+  async savefile() {
+    const project = structuredClone(P),
+      ids = (P.renders || []).map((r) => r.id),
+      file = { kabinet: 1, project, catalog: activeCat(), materials: usedMaterials() };
+    if (ids.length) {
+      file.renders = (await loadPictures(ids).catch(() => [])).filter((p) => p);
+      if (file.renders.length < ids.length)
+        toast('Some saved renders are not on this computer, so the file does not have them.');
+    }
     download(
-      fileName(P.name) + '.cabinet.json',
+      fileName(project.name) + '.cabinet.json',
+      JSON.stringify(file, null, 1),
+      'application/json',
+    );
+  },
+  async backup() {
+    const projects = Object.values(store.get('projects', {})),
+      text = JSON.stringify(projects),
+      ids = [...new Set(projects.flatMap((p) => (p.renders || []).map((r) => r.id)))],
+      renders = (await loadPictures(ids).catch(() => [])).filter((p) => p);
+    download(
+      `Cabinet Studio backup ${new Date().toLocaleDateString('sv-SE')}.json`,
       JSON.stringify(
-        { kabinet: 1, project: P, catalog: activeCat(), materials: usedMaterials() },
-        null,
-        1,
+        makeBackup({
+          made: Date.now(),
+          company: Object.fromEntries(COMPANY.map((k) => [k, S[k]])),
+          projects,
+          catalogs: CATALOGS,
+          materials: [...MATS.values()].filter((m) => text.includes('"u:' + m.id + '"')),
+          renders,
+        }),
       ),
       'application/json',
+    );
+    toast(
+      `${count(projects.length, 'project')} saved in one file.${renders.length < ids.length ? ' Some saved renders are not on this computer, so the file does not have them.' : ''}`,
     );
   },
   openfile() {
     pickFile('.json', async (t) => {
       try {
         const o = JSON.parse(t);
-        if (!o.kabinet || !Array.isArray(o.project?.items)) throw 0;
-        const b = blank(),
-          p = {
-            ...b,
-            ...o.project,
-            room: { ...b.room, ...o.project.room },
-            style: { ...b.style, ...o.project.style },
-            opts: { ...b.opts, ...o.project.opts },
-            price: { ...b.price, ...o.project.price },
-          };
-        if (o.catalog?.items && !CATALOGS.some((c) => c.id === o.catalog.id)) {
-          CATALOGS.push(o.catalog);
-          saveCats();
+        if (isBackup(o)) {
+          await openBackup(o);
+          return;
         }
-        if (p.views) p.views = readViews(p.views);
-        for (const m of Array.isArray(o.materials) ? o.materials : [])
-          if (isMaterial(m) && !MATS.has(m.id)) await saveMaterial(m);
-        K.matRev++;
+        if (!o.kabinet || !Array.isArray(o.project?.items)) throw 0;
+        const p = readProject(o.project),
+          mine = store.get('projects', {})[p.id];
+        /* the same project with later work here: replace it, or keep both */
+        if (
+          losesWork(mine, o.project) &&
+          !confirm(
+            `"${mine.name}" is already here with newer changes (${new Date(mine.updated).toLocaleString('en-US')}).\n\nOK: open the older one from the file in its place.\nCancel: keep both.`,
+          )
+        )
+          Object.assign(p, { id: uid(), name: p.name + ' (from file)' });
+        const kept = await takeParts([o.catalog], o.materials, o.renders);
         closeModal();
         openProject(p);
+        if (!kept)
+          toast(
+            'The project is open, but this computer has no room for its saved renders. Keep the file.',
+          );
       } catch {
         toast(L('Bu dosya bir kabinet projesi değil.', 'This file is not a cabinet project.'));
       }
@@ -4577,6 +5227,7 @@ document.addEventListener('input', (e) => {
     ui.q = e.target.value;
     renderLib();
   }
+  if (e.target.dataset.shape) sizeShape(e.target);
   if (e.target.id === 'impname') imp.name = e.target.value;
   if (e.target.id === 'imptext') {
     const t = e.target,
@@ -4600,6 +5251,10 @@ document.addEventListener('change', (e) => {
     if (d.k === 'price') return parsePrice(t.value);
     return t.value;
   };
+  if (d.shape) {
+    if (ui.tool) sizeShape(t, true);
+    return;
+  }
   if (d.rnd) {
     ui.rnd[d.rnd] = d.rnd === 'decor' ? t.checked : t.value;
     store.set('render', ui.rnd);
@@ -4625,7 +5280,11 @@ document.addEventListener('change', (e) => {
     else setPath(ui, d.ui, v);
     renderRibbon.h = '';
     if (ui.placing && d.k !== 'num') {
-      const k = { win: 'window', door: ui.placing.type, top: 'top' }[d.ui.split('.')[0]];
+      const k = {
+        win: 'window',
+        door: ui.placing.type === 'opening' ? 'opening' : 'door',
+        top: 'top',
+      }[d.ui.split('.')[0]];
       if (k === 'top') ACT.addtop();
       else ACT.addopen({ dataset: { v: k } });
       return;
@@ -4771,6 +5430,13 @@ document.addEventListener('change', (e) => {
   if (d.sset) {
     S[d.sset] = t.value;
     store.set('settings', S);
+    return;
+  }
+  if (d.cost) {
+    const q = P.costs?.find((q) => q.id === t.closest('.cost').dataset.id);
+    if (!q) return;
+    q[d.cost] = d.cost === 'tax' ? t.checked : d.cost === 'amt' ? amount(t.value) : t.value;
+    commit();
     return;
   }
   if (d.set) {
@@ -5034,6 +5700,12 @@ document.addEventListener('pointerdown', (e) => {
     place(e);
     return;
   }
+  if (e.button === 0 && ui.tool && SH.isShape(ui.tool.k)) {
+    const p = pt(e);
+    showShape(p, null);
+    drag = { draw: p, sx: e.clientX, sy: e.clientY };
+    return;
+  }
   if (e.button === 0 && ui.tool) {
     toolClick(toolPoint(e));
     return;
@@ -5248,7 +5920,11 @@ document.addEventListener('pointermove', (e) => {
     }
   }
   if (!drag) return;
-  if (drag.p) {
+  if (drag.draw) {
+    if (!ui.tool || (!drag.mv && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4)) return;
+    drag.mv = 1;
+    showShape(pt(e), drag.draw);
+  } else if (drag.p) {
     if (!drag.mv && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;
     drag.mv = 1;
     moveGrabbed(e);
@@ -5283,7 +5959,8 @@ document.addEventListener('pointerup', (e) => {
   const d = drag;
   drag = null;
   if (!d) return;
-  if (d.card && ui.placing && overPlan(e)) place(e);
+  if (d.draw) dropShape(d);
+  else if (d.card && ui.placing && overPlan(e)) place(e);
   else if (d.ids) {
     if (d.mv) showPick();
   } else if (d.from && !d.mv) {
@@ -5305,6 +5982,30 @@ document.addEventListener('pointerup', (e) => {
     commit();
   }
 });
+/* Pressing the wheel twice shows everything. Elevations always do, so there is nothing to change. */
+const wheel = wheelClicks(),
+  onDrawing = (e) => e.button === 1 && e.target.closest('#svg, #gl');
+/* before the listener above, which draws the plan again and so removes what was pressed */
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    if (onDrawing(e)) wheel.down(e.timeStamp, e.clientX, e.clientY);
+    else wheel.reset();
+  },
+  true,
+);
+document.addEventListener('pointerup', (e) => {
+  if (e.button !== 1 || !wheel.up(e.clientX, e.clientY)) return;
+  if (ui.view === 'plan') ACT.fit();
+  else if (ui.view === '3d') ACT.cam({ dataset: { v: 'auto' } });
+});
+/* keeps the browser's own scroll mode of this button away from the drawings */
+document.addEventListener('mousedown', (e) => {
+  if (!onDrawing(e)) return;
+  e.preventDefault();
+  /* a press still ends typing in a field */
+  document.activeElement?.blur?.();
+});
 $('#main').addEventListener(
   'wheel',
   (e) => {
@@ -5319,7 +6020,51 @@ $('#main').addEventListener(
   },
   { passive: false },
 );
+/* A field that was typed in draws the page again when it is left. The next field or button is then a
+   new one, and the browser gives neither the focus nor the click to it. So the field is left first, and
+   what was pressed is found again. */
+const isField = (e) => /^(INPUT|SELECT|TEXTAREA)$/.test(e?.tagName);
+function leaveField(field, next = field) {
+  const like =
+      next.tagName +
+      [...next.attributes]
+        .filter((q) => q.name.startsWith('data-') || q.name === 'id')
+        .map((q) => `[${q.name}="${CSS.escape(q.value)}"]`)
+        .join(''),
+    n = [...document.querySelectorAll(like)].indexOf(next);
+  field.blur();
+  return next.isConnected ? next : document.querySelectorAll(like)[n];
+}
+let pressed = null;
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    pressed = null;
+    const field = document.activeElement,
+      next =
+        e.target.closest?.('label')?.control ?? e.target.closest?.('input,select,textarea,button');
+    if (e.button || !next || !isField(field) || next === field) return;
+    const now = leaveField(field, next);
+    /* a finger presses after it is lifted, so it already meets the new one */
+    if (now && now !== next && e.pointerType === 'mouse')
+      pressed = { now, x: e.clientX, y: e.clientY };
+  },
+  true,
+);
+document.addEventListener('pointerup', (e) => {
+  const p = pressed;
+  pressed = null;
+  if (!p?.now.isConnected || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) return;
+  p.now.focus();
+  p.now.click();
+  if (p.now.tagName === 'SELECT') p.now.showPicker?.();
+});
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Tab' && isField(e.target)) {
+    /* the browser goes to the next field from here */
+    leaveField(e.target)?.focus();
+    return;
+  }
   if (e.key === 'Escape') {
     if ($('#modal').classList.contains('on')) closeModal();
     else {
@@ -5333,17 +6078,22 @@ document.addEventListener('keydown', (e) => {
   if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) {
     if (e.key === 'Enter' && ui.tool && /^d[la]$/.test(e.target.id)) ACT.tooladd();
     else if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.target.blur();
+    else if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey && e.target.dataset.shape) {
+      e.preventDefault();
+      ACT.toolturn();
+    }
     return;
   }
   if (ui.tool) {
     if (e.key === 'Enter') ACT.toolend();
     else if (e.key === 'Backspace') ACT.toolback();
+    else if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey && $('#dw')) ACT.toolturn();
     /* typing a number goes straight into the length box */ else if (
       /^\d$/.test(e.key) &&
-      $('#dl')
+      $('#dl,#dw')
     ) {
-      $('#dl').value = '';
-      $('#dl').focus();
+      $('#dl,#dw').value = '';
+      $('#dl,#dw').focus();
       return;
     } else return;
     e.preventDefault();
@@ -5401,6 +6151,7 @@ document.addEventListener('keydown', (e) => {
 });
 save();
 render();
+tidyPictures();
 loadMaterials()
   .then(() => {
     if (!MATS.size) return;

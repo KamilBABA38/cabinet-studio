@@ -19,7 +19,7 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 - [x] Wall elevations, 3D view, photo render with daylight and evening light, decor
 - [x] Own photo engine: believable daylight and materials, detailed appliances, seconds instead of minutes
 - [x] Markup, tax, delivery, installation, printed quote / PDF, Excel list
-- [x] Autosave in the browser, projects saved to files
+- [x] Autosave in the browser, projects saved to files, all projects backed up in one file
 - [x] Tools grouped in tabs: Home, Room layout, Items, Surfaces, Annotations, Presentation
 - [x] Light and dark mode
 
@@ -30,6 +30,7 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 - [x] Doors and windows of any size, placed exactly from either corner, sill height
 - [x] Walls connect to each other; rooms with one, two or three walls, each with its own elevation
 - [x] Walls drawn outside the room have their own floor
+- [x] Ready wall shapes: straight, L, U and box, placed by click or drag, with exact sizes
 - [ ] Pass-throughs, niches, arches; door and window types, door swing
 - [ ] Soffits, beams, columns, stairs, sloped ceilings
 - [ ] Plumbing, electrical and gas marks, and reserved areas
@@ -37,7 +38,8 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 ## 2. Edit faster
 
 - [x] Select several items, or a whole row or island; move them an exact distance, copy, delete
-- [ ] Lasting groups, paste of several items, mirror, lock, centre between walls
+- [x] The whole room mirrored with one click
+- [ ] Lasting groups, paste of several items, lock, centre between walls
 - [ ] Drag cabinets in 3D and in elevations
 - [ ] Place by exact distance; construction lines for islands
 - [x] Two-tone kitchens: a door style per cabinet, island or row, in prices, drawings and 3D
@@ -54,11 +56,13 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 - [ ] Countertops with their own shape: corners, radius, notches, joints, waterfall ends
 - [ ] Edge profiles, thickness, sink and cooktop cut-outs, supports; price per material
 - [ ] Stacked moldings
+- [x] Backsplash tile priced by the square foot, and a 4" backsplash that is part of the countertop
 - [ ] Backsplash and floor tile layouts per wall or area
 
 ## 4. Drawings to hand over
 
 - [x] Dimensions, notes and arrows placed by hand
+- [x] Countertop sizes on the plan on every tab; two presses of the mouse wheel fit the view
 - [ ] Symbols and a numbered legend
 - [ ] Sheets with a title block, company logo and several views, printed to scale (PDF)
 - [x] Clearance warnings: narrow walkways, drawers and doors that hit something, with own limits
@@ -71,14 +75,16 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 - [x] Total price of the kitchen in every door style, with one click to switch
 - [x] Order and installer list without prices, printed or for Excel
 - [ ] Quote versions, and a warning when a quote is older than its design
-- [ ] Discounts and surcharges by catalog or project, accessories and extra costs
-- [ ] Contract with payment schedule, order form for the supplier, countertop list
+- [x] A discount per project, own costs and credits, company logo and own text on the quote
+- [ ] Discounts and surcharges by catalog
+- [x] Countertop list for the shop: pieces, sizes, material, sinks and the plan, without prices
+- [ ] Contract with payment schedule, order form for the supplier
 - [ ] Catalog versions, with prices pinned per design
 
 ## 6. Presentation
 
 - [ ] 360° panoramas, with a viewer for phone and VR headset
-- [x] Saved 3D views, shown with their names in the printed quote
+- [x] Photo renders and 3D views saved with the project, shown with their names in the printed quote
 - [ ] Line and sketch views, open doors and drawers
 - [ ] Placeable lights, own textures, a larger decor library, 3D model import
 - [ ] Presentation document that combines renders, drawings and quote

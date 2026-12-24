@@ -1,6 +1,6 @@
 import { pricesText as LC_PRICES } from './private-data.js';
 
-/* The partner prices are confidential and never in Git; private-data.js explains where they come from.
+/* The partner prices are confidential; private-data.js explains where they come from.
    Without them the catalog still works and simply shows no prices.
    Line format: code|White|Dove|Grain|Evergreen|one price for all styles|extra when assembled */
 export const LC_DATE = 'December 23, 2026';

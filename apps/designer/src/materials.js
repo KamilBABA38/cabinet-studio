@@ -8,35 +8,36 @@
 
 export const MATS = new Map();
 export const GROUT = 0.125;
-const DB = 'cabinet-studio',
-  STORE = 'materials';
 
-function run(mode, work) {
-  return new Promise((ok, no) => {
-    const o = indexedDB.open(DB, 1);
-    o.onupgradeneeded = () => o.result.createObjectStore(STORE, { keyPath: 'id' });
+/* A database with one store. The returned function does `work` on the store in one transaction. */
+export const database = (name, store) => (mode, work) =>
+  new Promise((ok, no) => {
+    const o = indexedDB.open(name, 1);
+    o.onupgradeneeded = () => o.result.createObjectStore(store, { keyPath: 'id' });
     o.onerror = () => no(o.error);
     o.onsuccess = () => {
-      const t = o.result.transaction(STORE, mode),
-        r = work(t.objectStore(STORE));
+      const t = o.result.transaction(store, mode),
+        r = work(t.objectStore(store));
       t.oncomplete = () => {
         o.result.close();
         ok(r?.result);
       };
-      t.onabort = t.onerror = () => {
+      t.onabort = () => {
         o.result.close();
         no(t.error);
       };
     };
   });
-}
+const run = database('cabinet-studio', 'materials');
+export const isPicture = (src) =>
+  typeof src === 'string' && /^data:image\/(jpeg|png|webp);base64,[\w+/=]+$/.test(src);
 export const isMaterial = (m) =>
   !!m &&
   typeof m.id === 'string' &&
   /^\w{1,40}$/.test(m.id) &&
   ['counter', 'splash', 'floor'].includes(m.kind) &&
-  /^data:image\/(jpeg|png|webp);base64,[\w+/=]+$/.test(m.src) &&
-  /^data:image\/(jpeg|png|webp);base64,[\w+/=]+$/.test(m.thumb) &&
+  isPicture(m.src) &&
+  isPicture(m.thumb) &&
   m.w > 0 &&
   m.ratio > 0;
 export async function loadMaterials() {
@@ -65,7 +66,7 @@ const canvas = (w, h) => {
   return c;
 };
 /* Cuts out crop { x, y, w, h } (parts of 1) and makes it a sensible size */
-export function cutPhoto(img, crop, max = 1600) {
+export function cutPhoto(img, crop, max = 1600, small = 96) {
   const W = img.naturalWidth * crop.w,
     H = img.naturalHeight * crop.h,
     size = (m) => {
@@ -88,7 +89,7 @@ export function cutPhoto(img, crop, max = 1600) {
       );
       return c.toDataURL('image/jpeg', 0.9);
     };
-  return { src: size(max), thumb: size(96), ratio: H / W };
+  return { src: size(max), thumb: size(small), ratio: H / W };
 }
 /* Inches one repeat of the finished pattern covers */
 export function repeat(m) {
