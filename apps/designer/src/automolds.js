@@ -65,11 +65,16 @@ export function splitRuns(runs, kind) {
   });
 }
 /* The rows of one kind of molding. A piece that runs along only a part of its row (`part`) keeps its
-   fronts to itself, so that no other one grows over it and it does not grow either. */
+   fronts to itself, so that no other one grows over it and it does not grow either. Two pieces that were
+   one molding (moldparts.js) can share a front: they stay on one row. */
 export function rowsOf(runs, molds) {
-  const own = new Map(
-    molds.filter((m) => m.part && m.on).flatMap((m) => m.on.map((k) => [k, m.id])),
-  );
+  const own = new Map();
+  for (const m of molds) {
+    if (!m.part || !m.on) continue;
+    const shared = new Set(m.on.map((k) => own.get(k)).filter(Boolean));
+    for (const [k, id] of own) if (shared.has(id)) own.set(k, m.id);
+    for (const k of m.on) own.set(k, m.id);
+  }
   return own.size ? splitRuns(runs, (e) => own.get(e.key) ?? (e.soft ? null : '')) : runs;
 }
 /* Where automatic pieces go. wants(edge): the front of a cabinet gets one; taken(edge): a molding of

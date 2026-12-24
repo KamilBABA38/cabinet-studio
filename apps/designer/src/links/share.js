@@ -10,6 +10,8 @@ const ITEM =
   'id src type w h d x y z rot hinge cfg color cmat edge open pull slid show on side cut out knob hood band join bare'.split(
     ' ',
   );
+/* How a molding goes around its ends and meets the next one. On other items `tr` is a name. */
+const ENDS = ['rl', 'rr', 'tl', 'tr'];
 const WALL = 'id ax ay bx by t h cap'.split(' ');
 const ROOM = 'w d h top pts free'.split(' ');
 const STYLE = 'door color counter handle hshape floor paint splash tile grout ftile fgrout'.split(
@@ -33,6 +35,11 @@ export function shareable(P, mats, boxes = () => []) {
           ret = returnSide(i, P.items);
         return {
           ...pick(i, ITEM),
+          ...(isMold(i) &&
+            pick(
+              i,
+              ENDS.filter((k) => Number.isFinite(i[k])),
+            )),
           /* the side of a dishwasher panel, which is known by its code at home */
           ...(ret && { ret }),
           /* moldings are drawn by their code; of a cabinet only the ending M changes the drawing */

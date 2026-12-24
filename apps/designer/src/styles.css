@@ -184,6 +184,10 @@ button.bare:hover {
 button.dan {
   color: var(--red);
 }
+[aria-label='Part'] button[aria-pressed='true'] {
+  border-color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+}
 button:disabled {
   opacity: 0.4;
   cursor: default;
@@ -1095,6 +1099,20 @@ section + section {
   vector-effect: non-scaling-stroke;
   pointer-events: none;
 }
+.mpart {
+  fill: color-mix(in srgb, var(--blue) 45%, transparent);
+  stroke: var(--blue);
+  stroke-width: 2.4;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.mpoint {
+  fill: var(--panel);
+  stroke: var(--blue);
+  stroke-width: 2.4;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
 .mq {
   fill: color-mix(in srgb, var(--blue) 12%, transparent);
   stroke: var(--blue);
@@ -1231,7 +1249,7 @@ section + section {
   stroke: var(--blue);
   stroke-width: 2.6;
 }
-:is(.it.mold, .auto) .hit {
+:is(.it.mold, .auto) :is(.hit, .hits) {
   fill: transparent;
   stroke: none;
 }
@@ -1518,6 +1536,29 @@ progress {
   width: 100%;
   height: 8px;
   accent-color: var(--blue);
+}
+/* The menu of a right-click on a molding */
+#mmenu {
+  position: fixed;
+  z-index: 15;
+  display: grid;
+  min-width: 190px;
+  padding: 5px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 22%);
+}
+#mmenu button {
+  border: 0;
+  background: none;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 6px;
+}
+#mmenu button:hover,
+#mmenu button:focus-visible {
+  background: color-mix(in srgb, var(--blue) 12%, transparent);
 }
 #toast {
   position: fixed;

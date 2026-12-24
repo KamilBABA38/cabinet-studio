@@ -4,6 +4,7 @@
 import { connected } from './doorstyles.js';
 import { overlap } from './geometry.js';
 import { isMold } from './moldings.js';
+import { rename } from './moldparts.js';
 
 /* Shift+click: adds an item to the selection, or takes it out. The last one is the main item. */
 export const toggled = (ids, id) => (ids.includes(id) ? ids.filter((q) => q !== id) : [...ids, id]);
@@ -49,12 +50,8 @@ export function copies(items, newId) {
     /* copies of connected countertops are connected to each other, not to the originals */
     if (i.join) n.join = joins.get(i.join) ?? joins.set(i.join, newId()).get(i.join);
     if (!i.on) return [n];
-    n.on = i.on.flatMap((key) => {
-      const k = key.lastIndexOf(':'),
-        id = ids.get(key.slice(0, k));
-      return id ? [id + key.slice(k)] : [];
-    });
-    return n.on.length ? [n] : [];
+    const m = rename(n, (id) => ids.get(id));
+    return m.on.length ? [m] : [];
   });
 }
 
