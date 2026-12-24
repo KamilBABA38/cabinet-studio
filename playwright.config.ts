@@ -1,14 +1,16 @@
 import { defineConfig } from '@playwright/test';
 
 const isCI = Boolean(process.env.CI);
+// Copies of the project that are tested at the same time each need their own ports.
+const firstPort = Number(process.env.E2E_PORT ?? 4173);
 const apps = [
-  { name: 'designer', package: '@studio/designer', port: 4173, build: '' },
-  { name: 'studio', package: '@studio/app', port: 4174, build: '' },
+  { name: 'designer', package: '@studio/designer', port: firstPort, build: '' },
+  { name: 'studio', package: '@studio/app', port: firstPort + 1, build: '' },
   // The page inside the Windows app, without Windows around it.
   {
     name: 'desktop',
     package: '@studio/designer',
-    port: 4175,
+    port: firstPort + 2,
     build: '--mode desktop --outDir dist/desktop',
   },
 ];

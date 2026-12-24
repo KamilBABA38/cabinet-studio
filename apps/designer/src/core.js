@@ -3312,6 +3312,17 @@ function finishWalls(closed) {
     );
     return;
   }
+  /* cabinets keep their room: one drawn somewhere else is added to it */
+  const has = (o) => P.items.some((i) => G.inside(o, i.x, i.y));
+  if (has(G.outline(P.room)) && !has(p)) {
+    for (const [a, b] of G.roomWalls(p))
+      P.walls.push({ id: uid(), ax: a.x, ay: a.y, bx: b.x, by: b.y, t: G.WALL, h: null });
+    ui.tool = null;
+    ui.vb = null;
+    commit();
+    toast('Room added. To replace a room, draw the new one around its cabinets.');
+    return;
+  }
   /* wall 1 starts at the back left corner */
   const k = p.reduce((m, q, j) => (q.x + q.y < p[m].x + p[m].y - 0.01 ? j : m), 0);
   P.room.pts = [...p.slice(k), ...p.slice(0, k)];
