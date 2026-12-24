@@ -400,7 +400,8 @@ export function planFromMarks(pages, find) {
       : none;
   });
   /* Boxes that are drawn against each other stand against each other, also when the sketch is not to
-     scale: each one starts where the one before it ends. */
+     scale: each one starts where the one before it ends. From a photo the reader finds small gaps
+     that are not there, so a gap counts only from about 7 inches on a wall of 13 feet. */
   for (const k of [0, 1, 2, 3]) {
     const long = lengths[k].value ?? lengths[(k + 2) % 4].value,
       span = (t) => {
@@ -416,7 +417,7 @@ export function planFromMarks(pages, find) {
       const w = t.width?.value ?? find(t.code)[0]?.w;
       if (!long || !w) return (end = null);
       const [lo] = span(t),
-        joined = end != null && Math.abs(lo - span(row[n - 1])[1]) < 0.02,
+        joined = end != null && Math.abs(lo - span(row[n - 1])[1]) < 0.045,
         start = joined ? end : lo < 0.03 ? 0 : t.i.place * long - w / 2;
       if (joined || start === 0) t.i.place = Math.min(1, (start + w / 2) / long);
       end = start + w;

@@ -149,6 +149,34 @@ const READ = {
       m('B33', 685, 521, 895, 711),
     ],
   },
+  /* a crooked photo of the "ink" page: small gaps between the boxes that are not on the plan */
+  photo: {
+    room: [226, 183, 843, 815],
+    texts: [
+      m('window 36 x 42', 330, 113, 492, 152),
+      m(`13' 6"`, 462, 143, 513, 173),
+      m('B24', 246, 237, 306, 277),
+      m('W2430', 246, 297, 316, 337),
+      m('SB36', 370, 237, 440, 277),
+      m('DW 24', 494, 237, 564, 277),
+      m('LSB36', 692, 237, 772, 277),
+      m('RANGE 30', 692, 397, 812, 457),
+      m('B33', 722, 547, 782, 587),
+      m(`34 1/2"`, 136, 363, 216, 403),
+      m(`8' ceiling`, 346, 577, 426, 617),
+      m('gas line stays here', 316, 647, 486, 687),
+      m(`door 32"`, 266, 827, 356, 867),
+      m(`11' 4"`, 843, 507, 883, 587),
+    ],
+    boxes: [
+      m('B24', 226, 213, 326, 347),
+      m('SB36', 346, 213, 466, 347),
+      m('DW 24', 486, 213, 586, 347),
+      m('LSB36', 672, 213, 832, 383),
+      m('RANGE 30', 672, 383, 832, 517),
+      m('B33', 672, 517, 832, 651),
+    ],
+  },
 };
 const plan = (...pages) =>
   checkReading(
@@ -189,6 +217,9 @@ describe('a plan that the free reader really read', () => {
       ['window', 'A', 36, 42],
       ['door', 'C', 32, null],
     ]);
+    /* the sink base and the dishwasher follow the first cabinet without a gap */
+    const top = p.items.filter((i) => i.wall === 'A' && i.row === 'floor');
+    expect(top.map((i) => Math.round(i.place * 162))).toEqual([12, 42, 72]);
     /* seen from inside the room, the door is at the right end of the lower wall */
     expect(p.openings[1].place).toBeGreaterThan(0.8);
     expect(p.notes.map((n) => n.text)).toEqual(['gas line stays here']);
