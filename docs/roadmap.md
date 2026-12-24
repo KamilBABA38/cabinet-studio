@@ -54,6 +54,7 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 - [ ] Countertops with their own shape: corners, radius, notches, joints, waterfall ends
 - [ ] Edge profiles, thickness, sink and cooktop cut-outs, supports; price per material
 - [ ] Stacked moldings
+- [x] Backsplash tile priced by the square foot, and a 4" backsplash that is part of the countertop
 - [ ] Backsplash and floor tile layouts per wall or area
 
 ## 4. Drawings to hand over

@@ -694,6 +694,101 @@ test('pressing the mouse wheel twice fits the plan, and dragging it moves the vi
   expect(await seen()).toBe(moved);
 });
 
+test('backsplash tile is measured on the walls and priced by the square foot', async ({ page }) => {
+  // A project from before tile had a price.
+  await page.evaluate(() => {
+    const all = JSON.parse(localStorage.getItem('kd.projects') ?? '{}') as Record<
+      string,
+      { price: { splash?: number } }
+    >;
+    for (const project of Object.values(all)) delete project.price.splash;
+    localStorage.setItem('kd.projects', JSON.stringify(all));
+  });
+  await page.reload();
+  await openView(page, 'Price list');
+  const total = page.locator('#main .tot tr.g .num'),
+    tile = page.locator('.sheet').first().getByRole('row').filter({ hasText: 'TILE' });
+  await expect(total).toHaveText('$0.00');
+  // By hand: 54" and 36" of counter x 18", 30" x 30" behind the range, and on the window wall
+  // 77" x 18" and 34" x 6.8" below the window: 4137.2 square inches.
+  await expect(tile).toContainText('Subway tile backsplash, 28.7 sq ft');
+  await expect(page.getByLabel('Backsplash tile $/sq ft')).toHaveValue('0');
+
+  for (const [label, value] of [
+    ['Backsplash tile $/sq ft', '10'],
+    ['Counter $/sq ft', '50'],
+    ['Tax %', '10'],
+  ] as const) {
+    await page.getByLabel(label).fill(value);
+    await page.getByLabel(label).press('Enter');
+  }
+  await expect(tile).toContainText('$287.31');
+  // 2,085.16 for the countertop and 287.31 for the tile, plus tax.
+  await expect(total).toHaveText('$2,609.71');
+
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download for Excel' }).click();
+  const csv = await readFile(await (await download).path(), 'utf8');
+  expect(csv).toMatch(/TILE,"?Subway tile backsplash, 28\.7 sq ft"?,.*287\.31/);
+
+  await page.evaluate(() => {
+    window.print = () => undefined;
+  });
+  page.on('dialog', (dialog) => void dialog.accept());
+  await page.getByRole('button', { name: 'Print quote / PDF' }).click();
+  await expect(page.locator('#print')).toContainText('Subway tile backsplash, 28.7 sq ft');
+  await expect(page.locator('#print')).toContainText('$2,609.71');
+
+  await page.getByLabel('Backsplash', { exact: true }).selectOption('none');
+  await expect(tile).toHaveCount(0);
+  await expect(total).toHaveText('$2,293.67');
+});
+
+test('a 4" backsplash is part of the countertop', async ({ page }) => {
+  const splash = page.getByLabel('Backsplash', { exact: true }),
+    row = (code: string) =>
+      page.locator('.sheet').first().getByRole('row').filter({ hasText: code });
+  await openView(page, 'Price list');
+  for (const label of ['Backsplash tile $/sq ft', 'Counter $/sq ft']) {
+    await page.getByLabel(label).fill('50');
+    await page.getByLabel(label).press('Enter');
+  }
+  await expect(row('COUNTER')).toContainText('Marble, 41.7 sq ft');
+  await splash.selectOption({ label: '4" countertop' });
+  // By hand: 54" and 36" beside the range and 111" on the window wall, 4" high: 5.6 sq ft more.
+  await expect(row('COUNTER')).toContainText('Marble, 47.3 sq ft, with 4" backsplash');
+  await expect(row('COUNTER')).toContainText('$2,364.32');
+  await expect(row('TILE')).toHaveCount(0);
+  await expect(page.locator('.tot tr.g .num')).toHaveText('$2,364.32');
+
+  await openView(page, 'Elevations');
+  await expect(page.locator('#svg .strip')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Left', exact: true }).click();
+  await expect(page.locator('#svg .strip')).toHaveCount(1);
+  await expect(page.locator('#svg .strip')).toHaveAttribute('width', '111');
+
+  await openView(page, '3D');
+  const canvas = page.locator('#gl canvas');
+  await expect(canvas).toBeVisible();
+  const strip = await canvas.screenshot();
+  await splash.selectOption('none');
+  await expect(async () => {
+    expect((await canvas.screenshot()).equals(strip)).toBe(false);
+  }).toPass();
+});
+
+test('a 4" backsplash follows a separate countertop piece', async ({ page }) => {
+  await newProject(page);
+  await page.getByRole('tab', { name: 'Surfaces' }).click();
+  await page.getByLabel('Backsplash', { exact: true }).selectOption('4in');
+  await page.getByRole('button', { name: 'Add piece' }).click();
+  await clickPlan(page, 72, 8);
+  await expect(page.locator('#svg .it.top')).toHaveCount(1);
+  await openView(page, 'Price list');
+  // 48" x 25 1/2" and 48" x 4".
+  await expect(page.locator('#main')).toContainText('White quartz, 9.8 sq ft, with 4" backsplash');
+});
+
 test('moldings and accessories are part of the design and of the price list', async ({ page }) => {
   await page.getByRole('tab', { name: 'Items' }).click();
   await placeAt(page, 'CM', 100, 14);
@@ -1064,6 +1159,7 @@ async function pricedKitchen(page: Page) {
   await setNumber(page, 'Markup %', '37');
   await setNumber(page, 'Tax %', '8.25');
   await setNumber(page, 'Counter $/sq ft', '59');
+  await setNumber(page, 'Backsplash tile $/sq ft', '23');
   await setNumber(page, 'Delivery $', '321');
   await setNumber(page, 'Installation $', '876');
 }
