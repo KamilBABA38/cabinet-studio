@@ -21,6 +21,9 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: isCI,
   retries: 0,
+  // Runners have no graphics card, so there the 3D view can need half a minute to open.
+  timeout: isCI ? 120_000 : 30_000,
+  expect: { timeout: isCI ? 30_000 : 5_000 },
   reporter: isCI ? [['github'], ['html', { open: 'never' }]] : 'list',
   use: {
     browserName: 'chromium',
