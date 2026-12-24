@@ -624,6 +624,12 @@ test('countertop sizes are on the plan on every tab and cover no other text', as
     }
   }
 
+  // The countertop itself is drawn on every tab too, for the same 9 cabinets.
+  for (const tab of RIBBON) {
+    await page.getByRole('tab', { name: tab }).click();
+    await expect(page.locator('#svg .ctp'), tab).toHaveCount(9);
+  }
+
   // A size never catches a click: the cabinet under it is selected and dragged as before.
   await page.getByRole('tab', { name: 'Home' }).click();
   const island = await sizes.filter({ hasText: '60"' }).boundingBox();
@@ -658,6 +664,8 @@ test('countertop sizes are on the plan on every tab and cover no other text', as
   await page.getByRole('button', { name: 'Print or PDF' }).click();
   await expect(page.locator('#print svg').first()).toBeAttached();
   await expect(page.locator('#print .cts')).toHaveCount(0);
+  // The printed plan shows where the countertops are. The free piece is not one of these.
+  expect(await page.locator('#print .ctp').count()).toBeGreaterThan(0);
 });
 
 /** Presses the mouse wheel like a button, `times` times in one place. */
@@ -1205,6 +1213,87 @@ test('moldings and accessories are part of the design and of the price list', as
   await clickPlan(page, 100, 6);
   await page.keyboard.press('Delete');
   await expect(page.locator('#svg .mold')).toHaveCount(5);
+});
+
+/** Presses at one point of the screen and lets go at another. */
+async function dragBy(page: Page, handle: Locator, dx: number, dy: number) {
+  const box = await handle.boundingBox();
+  const [x, y] = [(box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx, y + dy, { steps: 6 });
+  await page.mouse.up();
+}
+
+test('a right-click on a molding lets its ends be dragged', async ({ page }) => {
+  const length = page.locator('#props').getByLabel('Length');
+  const end = (k: string) => page.locator(`#svg .vx[data-mz="${k}"]`);
+  const inch = await page
+    .locator('#svg')
+    .evaluate((svg) => (svg as unknown as SVGSVGElement).getScreenCTM()?.a ?? 0);
+  await page.getByRole('tab', { name: 'Items' }).click();
+  // On the 36" wall cabinet to the right of the range.
+  await placeAt(page, 'CM', 100, 14);
+  await expect(length).toHaveValue('36"');
+  await expect(end('r')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // Its middle, on the front of the cabinet.
+  const mold = page.locator('#svg .mold .hit');
+  const middle = async () => {
+    const box = await mold.boundingBox();
+    return [(box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2] as const;
+  };
+  await page.mouse.click(...(await middle()), { button: 'right' });
+  await expect(page.locator('#svg')).toContainText('Drag here');
+  await dragBy(page, end('r'), -10 * inch, 0);
+  await expect(length).toHaveValue('26"');
+
+  // It still follows its cabinet, also when that moves.
+  await expect(page.locator('#props')).toContainText('It follows its cabinets');
+  await page.keyboard.press('Control+z');
+  await expect(length).toHaveValue('36"');
+  await page.keyboard.press('Control+y');
+  await expect(length).toHaveValue('26"');
+
+  // The same in Elevations. Near the end of the cabinet it takes its whole length again.
+  await openView(page, 'Elevations');
+  await expect(end('r')).toHaveCount(1);
+  const wall = await page
+    .locator('#svg')
+    .evaluate((svg) => (svg as unknown as SVGSVGElement).getScreenCTM()?.a ?? 0);
+  await dragBy(page, end('l'), 6 * wall, 0);
+  await expect(length).toHaveValue('20"');
+  await dragBy(page, end('l'), -6 * wall + 3, 0);
+  await expect(length).toHaveValue('26"');
+  await page.getByRole('button', { name: 'Fit to cabinets' }).click();
+  await expect(length).toHaveValue('36"');
+
+  // A right drag still moves the view, and selects nothing.
+  await openView(page, 'Plan');
+  await page.keyboard.press('Escape');
+  const [x, y] = await middle();
+  await page.mouse.move(x, y);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(x + 60, y + 40, { steps: 4 });
+  await page.mouse.up({ button: 'right' });
+  await expect(page.locator('#svg .it.sel')).toHaveCount(0);
+  expect((await middle())[0]).toBeCloseTo(x + 60, 0);
+});
+
+test('an upright molding gets another length in Elevations', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Items' }).click();
+  await placeAt(page, 'SM8', 119, 14);
+  const length = page.locator('#props').getByLabel('Length');
+  await expect(length).toHaveValue('30"');
+  await page.getByRole('button', { name: 'Resize by dragging' }).click();
+  const top = page.locator('#svg .vx[data-mz="t"]');
+  await expect(top).toHaveCount(1);
+  const wall = await page
+    .locator('#svg')
+    .evaluate((svg) => (svg as unknown as SVGSVGElement).getScreenCTM()?.a ?? 0);
+  await dragBy(page, top, 0, 9 * wall);
+  await expect(length).toHaveValue('21"');
 });
 
 test('a countertop made from a photo survives a reload and a saved file', async ({ page }) => {

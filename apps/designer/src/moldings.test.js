@@ -5,6 +5,7 @@ import {
   accessoryBoxes,
   alongRun,
   covers,
+  cutTo,
   follow,
   frontEdges,
   holds,
@@ -13,6 +14,8 @@ import {
   nearestRun,
   pieces,
   profile,
+  pullAround,
+  pullEnd,
   sameSpot,
   sweep,
   uprightAt,
@@ -166,6 +169,96 @@ describe('moldings along cabinets', () => {
     /* one that was set by hand stays */
     delete m.on;
     expect(follow([m], find([]), place)).toHaveLength(1);
+  });
+  it('move only the end that is dragged, at any angle', async () => {
+    const lengths = fc.integer({ min: 6, max: 200 });
+    await fc.assert(
+      fc.property(
+        lengths,
+        fc.integer({ min: 0, max: 359 }),
+        fc.constantFrom('l', 'r'),
+        fc.integer({ min: -200, max: 200 }),
+        (w, rot, end, by) => {
+          const full = { w, h: 4, d: 2, x: 30, y: 40, rot, tl: 45, tr: 45, rl: 0, rr: 0 },
+            s = end === 'l' ? -1 : 1,
+            m = cutTo(full, pullEnd(full, undefined, end, s * (w / 2 + by))),
+            ends = (i) => [toWorld(i, (-s * i.w) / 2, 0), toWorld(i, (s * i.w) / 2, 0)],
+            [still, moved] = ends(m);
+          expect(m.w).toBeCloseTo(Math.max(3, w + by), 6);
+          expect(Math.hypot(still[0] - ends(full)[0][0], still[1] - ends(full)[0][1])).toBeLessThan(
+            1e-6,
+          );
+          const at = toWorld(full, s * (Math.max(3, w + by) - w / 2), 0);
+          expect(Math.hypot(moved[0] - at[0], moved[1] - at[1])).toBeLessThan(1e-6);
+          /* the other end still meets the next molding */
+          expect(end === 'l' ? m.tr : m.tl).toBe(45);
+        },
+      ),
+    );
+  });
+  it('end straight where they are dragged, and go around the cabinet again when put back', () => {
+    const [r] = moldingRuns(edges([cab()])),
+      full = alongRun('CM', r, { blocked: () => false });
+    expect([full.rl, full.rr]).toEqual([12, 12]);
+    const cut = pullEnd(full, undefined, 'r', 5),
+      m = cutTo(full, cut);
+    expect([m.w, m.rl, m.rr]).toEqual([20, 12, 0]);
+    expect(pullEnd(full, cut, 'r', full.w / 2)).toBeUndefined();
+    expect(cutTo(full, undefined)).toEqual(full);
+  });
+  it('can be shorter around an end, but not longer than the cabinet', () => {
+    const [r] = moldingRuns(edges([cab()])),
+      full = alongRun('CM', r, { blocked: () => false }),
+      cut = pullAround(full, undefined, 'l', 4);
+    expect(cutTo(full, cut)).toMatchObject({ w: 30, rl: 4, rr: 12 });
+    expect(cutTo(full, pullAround(full, undefined, 'l', -5)).rl).toBe(0);
+    expect(pullAround(full, cut, 'l', 50)).toBeUndefined();
+  });
+  it('keep what was dragged when their cabinets move or change', () => {
+    const a = cab(),
+      b = cab({ x: 30 }),
+      find = () => moldingRuns(edges([a], [b])),
+      place = (code, r) => alongRun(code, r),
+      full = alongRun('CM', find()[0]),
+      m = { type: 'molding', code: 'CM', ...cutTo(full, pullEnd(full, undefined, 'r', 20)) };
+    expect(m.w).toBe(50);
+    a.x += 10;
+    b.x += 10;
+    b.w = 36;
+    b.x += 3;
+    follow([a, b, m], find, place);
+    expect([m.w, m.x]).toEqual([56, 23]);
+    /* cabinets that became too short for it get the whole molding, until they are longer again */
+    a.w = b.w = 5;
+    b.x = a.x + 5;
+    follow([a, b, m], find, place);
+    expect(m.w).toBe(10);
+    a.w = b.w = 30;
+    b.x = a.x + 30;
+    follow([a, b, m], find, place);
+    expect(m.w).toBe(50);
+  });
+  it('keep each dragged end on the right piece when the door style changes', () => {
+    const list = [cab(), cab({ x: 30 }), cab({ x: 60 })],
+      styles = ['SW', 'SW', 'SW'],
+      find = () =>
+        moldingRuns(list.flatMap((c, k) => edges([c]).map((e) => ({ ...e, style: styles[k] })))),
+      place = (code, r) => alongRun(code, r),
+      full = place('CM', find()[0]),
+      cut = pullEnd(full, pullEnd(full, undefined, 'l', -40), 'r', 38),
+      m = { id: 'm', type: 'molding', code: 'CM', ...cutTo(full, cut) };
+    expect(m.w).toBe(78);
+    styles[1] = 'SE';
+    const three = follow([m], find, place, (q) => ({ ...q, id: 'm' + n++ }));
+    expect(three.toSorted((p, q) => p.x - q.x).map((q) => q.w)).toEqual([25, 30, 23]);
+  });
+  it('keep the automatic molding away from the part that was cut off', () => {
+    const a = cab(),
+      b = cab({ x: 30 }),
+      full = alongRun('CM', moldingRuns(edges([a], [b]))[0]),
+      m = { code: 'CM', ...cutTo(full, pullEnd(full, undefined, 'r', 0)) };
+    expect(m.w).toBe(30);
+    expect(covers(m, frontEdges(b), 'crown')).toBe(true);
   });
   it('know what they cover', () => {
     const a = cab(),

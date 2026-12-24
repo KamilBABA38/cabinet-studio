@@ -46,10 +46,12 @@ describe('a design in the mirror', () => {
     const items = [
       { type: 'base', x: 1, y: 1, w: 1, d: 1, rot: 0, ct: { l: 3, f: 2 } },
       { type: 'molding', x: 1, y: 1, w: 1, d: 1, rot: 0, tl: 45, tr: 0 },
+      { type: 'molding', x: 1, y: 1, w: 1, d: 1, rot: 0, rl: 12, rr: 0, cut: { r: -5, rl: 4 } },
     ];
     const m = mirrored(project({ items }), isCorner).items;
     expect(m[0].ct).toEqual({ r: 3, f: 2 });
     expect([m[1].tl, m[1].tr]).toEqual([0, 45]);
+    expect([m[2].rl, m[2].rr, m[2].cut]).toEqual([0, 12, { l: -5, rr: 4 }]);
   });
   it('keeps a dimension line on the same side of what it measures', () => {
     const n = { k: 'dim', x: 10, y: 20, x2: 50, y2: 20, o: 8 };

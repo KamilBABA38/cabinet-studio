@@ -636,6 +636,7 @@ const ui = {
     return main;
   },
   set sel(id) {
+    if (id !== main) this.grip = null;
     main = id;
     this.more = [];
   },
@@ -651,6 +652,8 @@ const ui = {
   nsel: null,
   tsel: null,
   over: null,
+  /* the selected molding while its ends can be dragged */
+  grip: null,
   crown: 'CM',
   px: 0.2,
   step: 15,
@@ -810,17 +813,52 @@ function moldAt(m, x, y) {
     if (u) return u;
   } else {
     const r = M.nearestRun(moldRuns(k.slot), x, y);
-    if (r) return alongRun(m.code, r);
+    if (r) return M.cutTo(alongRun(m.code, r), m.on?.join() === r.keys.join() ? m.cut : undefined);
   }
   return {
     x: Math.round(x * 4) / 4,
     y: Math.round(y * 4) / 4,
     on: undefined,
+    cut: undefined,
     rl: 0,
     rr: 0,
     tl: 0,
     tr: 0,
   };
+}
+/* From now on it no longer follows cabinets */
+function setLoose(i) {
+  delete i.on;
+  delete i.cut;
+}
+/* The molding along its whole row, without what the user cut off; null when it follows no cabinets */
+function wholeMold(i) {
+  const r = i.on && moldRuns(M.MOLDS[i.code]?.slot).find((q) => q.keys.join() === i.on.join());
+  return r ? alongRun(i.code, r) : null;
+}
+/* Where an end of molding i stops by itself, measured along it from its middle: the ends of cabinets,
+   and the walls it runs into (lo, hi) */
+function moldStops(i) {
+  const u = [G.cosd(i.rot), G.sind(i.rot)],
+    along = ([x, y]) => (x - i.x) * u[0] + (y - i.y) * u[1],
+    beside = ([x, y]) => Math.abs((y - i.y) * u[0] - (x - i.x) * u[1]),
+    at = P.items
+      .filter((q) => isCab(q) && q.type !== 'shelf')
+      .flatMap(edgesOf)
+      .filter((e) => sameRot(e.rot, i.rot) && beside(e.a) < 6)
+      .flatMap((e) => [along(e.a), along(e.b)]);
+  let lo = -Infinity,
+    hi = Infinity;
+  for (const f of solid()) {
+    const n = u[0] * f.n[0] + u[1] * f.n[1];
+    if (Math.abs(n) < 0.1) continue;
+    const s = ((f.c[0] - i.x) * f.n[0] + (f.c[1] - i.y) * f.n[1]) / n,
+      a = G.along(f, i.x + u[0] * s, i.y + u[1] * s);
+    if (a < -0.1 || a > f.len + 0.1) continue;
+    if (n < 0 && s > i.w / 2 - 0.5) hi = Math.min(hi, s);
+    if (n > 0 && s < 0.5 - i.w / 2) lo = Math.max(lo, s);
+  }
+  return { at, lo, hi };
 }
 const newMold = (c) => {
   const k = M.MOLDS[c.code],
@@ -2026,6 +2064,8 @@ function overSVG() {
   }
   const i = sel(),
     T = i ? null : selTop();
+  if (gripped())
+    s += gripSVG(i, (x, y) => toWorld(i, x, y), p, { rot: i.rot, ends: !M.MOLDS[i.code]?.up });
   if (i?.type === 'top' && !ui.more.length)
     s += edges(i, -i.w / 2, i.w / 2, -i.d / 2, i.d / 2, 'rz', 'lrbf');
   if (T?.corner)
@@ -2085,10 +2125,61 @@ function edges(i, x0, x1, y0, y1, k, sides) {
     v = at(x1 + 34 * p, my);
   return s + label(...u, fmt(x1 - x0), true) + label(...v, fmt(y1 - y0), true);
 }
-const label = (x, y, t, on) => {
-  const k = 12 * ui.px,
+/* The selected molding, while its ends can be dragged */
+const gripped = () => {
+  const i = sel();
+  return i && M.isMold(i) && ui.grip === i.id && !ui.more.length ? i : null;
+};
+/* Handles on the ends of a molding, with its size. at(x, y): from its own measures to the drawing;
+   p: inches per pixel; rot: its direction in the drawing. An upright piece has its ends at the top and
+   the bottom, which only an elevation shows. */
+function gripSVG(i, at, p, { rot = 0, ends = true, up = false }) {
+  const w = i.w / 2,
+    d = i.d / 2,
+    side = (turn) => {
+      const a = (((rot + turn) % 180) + 180) % 180;
+      return a < 23 || a > 157 ? 'ew' : a > 67 && a < 113 ? 'ns' : a < 90 ? 'nwse' : 'nesw';
+    },
+    lies = side(0) === 'ew',
+    H = [];
+  if (ends)
+    H.push(
+      ['l', -w - (i.rl && !up ? i.d : 0), 0, side(0), -1],
+      ['r', w + (i.rr && !up ? i.d : 0), 0, side(0), 1],
+    );
+  if (ends && !up) {
+    /* the pieces around the ends */
+    if (i.rl || i.cut?.rl === 0) H.push(['al', -w - d, -d - i.rl, side(90)]);
+    if (i.rr || i.cut?.rr === 0) H.push(['ar', w + d, -d - i.rr, side(90)]);
+  }
+  if (up && !ends) H.push(['t', 0, -i.h / 2, 'ns', 1], ['b', 0, i.h / 2, 'ns', -1]);
+  const dot = ([k, x, y, cur]) => {
+      const [a, b] = at(x, y),
+        c = `data-mz="${k}" cx="${a}" cy="${b}"`;
+      return `<circle ${c} r="${12 * p}" style="fill:transparent;cursor:${cur}-resize"/><circle class="vx" ${c} r="${5.5 * p}" style="cursor:${cur}-resize"/>`;
+    },
+    text = (x, y, t, on) => label(...at(x, y), t, on, p),
+    live = !!drag?.mz,
+    size = drag?.mz === 'al' ? i.rl : drag?.mz === 'ar' ? i.rr : up && !ends ? i.h : i.w;
+  let s = H.map(dot).join('');
+  if (up && !ends) {
+    s += text(46 * p, 0, fmt(size), true);
+    if (!live) for (const [, x, y] of H) s += text(x + 54 * p, y, 'Drag here');
+    return s;
+  }
+  if (!ends) return s;
+  const off = (up ? i.h / 2 : d) + (lies ? 24 : 54) * p,
+    long = i.w / p;
+  if (live || long > 150) s += text(0, off, fmt(size), true);
+  if (!live)
+    for (const [, x, , , out] of H.filter((q) => q[4]))
+      s += text(x + (long > 230 ? 0 : out * (lies ? 44 : 14) * p), off, 'Drag here');
+  return s;
+}
+const label = (x, y, t, on, p = ui.px) => {
+  const k = 12 * p,
     w = t.length * k * 0.62 + k * 0.7;
-  return `<g style="pointer-events:none"><rect x="${x - w / 2}" y="${y - k * 0.8}" width="${w}" height="${k * 1.6}" rx="${k * 0.3}" fill="${on ? 'var(--blue)' : 'var(--panel)'}" stroke="var(--blue)" stroke-width="${ui.px}"/><text x="${x}" y="${y + k * 0.36}" text-anchor="middle" style="font-size:${k}px;font-weight:600;fill:${on ? 'var(--on)' : 'var(--blue)'}">${t}</text></g>`;
+  return `<g style="pointer-events:none"><rect x="${x - w / 2}" y="${y - k * 0.8}" width="${w}" height="${k * 1.6}" rx="${k * 0.3}" fill="${on ? 'var(--blue)' : 'var(--panel)'}" stroke="var(--blue)" stroke-width="${p}"/><text x="${x}" y="${y + k * 0.36}" text-anchor="middle" style="font-size:${k}px;font-weight:600;fill:${on ? 'var(--on)' : 'var(--blue)'}">${t}</text></g>`;
 };
 /* Notes, arrows and hand-placed dimensions */
 const draft = (t) => {
@@ -2210,9 +2301,12 @@ function planSVG(print) {
     const tx = nl
       ? ''
       : `<g transform="translate(${cx} ${cy})${vert ? ' rotate(-90)' : ''}"><text text-anchor="middle" y="${n ? 0 : fs * 0.35}" style="font-size:${fs}px;font-weight:600">${esc(lab)}</text>${n ? `<text text-anchor="middle" y="${fs * 0.95}" style="font-size:${fs * 0.8}px;fill:var(--blue)">${n}</text>` : ''}</g>`;
-    if (ui.tab === 'surfaces' && !print && i.type !== 'top' && P.opts.counter) {
-      const c = counterPoly(i);
-      if (c) g += `<path class="ctp" data-top="${i.id}" d="M${poly(c)}Z"/>`;
+    if (i.type !== 'top' && P.opts.counter) {
+      /* only the Surfaces tab selects countertops; elsewhere a click goes to the cabinet */
+      const c = counterPoly(i),
+        pick = ui.tab === 'surfaces' && !print;
+      if (c)
+        g += `<path class="ctp" ${pick ? `data-top="${i.id}"` : 'style="pointer-events:none"'} d="M${poly(c)}Z"/>`;
     }
     for (const a of accBoxes(i))
       g += `<rect class="ac" x="${-a.w / 2}" y="${i.d / 2 - 1 - a.d}" width="${a.w}" height="${a.d}"/>`;
@@ -2387,6 +2481,26 @@ function elevSVG(f) {
     dims([[0, len]], H + 19, 0, -1) +
     dims([[0, H]], -7, 1)
   );
+}
+
+/* The wall that the Elevations view shows */
+const elevFace = (F = solid()) => F.find((f) => f.key === ui.wall) || F[0];
+/* Draws the elevation again, with the handles of a molding on this wall */
+function drawElev() {
+  const s = $('#svg[data-k=elev]'),
+    f = elevFace(),
+    i = gripped();
+  if (!s || !f) return;
+  let h = elevSVG(f);
+  if (i && s.querySelector(`.mold[data-id="${CSS.escape(i.id)}"]`)) {
+    const x = G.along(f, i.x, i.y),
+      y = f.h - i.z - i.h / 2;
+    h += gripSVG(i, (a, b) => [x + a, y + b], 1 / s.getScreenCTM().a, {
+      ends: !M.MOLDS[i.code]?.up,
+      up: true,
+    });
+  }
+  s.innerHTML = h;
 }
 
 /* ========== Arayüz ========== */
@@ -2782,7 +2896,7 @@ function renderMain() {
     drawPlan();
   } else if (ui.view === 'elev') {
     const F = solid(),
-      r = F.find((f) => f.key === ui.wall) || F[0];
+      r = elevFace(F);
     if (!r) {
       m.innerHTML = '<div class="offline">This room has no walls yet.</div>';
       return;
@@ -2791,6 +2905,7 @@ function renderMain() {
       (f) =>
         `<button data-act="wall" data-v="${f.key}" class="${r === f ? 'on' : ''}">${wallName(f, F)}</button>`,
     ).join('')}</div>`;
+    if (gripped()) drawElev();
   } else if (ui.view === '3d') {
     if (!$('#gl'))
       m.innerHTML = `<div id="gl"></div><div id="views" role="region" aria-label="Saved views"></div><div class="float tl">${[
@@ -3059,12 +3174,14 @@ function drawPlan() {
                 `${ui.placing.code}: koymak istediğin yere tıkla. Vazgeçmek için Esc.`,
                 `${ui.placing.code}: click where you want it. Esc to cancel.`,
               )
-            : ui.more.length
-              ? 'Drag one of them to move them all. Shift+click: add or take out one. Delete: remove all. Esc: done.'
-              : L(
-                  'Soldan dolap seç, plana tıkla. Taşı: sürükle. R: döndür. Delete: sil. Ctrl+D: çoğalt.',
-                  'Pick a cabinet, click the plan. Drag to move. Shift+click or Shift+drag: select several. R: rotate. Delete: remove. Ctrl+D: duplicate.',
-                );
+            : gripped()
+              ? 'Drag an end of the molding to make it longer or shorter. It stops at cabinets and walls by itself. Esc: done.'
+              : ui.more.length
+                ? 'Drag one of them to move them all. Shift+click: add or take out one. Delete: remove all. Esc: done.'
+                : L(
+                    'Soldan dolap seç, plana tıkla. Taşı: sürükle. R: döndür. Delete: sil. Ctrl+D: çoğalt.',
+                    'Pick a cabinet, click the plan. Drag to move. Shift+click or Shift+drag: select several. R: rotate. Delete: remove. Ctrl+D: duplicate.',
+                  );
 }
 /* Exact length and angle for the wall being drawn */
 function renderDraw() {
@@ -3217,7 +3334,7 @@ function moldProps(i) {
     i.on
       ? 'It follows its cabinets when you move or change them. After you type a size it stays as you set it.'
       : 'Drag it onto a row of cabinets to fit it to them.'
-  }</p><div class="row" style="margin-top:14px"><button data-act="rot">Rotate</button><button data-act="dup">Duplicate</button><button class="dan" data-act="del">Delete</button></div></section>`;
+  } To resize it with the mouse, right-click it${k.up ? ' in Elevations' : ''} and drag its ends.</p><div class="row" style="margin-top:14px"><button data-act="moldsize">Resize by dragging</button>${i.cut ? '<button data-act="moldfit" title="The whole length of its cabinets">Fit to cabinets</button>' : ''}</div><div class="row" style="margin-top:8px"><button data-act="rot">Rotate</button><button data-act="dup">Duplicate</button><button class="dan" data-act="del">Delete</button></div></section>`;
 }
 /* What is inside or under the selected cabinet */
 /* The user's own picture outside the selected window */
@@ -4482,7 +4599,7 @@ function rotate(i) {
     return;
   }
   i.rot = (i.rot + 90) % 360;
-  delete i.on;
+  setLoose(i);
   if (OPEN.has(i.type)) {
     const R = P.room,
       c = { 0: [R.w / 2, 0], 90: [R.w, R.d / 2], 180: [R.w / 2, R.d], 270: [0, R.d / 2] }[i.rot];
@@ -4543,6 +4660,35 @@ const ACT = {
     ui.view = 'plan';
     ui.sel = null;
     render();
+  },
+  /* The same as a right-click on the molding */
+  moldsize() {
+    const i = sel();
+    if (!i || !M.isMold(i)) return;
+    ui.grip = i.id;
+    if (M.MOLDS[i.code]?.up) {
+      const f = solid().find((q) => {
+        const o = G.off(q, i.x, i.y),
+          a = G.along(q, i.x, i.y);
+        return sameRot(q.rot, i.rot) && o >= 0 && o <= 34 && a > -1 && a < q.len + 1;
+      });
+      if (!f) {
+        toast('Type its length above: this piece is not along a wall.');
+        return;
+      }
+      ui.wall = f.key;
+      ui.view = 'elev';
+    } else if (ui.view !== 'elev') {
+      ui.view = 'plan';
+      if (dimmed(i)) ui.layer = 'all';
+    }
+    render();
+  },
+  moldfit() {
+    const i = sel();
+    if (!i?.cut) return;
+    delete i.cut;
+    commit();
   },
   topoff() {
     for (const q of selTop()?.items || []) q.ct = { ...q.ct, off: true };
@@ -4974,7 +5120,7 @@ const ACT = {
       return;
     }
     const n = { ...i, id: uid() };
-    delete n.on;
+    setLoose(n);
     const w = toWorld(i, M.isMold(i) ? 0 : i.w, M.isMold(i) ? 6 : 0);
     n.x = w[0];
     n.y = w[1];
@@ -5652,7 +5798,7 @@ document.addEventListener('change', (e) => {
       return;
     }
     /* from now on this molding is as the user set it */
-    if (M.isMold(i)) delete i.on;
+    if (M.isMold(i)) setLoose(i);
     if (d.iset === 'sl' || d.iset === 'sr') {
       const f = OPEN.has(i.type)
         ? G.hostOf(i, faces())
@@ -5871,10 +6017,12 @@ document.addEventListener('pointerdown', (e) => {
   if (!s) return;
   document.activeElement?.blur?.();
   if (s.dataset.k === 'elev') {
+    if (e.button === 0 && grabMold(e, pt(e))) return;
     ui.wsel = ui.nsel = null;
     ui.tsel = e.target.closest('[data-top]')?.dataset.top ?? null;
     const g = e.target.closest('[data-id]');
     ui.sel = g && !ui.tsel ? g.dataset.id : null;
+    if (e.button === 2 && sel() && M.isMold(sel())) ui.grip = ui.sel;
     renderMain();
     renderProps();
     return;
@@ -5927,10 +6075,80 @@ document.addEventListener('pointerdown', (e) => {
       renderProps();
     }
     drag = { pan: 1, many, x: e.clientX, y: e.clientY, vb: { ...(ui.vb || planBox()) } };
+    /* a right-click on a molding, if the view is not moved with it */
+    if (e.button === 2 && g?.classList.contains('mold')) drag.mold = g.dataset.id;
   }
 });
+/* The end of a molding under the pointer */
+function grabMold(e, p) {
+  const mz = e.target.closest('[data-mz]')?.dataset.mz,
+    i = mz && gripped();
+  if (!i) return false;
+  drag = {
+    p,
+    sx: e.clientX,
+    sy: e.clientY,
+    mz,
+    i,
+    i0: { ...i },
+    full: wholeMold(i),
+    stops: moldStops(i),
+    elev: ui.view === 'elev',
+  };
+  return true;
+}
+/* The end follows the pointer in steps of half an inch, and stops at cabinets and walls */
+function moveMold({ mz, i, i0, full, stops, elev }, dx, dy) {
+  const c = G.cosd(i0.rot),
+    s = G.sind(i0.rot),
+    by = elev ? dx : dx * c + dy * s,
+    out = dy * c - dx * s,
+    tol = 8 / $('#svg').getScreenCTM().a,
+    half = (v) => Math.round(v * 2) / 2,
+    near = (v, list) => {
+      const q = list.toSorted((a, b) => Math.abs(a - v) - Math.abs(b - v))[0];
+      return q !== undefined && Math.abs(q - v) < tol ? q : null;
+    };
+  if (mz === 't' || mz === 'b') {
+    const at = P.items.filter((q) => isCab(q)).flatMap((q) => [q.z, topOf(q)]),
+      top = mz === 't',
+      v = (top ? topOf(i0) : i0.z) - dy,
+      /* the length is in steps, also when the other end is not on one */
+      w = top ? i0.z + half(v - i0.z) : topOf(i0) - half(topOf(i0) - v),
+      q = Math.max(0, Math.min(P.room.h, near(v, [0, P.room.h, ...at]) ?? w));
+    if (top) i.h = Math.max(3, q - i0.z);
+    else {
+      i.z = Math.min(q, topOf(i0) - 3);
+      i.h = topOf(i0) - i.z;
+    }
+    return;
+  }
+  if (mz === 'al' || mz === 'ar') {
+    const k = 'r' + mz[1],
+      n = Math.max(0, i0[k] - out);
+    if (full) {
+      const cut = M.pullAround(full, i0.cut, mz[1], near(n, [full[k]]) ?? half(n));
+      Object.assign(i, M.cutTo(full, cut));
+    } else i[k] = half(n);
+    return;
+  }
+  const left = mz === 'l',
+    { at, lo, hi } = stops,
+    x = (left ? -1 : 1) * (i0.w / 2) + by,
+    w = (left ? -1 : 1) * (half((left ? -x : x) + i0.w / 2) - i0.w / 2),
+    /* from the middle of the molding to the middle of its whole row */
+    m = full ? (i0.x - full.x) * c + (i0.y - full.y) * s : 0,
+    ends = full ? [-full.w / 2 - m, full.w / 2 - m] : [],
+    q = Math.max(lo, Math.min(hi, near(x, [...ends, ...at, lo, hi]) ?? w));
+  Object.assign(
+    i,
+    M.cutTo(full || i0, M.pullEnd(full || i0, full ? i0.cut : undefined, mz, q + m)),
+    full ? {} : { cut: undefined },
+  );
+}
 /* Handles, walls and notes on the plan */
 function grab(e, p) {
+  if (grabMold(e, p)) return true;
   const at = (k) => e.target.closest(`[data-${k}]`)?.dataset[k],
     vx = at('vx'),
     w = at('w'),
@@ -5989,6 +6207,10 @@ function moveGrabbed(e) {
     dy = p[1] - d.p[1],
     tol = 8 * ui.px;
   if (d.still) return;
+  if (d.mz) {
+    moveMold(d, dx, dy);
+    return;
+  }
   if (d.tz) {
     /* the side follows the pointer in steps of half an inch */
     const { i, x0, x1, y0, y1 } = d.run,
@@ -6111,7 +6333,8 @@ document.addEventListener('pointermove', (e) => {
     if (!drag.mv && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;
     drag.mv = 1;
     moveGrabbed(e);
-    drawPlan();
+    if (drag.elev) drawElev();
+    else drawPlan();
   } else if (drag.at) {
     if (!drag.mv && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;
     drag.mv = 1;
@@ -6149,6 +6372,10 @@ document.addEventListener('pointerup', (e) => {
   } else if (d.from && !d.mv) {
     pick([d.hit]);
     showPick();
+  } else if (d.mold && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) {
+    ui.sel = d.mold;
+    ui.grip = d.mold;
+    showPick();
   } else if (d.many && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) {
     ui.sel = null;
     showPick();
@@ -6164,6 +6391,10 @@ document.addEventListener('pointerup', (e) => {
     }
     commit();
   }
+});
+/* The right button moves the view and resizes moldings, so the browser's own menu stays away */
+document.addEventListener('contextmenu', (e) => {
+  if (e.target.closest('#svg')) e.preventDefault();
 });
 /* Pressing the wheel twice shows everything. Elevations always do, so there is nothing to change. */
 const wheel = wheelClicks(),
@@ -6324,7 +6555,7 @@ document.addEventListener('keydown', (e) => {
       commit();
       return;
     }
-    delete i.on;
+    setLoose(i);
     if (k === 'arrowleft') i.x -= s;
     if (k === 'arrowright') i.x += s;
     if (k === 'arrowup') i.y -= s;

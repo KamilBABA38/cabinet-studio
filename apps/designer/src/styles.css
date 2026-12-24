@@ -805,6 +805,11 @@ section + section {
 .ctp:hover {
   stroke: var(--blue);
 }
+/* The countertop covers the outline of a selected cabinet, so it shows the selection itself */
+.it.sel .ctp {
+  stroke: var(--blue);
+  stroke-width: 2.6;
+}
 /* The size on a countertop, with an edge in the colour of the cabinets so that lines do not cut it */
 .cts {
   pointer-events: none;

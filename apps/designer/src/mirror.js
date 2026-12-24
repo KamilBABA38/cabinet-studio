@@ -14,14 +14,18 @@ function swap(o, a, b) {
   return rest;
 }
 
+/* The ends of a molding */
+const sides = (o) => swap(swap(o, 'tl', 'tr'), 'rl', 'rr');
+
 /* Corner cabinets are the same in the mirror, only a quarter turn further: their corner is at the back
    left of the item. All others keep their back at the wall and change sides. */
 function item(i, flip, isCorner) {
   const corner = isCorner(i),
-    n = swap({ ...i, x: flip(i.x), rot: turned((corner ? 90 : 0) - i.rot) }, 'tl', 'tr');
+    n = sides({ ...i, x: flip(i.x), rot: turned((corner ? 90 : 0) - i.rot) });
   /* a cabinet or a door without a side is hinged on the left */
   if (i.hinge || i.src === 'cab' || i.type === 'door') n.hinge = i.hinge === 'R' ? 'L' : 'R';
   if (i.ct && !corner) n.ct = swap(i.ct, 'l', 'r');
+  if (i.cut) n.cut = sides(swap(i.cut, 'l', 'r'));
   if (corner && i.w !== i.d) [n.w, n.d] = [i.d, i.w];
   return n;
 }

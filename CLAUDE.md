@@ -25,7 +25,8 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
   private: never make it public, and never print the prices or put them anywhere else. Never commit or
   upload the projects (`projects.json`) or a `pnpm build` result, which contains them.
 - `src/moldings.js`: which fronts a molding runs along, its profile and mitres, and which cabinets
-  hold an accessory; pure and unit-tested. A molding with `on` follows its cabinets.
+  hold an accessory; pure and unit-tested. A molding with `on` follows its cabinets. `cut` is
+  what the user changed on it by dragging its ends.
 - `src/doorstyles.js`: prices per door style and which cabinets stand in one piece; pure and
   unit-tested. An item with its own style has `color`; without it, it follows `P.style.color`. Ask
   `doorOf(item)` in `core.js`, never `P.style.color`, for the style of a cabinet or molding.

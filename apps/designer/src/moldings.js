@@ -5,7 +5,8 @@
    d = how far it stands out. Its local +y points away from the cabinets. rl and rr are the lengths
    of the pieces that turn the corner at an exposed left or right end, tl and tr the angles to the
    next molding at a corner. `on` lists the cabinet fronts it runs along; as long as it is there, the
-   molding follows those cabinets. */
+   molding follows those cabinets. `cut` is what the user changed on such a molding by dragging: l and r
+   are the inches added at that end (below 0: taken off), rl and rr the length around that end. */
 import { cosd, degrees, sameRot, sind, toWorld } from './geometry.js';
 
 /* How far a toe kick stands back from the front of a cabinet */
@@ -146,6 +147,48 @@ export function alongRun(code, r, { ceiling = 96, blocked = () => true } = {}) {
     on: r.keys,
   };
 }
+/* The shortest molding that dragging can make */
+const LEAST = 3;
+/* The molding `at`, which runs along its whole row, with the ends that the user dragged. An end that was
+   moved is cut straight: it no longer meets the next molding or goes around the cabinet. */
+export function cutTo(at, cut) {
+  const { l = 0, r = 0, rl = Infinity, rr = Infinity } = cut || {},
+    w = at.w + l + r;
+  /* the row became too short for this cut; it counts again when the row is longer */
+  if (!cut || w < LEAST - 1e-6) return { ...at, cut };
+  return {
+    ...at,
+    cut,
+    w,
+    x: at.x + (cosd(at.rot) * (r - l)) / 2,
+    y: at.y + (sind(at.rot) * (r - l)) / 2,
+    tl: l ? 0 : at.tl,
+    tr: r ? 0 : at.tr,
+    rl: l ? 0 : Math.min(at.rl || 0, rl),
+    rr: r ? 0 : Math.min(at.rr || 0, rr),
+  };
+}
+const same = (a, b) => Math.abs(a - b) < 0.01;
+const tidy = (cut) => (Object.keys(cut).length ? cut : undefined);
+/* The cut after the end 'l' or 'r' was dragged to x, measured along the molding from the middle of
+   `full`, which runs along the whole row */
+export function pullEnd(full, cut, end, x) {
+  const c = { ...cut },
+    v = (end === 'l' ? -x : x) - full.w / 2,
+    n = Math.max(v, LEAST - full.w - (c[end === 'l' ? 'r' : 'l'] || 0));
+  if (same(n, 0)) delete c[end];
+  else c[end] = n;
+  return tidy(c);
+}
+/* The cut after the piece around the end 'l' or 'r' got the length n */
+export function pullAround(full, cut, end, n) {
+  const k = 'r' + end,
+    c = { ...cut },
+    v = Math.max(0, Math.min(full[k], n));
+  if (same(v, full[k])) delete c[k];
+  else c[k] = v;
+  return tidy(c);
+}
 /* Distance from a point to a front */
 const away = (r, x, y) => {
   const u = [cosd(r.rot), sind(r.rot)],
@@ -212,6 +255,8 @@ export function covers(m, edges, slot) {
   if (MOLDS[m.code]?.slot !== slot) return false;
   const u = [cosd(m.rot), sind(m.rot)];
   return edges.some((e) => {
+    /* also where the user made it shorter */
+    if (m.on?.includes(e.key)) return true;
     if (!sameRot(e.rot, m.rot)) return false;
     const x = (e.a[0] + e.b[0]) / 2 - m.x,
       y = (e.a[1] + e.b[1]) / 2 - m.y;
@@ -241,9 +286,17 @@ export function follow(items, find, place, copy) {
       }
       if (!best || seen.has(name(best))) return false;
       seen.add(name(best));
-      for (const r of hits)
-        if (r !== best && r.row === best.row) more.push([name(r), copy(m), place(m.code, r)]);
-      Object.assign(m, place(m.code, best));
+      const { on, cut } = m,
+        others = hits.filter((r) => r !== best && r.row === best.row),
+        /* of several pieces, only the first and the last have an end that was dragged */
+        fit = (r) => {
+          const c = { ...cut };
+          if (others.length && !r.keys.includes(on[0])) delete c.l;
+          if (others.length && !r.keys.includes(on.at(-1))) delete c.r;
+          return cutTo(place(m.code, r), tidy(c));
+        };
+      for (const r of others) more.push([name(r), copy(m), fit(r)]);
+      Object.assign(m, fit(best));
       return true;
     });
   for (const [id, m, at] of more)
