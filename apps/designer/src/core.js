@@ -1342,7 +1342,7 @@ function renderTop() {
     ['catalog', ['Katalog', 'Catalog']],
   ];
   $('#top').innerHTML =
-    `<input class="name" aria-label="${L('Proje adı', 'Project name')}" data-set="name" value="${esc(P.name)}"><button data-act="projects">${L('Projeler', 'Projects')}</button>
+    `<span class="brand"><img src="/favicon.svg" alt="" width="26" height="26"><b>Cabinet Studio</b></span><input class="name" aria-label="${L('Proje adı', 'Project name')}" data-set="name" value="${esc(P.name)}"><button data-act="projects">${L('Projeler', 'Projects')}</button>
  <button class="bare" data-act="undo" ${undoS.length ? '' : 'disabled'} title="Ctrl+Z">${L('Geri al', 'Undo')}</button><button class="bare" data-act="redo" ${redoS.length ? '' : 'disabled'} title="Ctrl+Y">${L('Yinele', 'Redo')}</button>
  <nav class="tabs">${v.map(([k, l]) => `<button data-act="view" data-v="${k}" class="${ui.view === k ? 'on' : ''}" ${ui.view === k ? 'aria-current="page"' : ''}>${pair(l)}</button>`).join('')}</nav>
  <button class="pri" data-act="render">${L('Render al', 'Render')}</button>`;

@@ -100,6 +100,17 @@ header {
   border-bottom: 1px solid var(--line);
   flex-wrap: wrap;
 }
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 4px;
+  font-size: 15px;
+  white-space: nowrap;
+}
+.brand b {
+  font-weight: 600;
+}
 header .name {
   font-weight: 600;
   border-color: transparent;
@@ -557,6 +568,9 @@ progress {
   }
   .tabs {
     margin: 0;
+  }
+  .brand b {
+    display: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

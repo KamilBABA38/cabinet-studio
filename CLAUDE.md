@@ -9,7 +9,7 @@ Read before changing the design: [docs/architecture.md](docs/architecture.md),
 
 ## Which app
 
-`apps/designer` is the product: the owner's Cabinet Designer, moved in unchanged. The owner loves how it
+`apps/designer` is the product, shown as "Cabinet Studio". It began as the owner's Cabinet Designer, moved in unchanged. The owner loves how it
 looks and works, so never change or remove existing behaviour unless asked. It is plain JavaScript in
 inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages/` and `apps/studio`
 (the earlier first slice), not to it. See [decision 3](docs/decisions/0003-designer-as-main-app.md).

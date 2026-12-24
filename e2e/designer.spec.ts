@@ -44,6 +44,7 @@ async function placeCabinet(page: Page, code: string) {
 }
 
 test('the sample kitchen opens without layout problems', async ({ page }) => {
+  await expect(page).toHaveTitle('Cabinet Studio');
   await expect(page.getByLabel('Project name')).toHaveValue('Sample kitchen');
   await expect(planItems(page)).toHaveCount(20);
   await expect(page.locator('#svg .bad')).toHaveCount(0);

@@ -8,7 +8,7 @@ VS Code'da `D:\dev\cabinet-studio` klasörünü açın, terminalde şunu çalı�
 pnpm dev
 ```
 
-Tarayıcıda http://localhost:5173 adresini açın. Cabinet Designer uygulaması gelir.
+Tarayıcıda http://localhost:5173 adresini açın. Cabinet Studio uygulaması gelir.
 
 `apps/designer/private` klasöründe LineCraft alış fiyatlarınız ve projelerinizin bir kopyası durur. Bu
 klasörü ve uygulamanın derlenmiş halini kimseye göndermeyin, ama kendinize bir yedeğini alın. Kod kaydedildikçe sayfa kendini yeniler. Durdurmak
