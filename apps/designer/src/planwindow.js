@@ -1,26 +1,21 @@
 /* The window "New from a plan": choose the pages, let the AI read them, check what was read, and
    make a new project from it. core.js passes in what this needs from the app:
 
-   { show(html, cls), hide(), esc, fmt, parseLen, usd, toast, getKey(), setKey(key), kit(),
+   { reader: what reads the pages, see planread.js,
+     show(html, cls), hide(), esc, fmt, parseLen, usd, toast, getKey(), setKey(key), kit(),
      preview(built): { svg, box, clashes: Set of refs }, create(built, reading, notes) }
 
    Nothing here changes the open project. The state outlives the window, so that closing it by
    mistake never costs a reading that was paid for. */
-import { askClaude, estimate, ReadError } from './planai.js';
 import { buildPlan, markKey } from './planbuild.js';
 import { MOST_PAGES, PageError, drawPage, openFiles, toSend } from './planpages.js';
-import { KINDS, OPENINGS, PlanError, checkReading } from './planread.js';
+import { KINDS, OPENINGS, ReadError } from './planread.js';
 
 const FRONTS = { down: 'Down', up: 'Up', left: 'Left', right: 'Right' };
-const STEPS = {
-  send: 'Sending the pages…',
-  think: 'Reading the plan and the handwriting…',
-  write: 'Writing down the sizes…',
-};
 const MOST_NOTES = 12;
 
 export function planWindow(app) {
-  const { esc, fmt } = app;
+  const { esc, fmt, reader } = app;
   let step = 'files',
     pages = [],
     busy = '',
@@ -41,9 +36,10 @@ export function planWindow(app) {
 
   /* ----- Choosing the pages ----- */
   function filesHTML() {
-    const key = app.getKey(),
-      n = pages.length,
-      [low, high] = estimate(pages.flatMap((p) => p.images)),
+    const n = pages.length,
+      ask = reader.key,
+      before = reader.before(pages.flatMap((p) => p.images)),
+      para = (t, cls = '') => `<p class="${cls}">${esc(t)}</p>`,
       shots = pages
         .map(
           (p, k) =>
@@ -57,28 +53,36 @@ export function planWindow(app) {
       <button class="drop" data-pl="pick"><b>${n ? 'Add more pages' : 'Choose files'}</b><span class="mut">or drop them here. PDF, JPG or PNG, up to ${MOST_PAGES} pages.</span></button>
       ${n ? `<div class="plshots">${shots}</div><p class="mut">Turn pages that are not upright. It helps the reading.</p>` : ''}
       ${
-        key
-          ? `<p>Your Claude key is saved on this computer. ${btn('forget', 'Forget key')}</p>`
-          : `<div class="plkey"><b>One time only: your Claude key</b>
-        <p class="mut">The plan is read by Claude, an AI service of the company Anthropic. You need your own account there. Make one at <b>platform.claude.com</b>, add some credit, open <b>API keys</b>, make a key and paste it here.</p>
-        <label>Key <input id="plkey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…"></label>
-        <p class="mut">The key is saved on this computer only, not in your projects. Anyone who can use this computer could find it, so set a monthly limit in your account.</p></div>`
+        !ask
+          ? ''
+          : app.getKey()
+            ? `<p>${esc(ask.saved)} ${btn('forget', 'Forget key')}</p>`
+            : `<div class="plkey"><b>${esc(ask.title)}</b>${para(ask.about[0], 'mut')}
+        <label>Key <input id="plkey" type="password" autocomplete="off" spellcheck="false" placeholder="${esc(ask.hint)}"></label>
+        ${ask.about
+          .slice(1)
+          .map((t) => para(t, 'mut'))
+          .join('')}</div>`
       }
       ${
         n
-          ? `<div class="plsend"><b>Before you send</b>
-        <p>${n === 1 ? 'This page goes' : `These ${n} pages go`} to Anthropic with everything on ${n === 1 ? 'it' : 'them'}, also names and addresses, and with the cabinet codes of your catalog. No prices are sent. Anthropic keeps the pages for up to 30 days and does not train its AI with them.</p>
-        <p>Cost: about ${app.usd(low)} to ${app.usd(high)}, paid from your Anthropic account. This is an estimate.</p></div>`
+          ? `<div class="plsend"><b>${esc(before.title)}</b>${before.lines.map((t) => para(t)).join('')}${
+              before.cost
+                ? para(
+                    `Cost: about ${before.cost.map(app.usd).join(' to ')}, paid from your own account. This is an estimate.`,
+                  )
+                : ''
+            }</div>`
           : ''
       }
     </div></div>
     <div class="plfoot"><span class="mut">Your open project is not changed.</span><span class="grow"></span>
       ${reading ? btn('back', 'Open the last list') : ''}
       <button data-act="close">Close</button>
-      ${btn('read', 'Send and read the plan', `class="pri" ${n && !busy ? '' : 'disabled'}`)}</div>`;
+      ${btn('read', esc(before.button), `class="pri" ${n && !busy ? '' : 'disabled'}`)}</div>`;
   }
   const waitHTML = () => `<h2>New from a plan</h2>
-    <div class="plwait" role="status"><progress></progress><b id="plstep">${STEPS.send}</b>
+    <div class="plwait" role="status"><progress></progress><b id="plstep">Starting…</b>
       <p class="mut">This can take a few minutes. You can close this window and go on working.</p></div>
     <div class="plfoot"><span class="grow"></span><button data-act="close">Close</button>${btn('stop', 'Stop')}</div>`;
 
@@ -356,10 +360,8 @@ export function planWindow(app) {
     const field = root()?.querySelector('#plkey');
     if (field) {
       const key = field.value.trim();
-      if (!/^sk-ant-[\w-]{20,}$/.test(key)) {
-        problem = key
-          ? 'This does not look like a key. It starts with sk-ant- and has no spaces.'
-          : 'Paste your key first.';
+      problem = reader.key.wrong(key);
+      if (problem) {
         render();
         root().querySelector('#plkey').focus();
         return;
@@ -372,22 +374,20 @@ export function planWindow(app) {
     render();
     const sent = [...pages];
     try {
-      const images = toSend(sent),
-        a = await askClaude({
-          key: app.getKey(),
-          images,
-          codes: app.kit().items.map((c) => c.code),
-          signal: mine.signal,
-          step: (name) => {
-            const t = run === mine && root()?.querySelector('#plstep');
-            if (t && t.textContent !== STEPS[name]) t.textContent = STEPS[name];
-          },
-        });
+      const done = await reader.read({
+        images: toSend(sent),
+        pages: sent.length,
+        codes: app.kit().items.map((c) => c.code),
+        key: reader.key && app.getKey(),
+        signal: mine.signal,
+        step: (text) => {
+          const t = run === mine && root()?.querySelector('#plstep');
+          if (t && t.textContent !== text) t.textContent = text;
+        },
+      });
       if (run !== mine) return;
-      cost = a.cost;
-      const r = checkReading(a.answer, sent.length);
-      r.ok = {};
-      reading = r;
+      cost = done.cost;
+      reading = { ...done.plan, ok: {} };
       seen = sent;
       at = 0;
       zoom = 1;
@@ -400,11 +400,6 @@ export function planWindow(app) {
       step = 'files';
       if (e.stopped) problem = null;
       else if (e instanceof ReadError || e instanceof PageError) problem = e.message;
-      else if (e instanceof PlanError)
-        problem =
-          e.message === 'No walls were found.'
-            ? 'No room was found on these pages. Use a page that shows the walls from above, upright and sharp.'
-            : 'The answer of the AI was not usable. Try again.';
       else problem = 'Something went wrong while reading the plan. Try again.';
       if (e.cost) problem += ` This try cost about ${app.usd(e.cost)}.`;
       if (e.key) app.setKey(null);

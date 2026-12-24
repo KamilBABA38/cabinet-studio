@@ -1,17 +1,26 @@
-# 7. Plans are read by Claude with the user's own key, and always checked by the user
+# 7. Plans are read by a replaceable AI reader, and always checked by the user
 
-Date: 2026-12-23. Status: built, waiting for the owner's yes to the AI service and its costs.
+Date: 2026-12-23. Status: built. The reader is still open: the owner has not agreed to a paid
+service and asked for a free one. Claude is the only reader that exists so far.
 
 The owner wants to upload a PDF, scan or photo of a plan with handwriting and get a new layout.
 
+- **The reader can be replaced.** `planread.js` says what a reader is: pictures of pages go in, a
+  checked plan comes out. It also brings its own texts about key, privacy and cost, so the window
+  knows nothing about the service. The reader is chosen in one line of `core.js`. One that runs on
+  the user's own computer needs no key and costs nothing. In the Windows app its address must be
+  added to the security policy.
 - **The AI only describes, the app builds.** `planai.js` sends the pages to Claude
   (`claude-opus-5-6`) and gets a description in a fixed shape: walls in order, openings, cabinets,
   sizes, and how sure each one is. `planread.js` checks that answer like any foreign file.
   `planbuild.js` makes the room and places the cabinets with the rules of the app. It is pure and
-  unit-tested, so another AI service would only replace `planai.js`.
+  unit-tested.
 - **No guess is hidden.** A size that is missing, unclear or contradicting becomes a remark that the
   user answers or confirms before the project is made. Remarks that were not confirmed are written
   under the new plan. A code that is not in the catalog is replaced by the nearest size with a remark.
+
+With Claude as the reader:
+
 - **The user's own key, on the user's own computer.** The app has no server, so the key is typed in
   by the user and the page calls the service directly. It is saved unencrypted in the storage of the
   browser or the Windows app (`kd.aikey`), never in a project, a saved file, the code or a log.

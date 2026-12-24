@@ -1,5 +1,17 @@
 /* The description of a plan that the AI gives back, and the check it has to pass.
-   Pure: no DOM, no network. planai.js asks for this shape, planbuild.js makes a kitchen from it.
+   Pure: no DOM, no network. A reader asks for this shape, planbuild.js makes a kitchen from it.
+
+   A reader is what turns pictures of pages into a plan. planwindow.js knows only this much of it, so
+   an online one (planai.js) and one that runs on this computer can take each other's place:
+
+   { key: null, or when the user has to type in a key { title, about: [text], hint, saved,
+       wrong(typed): what is wrong with it, or '' },
+     before(images): { title, lines: [text], button, cost: null or [from, to] in dollars },
+     async read({ images: [{ page, part?, w, h, data: JPEG in base64 }], pages: how many,
+       codes: [cabinet code], key, signal: AbortSignal, step(text) }):
+       { plan: from checkedPlan(), cost: dollars, 0 when it is free } }
+
+   read() throws a ReadError with a text for the user, and has to end when `signal` says so.
 
    Everything in here came from a file that somebody else may have written, so nothing is trusted:
    a wrong shape is refused, and a value that cannot be right is taken out and reported. */
@@ -207,6 +219,7 @@ const clean = (t, most) =>
     .slice(0, most);
 
 export class PlanError extends Error {}
+class NoWalls extends PlanError {}
 
 /* Takes the answer of the AI and returns a reading that is safe to work with.
    Throws a PlanError when there is nothing to work with. */
@@ -215,7 +228,7 @@ export function checkReading(answer, pages = 1) {
   if (bad) throw new PlanError(`The answer has a mistake at ${bad}.`);
   for (const [k, n] of Object.entries(MOST))
     if (answer[k].length > n) throw new PlanError(`The answer has too many ${k}.`);
-  if (!answer.walls.length) throw new PlanError('No walls were found.');
+  if (!answer.walls.length) throw new NoWalls('No walls were found.');
 
   const doubts = answer.doubts.map((d) => ({ text: clean(d.text, 300), page: d.page })),
     page = (n) => Math.max(1, Math.min(pages, n)),
@@ -329,4 +342,27 @@ export function checkReading(answer, pages = 1) {
       .filter((n) => n.text),
     doubts: doubts.map((d) => ({ ...d, page: page(d.page) })).filter((d) => d.text),
   };
+}
+
+/* Why a plan could not be read, in words for the user. More that it can hold: `stopped` = the user
+   stopped it, `key` = the key is the problem, `cost` = what the try cost. */
+export class ReadError extends Error {
+  constructor(text, more = {}) {
+    super(text);
+    Object.assign(this, more);
+  }
+}
+/* What every reader ends with: the check of its answer */
+export function checkedPlan(answer, pages, cost = 0) {
+  try {
+    return { plan: checkReading(answer, pages), cost };
+  } catch (e) {
+    if (!(e instanceof PlanError)) throw e;
+    throw new ReadError(
+      e instanceof NoWalls
+        ? 'No room was found on these pages. Use a page that shows the walls from above, upright and sharp.'
+        : 'The answer of the AI was not usable. Try again.',
+      { cost },
+    );
+  }
 }

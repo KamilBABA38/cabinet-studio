@@ -6,6 +6,7 @@ import * as D from './doorstyles.js';
 import { LC_DATE, LC_REV, lineCraftItems } from './linecraft.js';
 import * as M from './moldings.js';
 import { accessoryText, orderList } from './orderlist.js';
+import { claudeReader } from './planai.js';
 import { planWindow } from './planwindow.js';
 import { largePicture, moveViews, nextName, readViews } from './views.js';
 import {
@@ -3080,6 +3081,7 @@ function fromPlan(b, work) {
   }
 }
 const planWin = planWindow({
+  reader: claudeReader,
   show(h, cls) {
     modal(h);
     $('#modal .box').className = 'box ' + cls;

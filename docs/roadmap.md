@@ -30,7 +30,7 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 - [x] Walls connect to each other; rooms with one, two or three walls, each with its own elevation
 - [x] Walls drawn outside the room have their own floor
 - [x] New project from a PDF, scan or photo of a plan with handwriting: read by AI, checked by the user
-- [ ] Try the plan reading with real plans and tune it (needs the owner's key and plans)
+- [ ] Choose the reader (free on this computer, or Claude for a fee), then try it with real plans
 - [ ] Pass-throughs, niches, arches; door and window types, door swing
 - [ ] Soffits, beams, columns, stairs, sloped ceilings
 - [ ] Plumbing, electrical and gas marks, and reserved areas

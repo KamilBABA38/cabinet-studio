@@ -1,6 +1,7 @@
 import * as SDK from '@anthropic-ai/sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MODEL, askClaude, costOf, estimate, explain, request } from './planai.js';
+import { answer, wall } from './plan.fixture.js';
+import { MODEL, claudeReader, costOf, estimate, explain, request } from './planai.js';
 
 const image = { w: 1700, h: 2200, page: 1, data: 'AAAA' };
 
@@ -99,16 +100,21 @@ describe('the answer', () => {
         ),
       );
     },
-    ask = () => askClaude({ key: 'test', images: [image], codes: [] });
-  it('is returned with its cost', async () => {
-    reply('end_turn', '{"walls":[]}');
-    await expect(ask()).resolves.toEqual({ answer: { walls: [] }, cost: 0.024 });
+    ask = () => claudeReader.read({ key: 'test', images: [image], pages: 1, codes: [] });
+  it('is returned checked, with its cost', async () => {
+    const a = answer({ walls: [wall('A', 150, { page: 9 })] });
+    reply('end_turn', JSON.stringify(a));
+    const { plan, cost } = await ask();
+    expect(cost).toBe(0.024);
+    expect(plan.walls[0]).toMatchObject({ id: 'A', page: 1 });
   });
   it.each([
     ['refusal', '', /declined/],
     ['max_tokens', '{"wal', /too much for one reading/],
     ['schema_enforcement_failed', '{}', /not usable/],
     ['end_turn', '{"wal', /not usable/],
+    ['end_turn', '{"walls":[]}', /not usable/],
+    ['end_turn', JSON.stringify(answer()), /No room was found/],
   ])('is refused after %s, and the cost is still told', async (stop, text, message) => {
     reply(stop, text);
     await expect(ask()).rejects.toMatchObject({

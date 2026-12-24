@@ -1,9 +1,9 @@
-/* Asks Claude to read the pages of a plan. The only file that talks to the AI service.
-   What comes back is untrusted: planread.js checks it before anything is made of it.
+/* Reads the pages of a plan with Claude, an online service that costs money. The only file that talks
+   to it; planread.js says what a reader is, so another one can replace it.
 
    The key belongs to the user. It is passed in for each request and never written to a log, a
    project or a file. */
-import { KINDS, SCHEMA } from './planread.js';
+import { KINDS, ReadError, SCHEMA, checkedPlan } from './planread.js';
 
 export const MODEL = 'claude-opus-5-6';
 /* US dollars for a million tokens, December 2026: platform.claude.com/docs/en/about-claude/pricing */
@@ -104,24 +104,15 @@ export function request(images, codes) {
   };
 }
 
-/* An error in words for the user. `again` = trying again can help, `key` = the key is the problem. */
-export class ReadError extends Error {
-  constructor(text, more = {}) {
-    super(text);
-    Object.assign(this, more);
-  }
-}
 const say = (text, more) => new ReadError(text, more);
 
 export function explain(e, SDK) {
   if (e instanceof ReadError) return e;
   if (e instanceof SDK.APIUserAbortError) return say('Stopped.', { stopped: true });
   if (e instanceof SDK.APIConnectionTimeoutError)
-    return say('The AI service took too long to answer. Try again.', { again: true });
+    return say('The AI service took too long to answer. Try again.');
   if (e instanceof SDK.APIConnectionError)
-    return say('No connection to the AI service. Check your internet connection and try again.', {
-      again: true,
-    });
+    return say('No connection to the AI service. Check your internet connection and try again.');
   const { status, type, errorCode } = e,
     money = 'Open platform.claude.com, check Billing and Limits, then try again.';
   if (status === 401) {
@@ -149,22 +140,17 @@ export function explain(e, SDK) {
     return say('Your Anthropic account cannot use the AI model that this app needs.');
   if (status === 413)
     return say('These pages are too large to send together. Take some pages out and try again.');
-  if (status === 429)
-    return say('Too many requests at the moment. Wait a minute and try again.', { again: true });
+  if (status === 429) return say('Too many requests at the moment. Wait a minute and try again.');
   if (status === 400)
     return say(
       'The AI service did not accept the pages. Take out pages that are not needed and try again.',
     );
   if (status >= 500 || type === 'overloaded_error' || type === 'api_error')
-    return say('The AI service is busy or not working right now. Try again in a few minutes.', {
-      again: true,
-    });
-  return say('The connection was lost before the answer was complete. Try again.', { again: true });
+    return say('The AI service is busy or not working right now. Try again in a few minutes.');
+  return say('The connection was lost before the answer was complete. Try again.');
 }
 
-/* Returns the answer as it came, without a check, and what it cost.
-   step(name) is called with 'send', 'think' and 'write'. */
-export async function askClaude({ key, images, codes, signal, step = () => {} }) {
+async function read({ key, images, pages, codes, signal, step = () => {} }) {
   const SDK = await import('@anthropic-ai/sdk');
   const client = new SDK.default({
     apiKey: key,
@@ -177,10 +163,10 @@ export async function askClaude({ key, images, codes, signal, step = () => {} })
   });
   let m;
   try {
-    step('send');
+    step('Sending the pages…');
     const stream = client.beta.messages.stream(request(images, codes), { signal });
-    stream.on('connect', () => step('think'));
-    stream.on('text', () => step('write'));
+    stream.on('connect', () => step('Reading the plan and the handwriting…'));
+    stream.on('text', () => step('Writing down the sizes…'));
     m = await stream.finalMessage();
   } catch (e) {
     throw explain(e, SDK);
@@ -193,14 +179,39 @@ export async function askClaude({ key, images, codes, signal, step = () => {} })
     stop('The AI declined to read these pages. Take out pages that are not part of the plan.');
   if (m.stop_reason === 'max_tokens' || m.stop_reason === 'model_context_window_exceeded')
     stop('This is too much for one reading. Send fewer pages, for one room at a time.');
-  if (m.stop_reason !== 'end_turn')
-    stop('The answer of the AI was not usable. Try again.', { again: true });
+  if (m.stop_reason !== 'end_turn') stop('The answer of the AI was not usable. Try again.');
+  let answer;
   try {
-    return {
-      answer: JSON.parse(m.content.map((b) => (b.type === 'text' ? b.text : '')).join('')),
-      cost,
-    };
+    answer = JSON.parse(m.content.map((b) => (b.type === 'text' ? b.text : '')).join(''));
   } catch {
-    stop('The answer of the AI was not usable. Try again.', { again: true });
+    stop('The answer of the AI was not usable. Try again.');
   }
+  return checkedPlan(answer, pages, cost);
 }
+
+export const claudeReader = {
+  key: {
+    title: 'One time only: your Claude key',
+    about: [
+      'The plan is read by Claude, an AI service of the company Anthropic. You need your own account there. Make one at platform.claude.com, add some credit, open API keys, make a key and paste it here.',
+      'The key is saved on this computer only, not in your projects. Anyone who can use this computer could find it, so set a monthly limit in your account.',
+    ],
+    hint: 'sk-ant-…',
+    saved: 'Your Claude key is saved on this computer.',
+    wrong: (key) =>
+      /^sk-ant-[\w-]{20,}$/.test(key)
+        ? ''
+        : key
+          ? 'This does not look like a key. It starts with sk-ant- and has no spaces.'
+          : 'Paste your key first.',
+  },
+  before: (images) => ({
+    title: 'Before you send',
+    lines: [
+      'All pages above go to Anthropic with everything on them, also names and addresses, and with the cabinet codes of your catalog. No prices are sent. Anthropic keeps the pages for up to 30 days and does not train its AI with them.',
+    ],
+    button: 'Send and read the plan',
+    cost: estimate(images),
+  }),
+  read,
+};
