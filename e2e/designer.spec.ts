@@ -1678,6 +1678,88 @@ test('tiles have a pattern, a color and a grout, on the backsplash and the floor
   await expect(props.getByLabel('Grout', { exact: true })).toHaveCount(0);
 });
 
+test('handles, countertop, floor and wall paint have many choices, with names, on drawn walls', async ({
+  page,
+}) => {
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await page.locator('#svg').hover();
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 200);
+  await pickShape(page, 'Box', '150', '125');
+  await clickPlan(page, 300, 70);
+  await expect.poll(async () => (await roomOf(page)).walls.length).toBe(4);
+  await page.keyboard.press('Escape');
+  page.once('dialog', (dialog) => void dialog.accept());
+  await page.getByRole('button', { name: 'Delete this room' }).click();
+  const [back] = (await roomOf(page)).walls.toSorted((a, b) => a.ay + a.by - b.ay - b.by);
+  if (!back) throw new Error('The new room has no walls.');
+  await placeAt(page, 'B18', (back.ax + back.bx) / 2, back.ay + 15);
+  const props = page.locator('#props'),
+    ribbon = page.locator('#ribbon'),
+    marks = async () => {
+      await openView(page, 'Elevations');
+      const n = [
+        await page.locator('#svg g.it rect.dk').count(),
+        await page.locator('#svg g.it circle.dk').count(),
+        await page.locator('#svg g.it path.dk').count(),
+      ];
+      await openView(page, 'Plan');
+      return n;
+    },
+    style = async () => ((await saved(page)) as unknown as { style: Record<string, string> }).style;
+  // An older design has no shape: slim bars on the door and on the drawer.
+  expect((await style()).hshape).toBeUndefined();
+  expect(await marks()).toEqual([2, 0, 0]);
+
+  await page.keyboard.press('Escape');
+  await props.getByRole('button', { name: 'Cup pulls and knobs' }).click();
+  await props.getByRole('button', { name: 'Champagne bronze' }).click();
+  // A knob on the door and a cup on the drawer.
+  expect(await marks()).toEqual([0, 1, 1]);
+
+  // All of them with their names, from the right and from the Surfaces tab.
+  const all = page.getByRole('dialog');
+  await props.getByRole('button', { name: 'Show all: countertop' }).click();
+  await expect(all.getByRole('button', { name: 'Marble' })).toHaveAttribute('aria-pressed', 'true');
+  await all.getByRole('button', { name: 'White, gold veins' }).click();
+  await expect(all).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Surfaces' }).click();
+  await ribbon.getByRole('button', { name: 'Show all with names: floor' }).click();
+  await all.getByRole('button', { name: 'Herringbone oak' }).click();
+  await ribbon.locator('select[data-set="style.paint"]').selectOption('Sage green');
+  expect(await style()).toMatchObject({
+    counter: 'goldvein',
+    floor: 'herringoak',
+    handle: 'champagne',
+    hshape: 'cup',
+    paint: 'sage',
+  });
+  await props.getByLabel('Wall paint: any other').fill('#336699');
+  await expect(ribbon.locator('select[data-set="style.paint"] option:checked')).toHaveText(
+    'Custom color',
+  );
+
+  // The names are on the price list and on the quote.
+  const names = [
+    'Countertop: White, gold veins',
+    'Handles: Cup pulls and knobs, champagne bronze',
+    'Floor: Herringbone oak',
+    'Wall paint: Custom color #336699',
+  ];
+  await openView(page, 'Price list');
+  for (const name of names) await expect(page.locator('#main .fins')).toContainText(name);
+  await page.evaluate(() => {
+    window.print = () => undefined;
+  });
+  await page.getByRole('button', { name: 'Print quote / PDF' }).click();
+  for (const name of names) await expect(page.locator('#print .fins')).toContainText(name);
+
+  // The 3D view draws them. Without handles there is no shape to choose.
+  await openView(page, '3D');
+  await expect(page.locator('#main canvas').first()).toBeVisible();
+  await props.getByRole('button', { name: 'None', exact: true }).click();
+  await expect(props.getByRole('button', { name: 'Round knobs' })).toHaveCount(0);
+});
+
 test('a 4" backsplash is part of the countertop', async ({ page }) => {
   const splash = page.getByLabel('Backsplash', { exact: true }),
     row = (code: string) =>

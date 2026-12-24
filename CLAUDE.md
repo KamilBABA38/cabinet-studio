@@ -54,6 +54,12 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
   unit-tested. `src/panes.js`: dragging the panels beside the drawing wider.
 - `src/knobs.js`: where the handle of a door is; pure and unit-tested. `knob` on a cabinet is what the user
   chose; without it, up on doors that end below 48".
+- `src/handles.js`: the shapes and finishes of the handles and where they are on a front; pure and
+  unit-tested (`handles3d.js`: the solid shapes). `P.style.handle` is the finish, `hshape` the shape;
+  without it they are the slim bars of older designs, which must stay exactly as they are.
+- `src/surfaces.js`: countertop stones and the herringbone floor, drawn by our own code; `src/paints.js`:
+  wall paints. `P.style.paint` is one of their ids or a colour of the user (`#aabbcc`): ask `paintOf()`.
+  Both pure and unit-tested. The fourth entry of a choice in `STYLE` is its group on the buttons.
 - `src/woodhoods.js`: ten styles of wood range hoods as parts (boxes, rings, outlines) and their stains;
   pure and unit-tested. Elevations, the list, 3D and photos (`src/hoodmesh.js`) draw the same parts. An item of
   type `hood` with `hood` is one; without it, it is the steel hood. `color` (a cabinet color or a stain) and

@@ -1,6 +1,7 @@
 /* Tiles for the backsplash and the floor: their patterns, colours and grout. Pure and unit-tested.
    A pattern repeats every `size` inches. at(x, y, o) says which tile is at a point of it, in inches:
    o = [x and y of the middle of that tile, inches to its edge, the direction of that edge (x, y)]. */
+import { isColor } from './paints.js';
 
 /* Which of two edges is nearest; exactly in the middle it is one of them, never none */
 const side = (v) => (v < 0 ? -1 : 1);
@@ -27,8 +28,9 @@ function rows(w, h, nx, ny, off = 0) {
     },
   };
 }
-/* Tiles of w x (l * w) that meet at right angles, turned so that the zigzag goes up */
-function herringbone(w, l, nx, ny) {
+/* Tiles of w x (l * w) that meet at right angles, turned so that the zigzag goes up. o[5]: 1 for the
+   ones that go up to the right */
+export function herringbone(w, l, nx, ny) {
   const q = Math.SQRT1_2,
     p = 2 * l;
   return {
@@ -54,6 +56,7 @@ function herringbone(w, l, nx, ny) {
       o[2] = Math.min(mu, mv) * w;
       o[3] = (eu + ev) * q;
       o[4] = (eu - ev) * q;
+      o[5] = lies ? 1 : 0;
     },
   };
 }
@@ -107,8 +110,61 @@ function combs(a, nx, ny, round = false) {
   };
 }
 
+/* Squares of w that stand on a corner */
+function diamonds(w, nx, ny) {
+  const q = Math.SQRT1_2;
+  return {
+    size: [(w / q) * nx, (w / q) * ny],
+    at(x, y, o) {
+      const u = ((x + y) * q) / w,
+        v = ((x - y) * q) / w,
+        cu = Math.floor(u) + 0.5,
+        cv = Math.floor(v) + 0.5,
+        mu = 0.5 - Math.abs(u - cu),
+        mv = 0.5 - Math.abs(v - cv),
+        eu = mu < mv ? side(u - cu) : 0,
+        ev = mu < mv ? 0 : side(v - cv);
+      o[0] = (cu + cv) * w * q;
+      o[1] = (cu - cv) * w * q;
+      o[2] = Math.min(mu, mv) * w;
+      o[3] = (eu + ev) * q;
+      o[4] = (eu - ev) * q;
+    },
+  };
+}
+/* Upright tiles w wide and h high with a point at both ends, in rows that fit into each other */
+function pickets(w, h, nx, ny) {
+  const q = Math.SQRT1_2,
+    r = h - w / 2;
+  return {
+    size: [w * nx, r * ny],
+    at(x, y, o) {
+      let best = -Infinity;
+      const j0 = Math.floor(y / r);
+      for (let j = j0; j < j0 + 2; j++) {
+        const s = j % 2 ? 0.5 : 0,
+          cx = (Math.round(x / w - s) + s) * w,
+          cy = j * r,
+          dx = x - cx,
+          dy = y - cy,
+          mx = w / 2 - Math.abs(dx),
+          my = (h / 2 - Math.abs(dx) - Math.abs(dy)) * q,
+          m = Math.min(mx, my);
+        if (m <= best) continue;
+        best = m;
+        o[0] = cx;
+        o[1] = cy;
+        o[2] = m;
+        o[3] = mx < my ? side(dx) : side(dx) * q;
+        o[4] = mx < my ? 0 : side(dy) * q;
+      }
+    },
+  };
+}
+
 /* joint: the width of the grout in inches. tilt, wob: how uneven the tiles are; vary: how much their colours
-   differ; rough: from a mirror (0) to matt (1) */
+   differ; rough: from a mirror (0) to matt (1). hand: how far the edges of handmade tiles
+   wander, in inches; stone: they look like cut stone */
 const GLOSSY = { joint: 0.15, rough: 0.07, tilt: 0.022, vary: 0.035, wob: 0.012 },
   MATT = { joint: 0.2, rough: 0.24, tilt: 0.004, vary: 0.03, wob: 0.002 };
 export const PATTERNS = {
@@ -117,6 +173,15 @@ export const PATTERNS = {
     long: { name: 'Long subway tile 3×12', ...rows(12, 3, 2, 8, 0.5), ...GLOSSY },
     stack: { name: 'Stacked tile 2×8', ...rows(8, 2, 3, 12), ...GLOSSY },
     vertical: { name: 'Vertical tile 2×8', ...rows(2, 8, 12, 3), ...GLOSSY },
+    hand: {
+      name: 'Handmade glossy tile 2½×8',
+      ...rows(8, 2.5, 4, 12, 0.5),
+      ...GLOSSY,
+      tilt: 0.05,
+      vary: 0.16,
+      wob: 0.075,
+      hand: 0.09,
+    },
     herring: { name: 'Herringbone tile 2×6', ...herringbone(2, 3, 12, 4), ...GLOSSY },
     square: {
       name: 'Handmade tile 4×4',
@@ -128,6 +193,9 @@ export const PATTERNS = {
     },
     hex: { name: 'Hexagon tile 3"', ...combs(3, 8, 10), ...GLOSSY, rough: 0.2 },
     penny: { name: 'Penny round tile', ...combs(1, 16, 18, true), ...GLOSSY, joint: 0.12 },
+    picket: { name: 'Picket tile 3×12', ...pickets(3, 12, 10, 2), ...GLOSSY },
+    diamond: { name: 'Diamond tile 4×4', ...diamonds(4, 5, 5), ...GLOSSY },
+    mosaic: { name: 'Mosaic tile 2×2', ...rows(2, 2, 12, 12), ...GLOSSY, vary: 0.09 },
     large: { name: 'Large tile 12×24', ...rows(24, 12, 2, 4, 0.5), ...MATT, joint: 0.13 },
   },
   floor: {
@@ -136,6 +204,15 @@ export const PATTERNS = {
     check: { name: 'Checkered tile 12×12', ...rows(12, 12, 4, 4), ...MATT, two: 12 },
     hex: { name: 'Hexagon tile 8"', ...combs(8, 6, 6), ...MATT },
     herring: { name: 'Herringbone tile 4×12', ...herringbone(4, 3, 9, 3), ...MATT },
+    stone: {
+      name: 'Large stone tile 24×48',
+      ...rows(48, 24, 2, 4, 0.5),
+      ...MATT,
+      joint: 0.13,
+      rough: 0.34,
+      stone: 1,
+      usual: ['#cbbfaa', '#a89f8f'],
+    },
   },
 };
 /* Where P.style keeps the colours, and what they are when nothing was chosen */
@@ -145,14 +222,18 @@ export const KEYS = {
 };
 export const COLORS = [
   ['#f1f0eb', 'White'],
+  ['#e8e2d5', 'Off-white'],
   ['#e9dfc9', 'Cream'],
   ['#d6c4a3', 'Sand'],
+  ['#c2b8a8', 'Greige'],
   ['#d3d1cb', 'Light gray'],
   ['#9a9c9c', 'Gray'],
   ['#46494c', 'Charcoal'],
   ['#1d1e20', 'Black'],
   ['#a3ae95', 'Sage green'],
   ['#3f5a4a', 'Dark green'],
+  ['#c9dbd0', 'Seafoam'],
+  ['#3d7377', 'Teal'],
   ['#b4c8d2', 'Sky blue'],
   ['#5f7f99', 'Blue'],
   ['#27384f', 'Navy'],
@@ -167,7 +248,6 @@ export const GROUTS = [
   ['#4c4d4f', 'Charcoal'],
   ['#232425', 'Black'],
 ];
-const isColor = (v) => typeof v === 'string' && /^#[\da-f]{6}$/i.test(v);
 const light = (hex) => {
   const n = parseInt(hex.slice(1), 16);
   return 0.3 * (n >> 16) + 0.59 * ((n >> 8) & 255) + 0.11 * (n & 255);
@@ -180,7 +260,8 @@ export function tileOf(style, kind) {
     p = Object.hasOwn(PATTERNS[kind], v ?? '') && PATTERNS[kind][v];
   if (!p) return null;
   const own = isColor(style[k.tile]),
-    tile = own ? style[k.tile].toLowerCase() : k.usual[0];
+    usual = p.usual ?? k.usual,
+    tile = own ? style[k.tile].toLowerCase() : usual[0];
   return {
     ...p,
     id: v,
@@ -189,7 +270,7 @@ export function tileOf(style, kind) {
     grout: isColor(style[k.grout])
       ? style[k.grout].toLowerCase()
       : light(tile) > 90
-        ? k.usual[1]
+        ? usual[1]
         : '#77777a',
     other: light(tile) > 120 ? '#2b2c2e' : '#efece4',
   };

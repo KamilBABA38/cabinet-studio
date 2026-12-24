@@ -15,6 +15,9 @@ import * as W from './wallmove.js';
 import * as WF from './waterfall.js';
 import * as O from './outside.js';
 import * as KN from './knobs.js';
+import * as HD from './handles.js';
+import { PAINTS, isColor, paintOf } from './paints.js';
+import { HERRING_OAK, STONES, herringWood } from './surfaces.js';
 import * as TL from './tiles.js';
 import * as WH from './woodhoods.js';
 import { panes } from './panes.js';
@@ -439,33 +442,48 @@ const STYLE = {
     ['SG', 'Shaker Grain (SG)', '#a67e5e'],
     ['SE', 'Shaker Evergreen (SE)', '#989d90'],
   ],
+  /* a fourth entry is the group on the buttons; the first choice stands in for one that is gone */
   counter: [
-    ['quartz', ['Beyaz kuvars', 'White quartz'], '#ebeae6'],
-    ['marble', ['Mermer', 'Marble'], 'linear-gradient(120deg,#f2f1ee 45%,#aeb0b3 50%,#f2f1ee 56%)'],
-    ['granite', ['Siyah granit', 'Black granite'], '#2a2b2d'],
-    ['butcher', ['Ahşap tezgâh', 'Butcher block'], '#b98550'],
+    ['quartz', ['Beyaz kuvars', 'White quartz'], '#ebeae6', 'White'],
+    [
+      'marble',
+      ['Mermer', 'Marble'],
+      'linear-gradient(120deg,#f2f1ee 45%,#aeb0b3 50%,#f2f1ee 56%)',
+      'White',
+    ],
+    ['softvein', 'White, soft gray veins', '#eeedea', 'White'],
+    ['goldvein', 'White, gold veins', '#efe6d6', 'White'],
+    ['whitegranite', 'White and gray granite', '#c6c5c2', 'White'],
+    ['quartzite', 'Warm quartzite', '#e2d5c0', 'Warm and wood'],
+    ['beigegranite', 'Beige granite', '#c4a57c', 'Warm and wood'],
+    ['butcher', ['Ahşap tezgâh', 'Butcher block'], '#b98550', 'Warm and wood'],
+    ['walnut', 'Walnut block', '#6d4a31', 'Warm and wood'],
+    ['lightgray', 'Light gray quartz', '#b5b7b8', 'Gray and black'],
+    ['concrete', 'Concrete look', '#999793', 'Gray and black'],
+    ['soapstone', 'Soapstone look', '#4e5655', 'Gray and black'],
+    ['granite', ['Siyah granit', 'Black granite'], '#2a2b2d', 'Gray and black'],
+    ['blackvein', 'Black, white veins', '#1e1e20', 'Gray and black'],
   ],
-  handle: [
-    ['black', ['Siyah', 'Black'], '#1b1c1e'],
-    ['brass', ['Pirinç', 'Brass'], '#b8934a'],
-    ['nickel', ['Nikel', 'Nickel'], '#b9bcbe'],
-    ['none', ['Kulpsuz', 'None'], '#fff'],
-  ],
+  handle: Object.entries(HD.FINISHES).map(([k, f]) => [k, f.name, f.swatch]),
+  /* the shape; optional in P.style, as older designs do not have it */
+  hshape: Object.entries(HD.SHAPES).map(([k, q]) => [k, q.name]),
   floor: [
-    ['oak', ['Meşe', 'Oak'], '#c4a27a'],
-    ['dark', ['Koyu ahşap', 'Dark wood'], '#6a4a34'],
-    ['tile', ['Seramik', 'Tile'], '#d3d2cd'],
+    ['oak', ['Meşe', 'Oak'], '#c4a27a', 'Wood'],
+    ['whiteoak', 'Light white oak', '#d9c8ad', 'Wood'],
+    ['natural', 'Natural oak', '#d2a75f', 'Wood'],
+    ['honey', 'Honey oak', '#b4803f', 'Wood'],
+    ['brownoak', 'Mid-brown oak', '#957454', 'Wood'],
+    ['grayoak', 'Gray oak', '#a9a49c', 'Wood'],
+    ['walnut', 'Walnut', '#77503a', 'Wood'],
+    ['dark', ['Koyu ahşap', 'Dark wood'], '#6a4a34', 'Wood'],
+    ['herringoak', 'Herringbone oak', '#bd9d72', 'Wood'],
+    ['tile', ['Seramik', 'Tile'], '#d3d2cd', 'Tile and concrete'],
     ...Object.entries(TL.PATTERNS.floor)
       .slice(1)
-      .map(([k, p]) => [k, p.name, '#d3d2cd']),
-    ['concrete', ['Beton', 'Concrete'], '#a4a5a3'],
+      .map(([k, p]) => [k, p.name, '#d3d2cd', 'Tile and concrete']),
+    ['concrete', ['Beton', 'Concrete'], '#a4a5a3', 'Tile and concrete'],
   ],
-  paint: [
-    ['white', ['Beyaz', 'White'], '#f1efea'],
-    ['greige', ['Bej gri', 'Greige'], '#d4cdc2'],
-    ['mist', ['Mavi gri', 'Mist'], '#c0cad0'],
-    ['moss', ['Açık yeşil', 'Moss'], '#c0c8b6'],
-  ],
+  paint: PAINTS,
   splash: [
     ['none', ['Yok', 'None']],
     ...Object.entries(TL.PATTERNS.splash).map(([k, p]) => [k, p.name]),
@@ -477,6 +495,7 @@ const STYLE_L = {
   color: 'Cabinet color',
   counter: ['Tezgâh', 'Countertop'],
   handle: ['Kulp', 'Handles'],
+  hshape: 'Handle shape',
   floor: ['Zemin', 'Floor'],
   paint: ['Duvar', 'Wall paint'],
   splash: ['Tezgâh arası', 'Backsplash'],
@@ -534,11 +553,121 @@ const styles = (k) => [
   ...STYLE[k],
   ...[...MATS.values()]
     .filter((m) => m.kind === k)
-    .map((m) => ['u:' + m.id, m.name, `center/cover url(${m.thumb})`]),
+    .map((m) => ['u:' + m.id, m.name, `center/cover url(${m.thumb})`, 'Your photos']),
 ];
-const styleOf = (k, v = P.style[k]) => styles(k).find((x) => x[0] === v) || STYLE[k][0];
+const styleOf = (k, v = P.style[k]) =>
+  k === 'paint' ? paintOf(v) : styles(k).find((x) => x[0] === v) || STYLE[k][0];
 /* A small picture of a tile in its colours, for the buttons */
 const tilePics = new Map();
+/* The same of a stone or a floor that surfaces.js draws. wide: how many inches of it */
+function stonePic(key, make, size, wide) {
+  if (!tilePics.has(key)) {
+    const N = 96,
+      c = document.createElement('canvas'),
+      g = c.getContext('2d'),
+      d = g.createImageData((c.width = N), (c.height = N)),
+      at = make(),
+      o = [0, 0, 0],
+      k = wide / size / N;
+    for (let y = 0, n = 0; y < N; y++)
+      for (let x = 0; x < N; x++, n += 4) {
+        at(x * k + 0.2, y * k + 0.2, o);
+        for (let q = 0; q < 3; q++) d.data[n + q] = o[q];
+        d.data[n + 3] = 255;
+      }
+    g.putImageData(d, 0, 0);
+    tilePics.set(key, `center/cover url(${c.toDataURL()})`);
+  }
+  return tilePics.get(key);
+}
+/* What the button of choice x shows: its colour, or a picture of it */
+function swatch(k, x) {
+  if (TL.PATTERNS[k]?.[x[0]]) return tilePic(k, x[0]);
+  if (k === 'counter' && STONES[x[0]]) {
+    const { make, size } = STONES[x[0]];
+    return stonePic(x[0], make, size, size > 60 ? 42 : 12);
+  }
+  if (k === 'floor' && x[0] === 'herringoak')
+    return stonePic(x[0], () => herringWood(HERRING_OAK), 63.6, 30);
+  if (k === 'splash')
+    return x[0] === 'none' ? 'var(--panel)' : x[2] || swatch('counter', styleOf('counter'));
+  return x[2];
+}
+/* [group, its choices], in the order of the list */
+function grouped(k) {
+  const m = new Map();
+  for (const x of styles(k)) m.set(x[3] ?? '', [...(m.get(x[3] ?? '') ?? []), x]);
+  return [...m];
+}
+const shapePic = (k) =>
+  `<svg class="shp" viewBox="0 0 40 24" aria-hidden="true"><path d="M1 17.5h38"/><path class="on" d="${HD.SHAPES[k].icon}"/></svg>`;
+/* The button that opens all choices with their names */
+const allBtn = (k) =>
+  `<button class="bare all" data-act="choices" data-v="${k}" aria-label="Show all: ${pair(STYLE_L[k]).toLowerCase()}">Show all</button>`;
+/* One choice of the kitchen on the right: small buttons in groups */
+function styleRow(k) {
+  const cur = styleOf(k),
+    one = (x) =>
+      `<button data-act="style" data-k="${k}" data-v="${x[0]}" class="${x[0] === cur[0] ? 'on' : ''}" ${k === 'hshape' ? '' : `style="background:${swatch(k, x)}"`} title="${esc(pair(x[1]))}" aria-label="${esc(pair(x[1]))}">${k === 'hshape' ? shapePic(x[0]) : ''}</button>`,
+    any =
+      k === 'paint'
+        ? `<div class="sw"><input type="color" class="${isColor(cur[0]) ? 'on' : ''}" data-set="style.paint" value="${cur[2]}" title="Any other color" aria-label="Wall paint: any other"><span class="mut" style="font-size:12.5px">Any other color</span></div>`
+        : '',
+    head = `<div class="swh"><span><span class="mut">${pair(STYLE_L[k])}:</span> ${esc(pair(cur[1]))}</span>${STYLE[k].length > 5 ? allBtn(k) : ''}</div>`;
+  if (k === 'hshape')
+    return P.style.handle === 'none'
+      ? ''
+      : `<div>${head}<div class="sw shapes">${styles(k).map(one).join('')}</div></div>`;
+  return k === 'splash'
+    ? `<div>${head}<select data-set="style.${k}" aria-label="${pair(STYLE_L[k])}">${styles(k)
+        .map((x) => opt(x[0], pair(x[1]), cur[0]))
+        .join('')}</select></div>${tileRows(k)}`
+    : `<div>${head}<div class="sws">${grouped(k)
+        .map(
+          ([name, a]) =>
+            `<div>${name ? `<small class="mut">${name}</small>` : ''}<div class="sw">${a.map(one).join('')}</div></div>`,
+        )
+        .join('')}${any}</div></div>${TL.PATTERNS[k] ? tileRows(k) : ''}`;
+}
+/* All choices of one kind, large and with their names */
+function choicesModal(k) {
+  const cur = styleOf(k);
+  modal(
+    `<h2>${pair(STYLE_L[k])}</h2>${grouped(k)
+      .map(
+        ([name, a]) =>
+          `${name ? `<h3 class="chh">${name}</h3>` : ''}<div class="choices">${a
+            .map(
+              (x) =>
+                `<button data-act="pickstyle" data-k="${k}" data-v="${x[0]}" aria-pressed="${x[0] === cur[0]}">${k === 'hshape' ? shapePic(x[0]) : `<i style="background:${swatch(k, x)}"></i>`}<span>${esc(pair(x[1]))}</span></button>`,
+            )
+            .join('')}</div>`,
+      )
+      .join(
+        '',
+      )}<div class="row" style="justify-content:flex-end;margin-top:16px"><button data-act="close">Close</button></div>`,
+    true,
+  );
+}
+/* The finishes in words, for the price list and the quote. Only what the kitchen has. */
+function finishText() {
+  const say = (k) => pair(styleOf(k)[1]),
+    tile = TL.tileOf(P.style, 'splash'),
+    floor = TL.tileOf(P.style, 'floor'),
+    mine = (t, name) => (t?.own ? `${name}, ${TL.colorName(t.tile).toLowerCase()}` : name),
+    paint = styleOf('paint');
+  return [
+    ['Countertop', P.opts.counter ? say('counter') : ''],
+    ['Backsplash', P.style.splash === 'none' ? '' : mine(tile, say('splash'))],
+    ['Handles', HD.handleName(P.style)],
+    ['Floor', mine(floor, say('floor'))],
+    ['Wall paint', isColor(paint[0]) ? `${paint[1]} ${paint[2]}` : say('paint')],
+  ].filter((q) => q[1]);
+}
+const finishHTML = () =>
+  `<p class="fins">${finishText()
+    .map(([k, v]) => `<span>${k}: <b>${esc(v)}</b></span>`)
+    .join(' ')}</p>`;
 function tilePic(kind, id) {
   const p = TL.tileOf({ ...P.style, [kind]: id }, kind),
     key = [kind, id, p.tile, p.grout].join();
@@ -2508,7 +2637,14 @@ function doorArc(i) {
   return `<path class="hg" data-door fill="none" d="M${w} ${y}V${y + k * i.w}A${i.w} ${i.w} 0 0 ${w * k < 0 ? 0 : 1} ${-w} ${y}"/>`;
 }
 function frontSVG(i) {
-  const { w, h, type: t } = i,
+  const shape = HD.shapeOf(P.style),
+    /* handles of another shape than the slim bars, which are drawn as they always were */
+    marks = (f) =>
+      HD.handlesOn(shape, f, P.style.door === 'slab')
+        .map((p) => HD.handleMark(p, h))
+        .join(''),
+    bar = (f) => HD.SHAPES[shape][['door', 'glass'].includes(f.k) ? 'door' : 'drawer'] === 'bar',
+    { w, h, type: t } = i,
     R = (c, x, y, a, b) =>
       `<rect class="${c}" x="${x}" y="${h - y - b}" width="${Math.max(0, a)}" height="${Math.max(0, b)}"/>`;
   let s;
@@ -2574,13 +2710,23 @@ function frontSVG(i) {
       R('in', x + 2, T + 2, dw - 4, h - T - 4) +
       /* the handle is on one of its two doors, at the end without hinges */
       (!m === (i.hinge !== 'R')
-        ? R(
-            'dk',
-            m ? 1 : x + dw - 1.6,
-            KN.knobY(KN.knobAt(i, up ? 'bot' : 'top', h), T, h - T, 5, 3) - 2.5,
-            0.6,
-            5,
-          )
+        ? bar({ k: 'door' })
+          ? R(
+              'dk',
+              m ? 1 : x + dw - 1.6,
+              KN.knobY(KN.knobAt(i, up ? 'bot' : 'top', h), T, h - T, 5, 3) - 2.5,
+              0.6,
+              5,
+            )
+          : marks({
+              k: 'door',
+              x,
+              y: T,
+              w: dw,
+              h: h - T,
+              hinge: m ? 'R' : 'L',
+              hp: KN.knobAt(i, up ? 'bot' : 'top', h),
+            })
         : '')
     );
   }
@@ -2625,21 +2771,25 @@ function frontSVG(i) {
         b = f.hinge === 'L' ? f.x + 0.3 : f.x + f.w - 0.3;
       s +=
         `<path class="hg" d="M${a} ${h - f.y - f.h}L${b} ${h - f.y - f.h / 2}L${a} ${h - f.y}"/>` +
-        R(
-          'dk',
-          f.hinge === 'L' ? f.x + f.w - 1.7 : f.x + 1,
-          KN.knobY(f.hp, f.y, f.h, 5, 3) - 2.5,
-          0.7,
-          5,
-        );
+        (bar(f)
+          ? R(
+              'dk',
+              f.hinge === 'L' ? f.x + f.w - 1.7 : f.x + 1,
+              KN.knobY(f.hp, f.y, f.h, 5, 3) - 2.5,
+              0.7,
+              5,
+            )
+          : marks(f));
     } else if (f.k !== 'false' && f.k !== 'blankx')
-      s += R(
-        'dk',
-        f.x + f.w / 2 - 2.5,
-        f.k === 'pull' ? f.y + f.h - 3 : f.y + f.h / 2 - 0.35,
-        5,
-        0.7,
-      );
+      s += bar(f)
+        ? R(
+            'dk',
+            f.x + f.w / 2 - 2.5,
+            f.k === 'pull' ? f.y + f.h - 3 : f.y + f.h / 2 - 0.35,
+            5,
+            0.7,
+          )
+        : marks(f);
   }
   return s;
 }
@@ -3716,9 +3866,15 @@ function ribbonHTML() {
     k = ui.tool?.k,
     any = i || ui.nsel || ui.tsel || ui.wsel,
     mat = (q) =>
-      styles(q)
-        .map((x) => opt(x[0], pair(x[1]), styleOf(q)[0]))
-        .join('');
+      grouped(q)
+        .map(([name, a]) => {
+          const o = a.map((x) => opt(x[0], pair(x[1]), styleOf(q)[0])).join('');
+          return name ? `<optgroup label="${name}">${o}</optgroup>` : o;
+        })
+        .join(''),
+    /* a picture of what is chosen; a click shows all of them */
+    pic = (q) =>
+      `<button class="pk" data-act="choices" data-v="${q}" title="Show all with names" aria-label="Show all with names: ${pair(STYLE_L[q]).toLowerCase()}" ${q === 'hshape' ? '' : `style="background:${swatch(q, styleOf(q))}"`}>${q === 'hshape' ? shapePic(HD.shapeOf(P.style)) : ''}</button>`;
   const own = (q) =>
     P.style[q].startsWith('u:') && MATS.has(P.style[q].slice(2))
       ? tb('photo', 'Edit photo', 'photo', { v: P.style[q] })
@@ -3868,7 +4024,8 @@ function ribbonHTML() {
     surfaces: () =>
       grp(
         'Countertop',
-        usel('Material', 'data-set="style.counter"', mat('counter')) +
+        pic('counter') +
+          usel('Material', 'data-set="style.counter"', mat('counter')) +
           tb('photo', 'From photo', 'photo', { v: 'counter' }) +
           own('counter') +
           `<label class="ui"><span>Edge</span>${edgeSel('data-set="opts.edge"', EDGES[P.opts.edge] ? P.opts.edge : 'eased')}</label>${edgePic(EDGES[P.opts.edge] ? P.opts.edge : 'eased', P.opts.ctT)}<label class="ui"><span>Overhang</span><input data-ctg="ctO" value="${esc(fmt(P.opts.ctO))}"></label><label class="ui"><span>Thickness</span><input data-ctg="ctT" value="${esc(fmt(P.opts.ctT))}"></label>`,
@@ -3898,17 +4055,38 @@ function ribbonHTML() {
       ) +
       grp(
         'Backsplash tile',
-        usel('Tile', 'data-set="style.splash"', mat('splash')) +
+        pic('splash') +
+          usel('Tile', 'data-set="style.splash"', mat('splash')) +
           tileTools('splash') +
           tb('photo', 'From photo', 'photo', { v: 'splash' }) +
           own('splash'),
       ) +
       grp(
         'Flooring',
-        usel('Floor', 'data-set="style.floor"', mat('floor')) +
+        pic('floor') +
+          usel('Floor', 'data-set="style.floor"', mat('floor')) +
           tileTools('floor') +
           tb('photo', 'From photo', 'photo', { v: 'floor' }) +
           own('floor'),
+      ) +
+      grp(
+        'Handles',
+        (P.style.handle === 'none'
+          ? ''
+          : pic('hshape') + usel('Shape', 'data-set="style.hshape"', mat('hshape'))) +
+          pic('handle') +
+          usel('Finish', 'data-set="style.handle"', mat('handle')),
+      ) +
+      grp(
+        'Wall paint',
+        pic('paint') +
+          usel(
+            'Color',
+            'data-set="style.paint"',
+            mat('paint') +
+              (isColor(P.style.paint) ? opt(P.style.paint, 'Custom color', P.style.paint) : ''),
+          ) +
+          `<label class="ui"><span>Any other</span><input type="color" data-set="style.paint" value="${paintOf(P.style.paint)[2]}"></label>`,
       ),
     notes: () =>
       grp(
@@ -4467,14 +4645,10 @@ function renderProps() {
     const R = P.room;
     h = `${bad.size ? `<div class="warn">${L(`${bad.size} parça çakışıyor ya da odaya sığmıyor. Planda kırmızı görünüyorlar.`, `${bad.size} items overlap or do not fit. They are red on the plan.`)}</div>` : ''}${warnProps()}
   <section><h3>${L('Oda', 'Room')}</h3><div class="f">${R.pts ? `<span>Walls</span><div>${freeRoom() ? P.walls.length : solid().filter((f) => !f.wall).length}</div>` : len(L('Genişlik', 'Width'), 'room.w', R.w) + len(L('Derinlik', 'Depth'), 'room.d', R.d)}${len(L('Tavan', 'Ceiling'), 'room.h', R.h)}<span>Cabinet top</span><select data-set="room.top" data-k="num" aria-label="Cabinet top line">${[84, 90, 96].map((v) => opt(v, v + '"', R.top)).join('')}</select></div><p class="mut" style="font-size:12.5px;margin:8px 0 0">${L(`12'6" ya da 34 1/2 gibi yazabilirsin.`, `You can type 12'6" or 34 1/2.`)}</p>${ui.tab === 'room' ? `<div class="row" style="margin-top:12px">${R.pts ? '<button data-act="rectroom" title="Four square walls around the room">Back to a rectangle</button>' : ''}${delRoomBtn()}</div>` : ''}</section>
-  <section><h3>${L('Görünüm', 'Finishes')}</h3><div style="display:grid;gap:11px">${Object.entries(
+  <section><h3>${L('Görünüm', 'Finishes')}</h3><div style="display:grid;gap:11px">${Object.keys(
     STYLE,
   )
-    .map(([k]) => {
-      const o = styles(k),
-        cur = styleOf(k);
-      return `<div><div style="font-size:13px;margin-bottom:5px"><span class="mut">${pair(STYLE_L[k])}:</span> ${esc(pair(cur[1]))}</div>${o[0][2] ? `<div class="sw">${o.map((x) => `<button data-act="style" data-k="${k}" data-v="${x[0]}" class="${x === cur || x[0] === cur[0] ? 'on' : ''}" style="background:${TL.PATTERNS[k]?.[x[0]] ? tilePic(k, x[0]) : x[2]}" title="${esc(pair(x[1]))}" aria-label="${esc(pair(x[1]))}"></button>`).join('')}</div>` : `<select data-set="style.${k}" aria-label="${pair(STYLE_L[k])}">${o.map((x) => opt(x[0], pair(x[1]), cur[0])).join('')}</select>`}</div>${TL.PATTERNS[k] ? tileRows(k) : ''}`;
-    })
+    .map(styleRow)
     .join('')}</div></section>
   <section><h3>${L('Otomatik ekle', 'Add automatically')}</h3><div style="display:grid;gap:8px">${[
     ['counter', L('Tezgâh', 'Countertop')],
@@ -5033,7 +5207,7 @@ function listHTML() {
     p = P.price,
     cat = activeCat();
   return `<div class="page"><div class="row" style="justify-content:space-between;margin-bottom:14px"><h2 style="margin:0;font-size:21px">${L('Fiyat listesi', 'Price list')}</h2><div class="row"><button data-act="csv">${L('Excel için indir (CSV)', 'Download for Excel (CSV)')}</button><button class="pri" data-act="print">${L('Teklifi yazdır / PDF', 'Print quote / PDF')}</button><button class="pri" data-act="slides" title="A presentation with your pictures and drawings">PowerPoint</button></div></div>
- <p style="margin:0 0 12px">Cabinet color: <b>${esc(doorNames(c))}</b>${cat.items.some((i) => i.asm) ? `, <b>${P.opts.asm ? 'assembled' : 'flat pack'}</b>` : ''}</p>
+ <p style="margin:0 0 12px">Cabinet color: <b>${esc(doorNames(c))}</b>${cat.items.some((i) => i.asm) ? `, <b>${P.opts.asm ? 'assembled' : 'flat pack'}</b>` : ''}</p>${finishHTML()}
  ${!hasPrices(cat) ? `<div class="note" style="margin-bottom:14px">No prices loaded yet, so this list shows codes, sizes and quantities only. LineCraft shows prices to partners after login. Paste your price list on the Catalog tab and it fills in here.</div>` : c.missing ? `<div class="warn">${c.missing} items have no price for ${esc(doorNames(c))}. The total is incomplete.</div>` : ''}${c.apps.some((a) => WH.isWoodHood(a) && !a.price) ? '<div class="warn">A wood hood has no price yet, so the total is without it. Select it on the plan and type its price.</div>' : ''}${[...short.values()].map((q) => `<div class="warn">${esc(shortText(q))}</div>`).join('')}
  <div class="sheet">${rowsHTML(c)}</div><div class="two"><div class="sheet"><h3>${L('Müşteri ve firma', 'Customer and company')}</h3><div class="f"><span>${L('Müşteri', 'Customer')}</span><input data-set="customer" value="${esc(P.customer)}"><span>${L('Adres', 'Address')}</span><input data-set="address" value="${esc(P.address)}"><span>${L('Firma adın', 'Your company')}</span><input data-sset="company" value="${esc(S.company)}"><span>${L('Telefonun', 'Your phone')}</span><input data-sset="phone" value="${esc(S.phone)}"><span>Logo</span><div class="logo">${logoHTML()}<button data-act="logo">${logoHTML() ? 'Change' : 'Choose a logo'}</button>${logoHTML() ? '<button class="dan" data-act="unlogo">Remove logo</button>' : ''}</div><span>Text on the quote</span><textarea data-sset="terms" aria-label="Text on the quote" rows="3" maxlength="3000" placeholder="Under the total, for example payment terms">${esc(S.terms)}</textarea></div>
  <h3 style="margin-top:20px">${L('Fiyat ayarları', 'Pricing')}</h3>${cat.items.some((i) => i.asm) ? `<label class="row" style="margin-bottom:10px"><input type="checkbox" data-set="opts.asm" data-k="bool" ${P.opts.asm ? 'checked' : ''}>Order cabinets assembled (adds $25 or $50 each)</label>` : ''}<div class="f">${numf(L('Alış çarpanı', 'Cost multiplier'), 'price.mult', p.mult)}${numf('Style upcharge %', 'price.styleUp', p.styleUp)}${numf(L('Kâr %', 'Markup %'), 'price.markup', p.markup)}${numf('Discount %', 'price.disc', p.disc || 0)}${numf(L('Vergi %', 'Tax %'), 'price.tax', p.tax)}${numf(L('Tezgâh $/sq ft', 'Counter $/sq ft'), 'price.counter', p.counter)}${numf('Backsplash tile $/sq ft', 'price.splash', p.splash || 0)}${numf(L('Teslimat $', 'Delivery $'), 'price.delivery', p.delivery)}${numf(L('Montaj $', 'Installation $'), 'price.install', p.install)}</div>
@@ -5843,7 +6017,7 @@ function buildPrint(pictures = [], part = 'all') {
   const { sel, more } = ui;
   ui.sel = null;
   const list = () =>
-      `${quotePicturesHTML(pictures)}<h2>${L('Ürün listesi', 'Item list')}: ${esc(doorNames(c))}</h2>${rowsHTML(c, true)}<div class="nb" style="margin:14px 0 0 auto;width:300px">${totHTML(c)}</div>${S.terms?.trim() ? `<div class="terms">${esc(S.terms.trim())}</div>` : ''}`,
+      `${quotePicturesHTML(pictures)}<h2>${L('Ürün listesi', 'Item list')}: ${esc(doorNames(c))}</h2>${finishHTML()}${rowsHTML(c, true)}<div class="nb" style="margin:14px 0 0 auto;width:300px">${totHTML(c)}</div>${S.terms?.trim() ? `<div class="terms">${esc(S.terms.trim())}</div>` : ''}`,
     drawings = () =>
       `<div class="${full ? 'nb' : 'pb'}"><h2>${L('Plan', 'Floor plan')}</h2><svg class="dw${full ? ' full' : ''}" viewBox="${v.x} ${v.y} ${v.w} ${v.h}">${planSVG(true)}</svg></div>${walls.map((r) => `<div class="nb"><h2>${wallName(r, F)}${r.plain ? ' wall' : ''}</h2><svg class="dw" viewBox="-22 -20 ${r.len + 34} ${r.h + 46}">${elevSVG(r, true)}</svg></div>`).join('')}`;
   $('#print').innerHTML =
@@ -6961,6 +7135,13 @@ const ACT = {
   style(b) {
     P.style[b.dataset.k] = b.dataset.v;
     commit();
+  },
+  choices(b) {
+    choicesModal(b.dataset.v);
+  },
+  pickstyle(b) {
+    closeModal();
+    ACT.style(b);
   },
   addcost() {
     const q = { id: uid(), text: '', amt: 0, tax: false };

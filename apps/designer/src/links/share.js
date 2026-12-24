@@ -12,7 +12,9 @@ const ITEM =
   );
 const WALL = 'id ax ay bx by t h cap'.split(' ');
 const ROOM = 'w d h top pts free'.split(' ');
-const STYLE = 'door color counter handle floor paint splash tile grout ftile fgrout'.split(' ');
+const STYLE = 'door color counter handle hshape floor paint splash tile grout ftile fgrout'.split(
+  ' ',
+);
 const OPTS = 'counter toe crown ctO ctT edge outside ceil'.split(' ');
 const MAT = 'id kind src w ratio lay grout'.split(' ');
 
