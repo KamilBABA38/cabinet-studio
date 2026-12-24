@@ -5,7 +5,14 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  globalIgnores(['**/dist/', 'coverage/', 'playwright-report/', 'test-results/']),
+  globalIgnores([
+    '**/dist/',
+    'coverage/',
+    'playwright-report/',
+    'test-results/',
+    // Other checkouts of this repository, which run their own checks.
+    '.claude/worktrees/',
+  ]),
   js.configs.recommended,
   {
     files: ['**/*.{ts,tsx}'],
