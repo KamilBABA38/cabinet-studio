@@ -365,6 +365,7 @@ function codeFinder(cat) {
 }
 /* v5: rooms of any shape (room.pts), inner walls, notes, countertop sizes */
 function migrate(p) {
+  M.renew(p.items);
   if (p.v === 5) return p;
   p = migrate4(p);
   p.v = 5;

@@ -1,7 +1,7 @@
 /* What a customer's 3D link contains: the shapes and colours of the kitchen and nothing else. Every
    field is named here, so a new field of a project stays at home until somebody adds it. Never add
    prices, names, addresses, notes or cabinet codes. Pure and unit-tested. */
-import { isMold } from '../moldings.js';
+import { isMold, renew } from '../moldings.js';
 import { isPicture } from '../materials.js';
 
 export const FORMAT = 1;
@@ -56,6 +56,7 @@ export function readShared(o) {
   if (!list(o.items) || !list(o.walls) || !list(o.mats)) return null;
   if (!fine(o.room, ['w', 'd', 'h']) || !o.items.every((i) => fine(i, size))) return null;
   if (!o.walls.every((w) => fine(w, ['ax', 'ay', 'bx', 'by', 't']))) return null;
+  renew(o.items);
   return {
     ...pick(o, ['room', 'walls', 'items', 'style', 'opts']),
     /* pictures come with the kitchen and never from another address */

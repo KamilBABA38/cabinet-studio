@@ -12,12 +12,16 @@ import { cosd, degrees, sameRot, sind, toWorld } from './geometry.js';
 
 /* How far a toe kick stands back from the front of a cabinet */
 const TOE = 3.5;
+/* A light rail lies flat: its thick front edge, LIP deep, stands in front of the frame and reaches up to
+   the doors, which end REVEAL above the bottom of the cabinet */
+const LIP = 0.66,
+  REVEAL = 0.125;
 /* slot: where it goes. at: how far its back is in front of the cabinet front. */
 export const MOLDS = {
   /* a crown leans: a board of 3-3/4" takes 2-3/4" of height, and one of 4-3/4" takes 3-5/8" */
   CM: { slot: 'crown', h: 2.75, d: 2.5, at: 0 },
   CM4R: { slot: 'crown', h: 3.625, d: 3, at: 0 },
-  LRM8: { slot: 'rail', h: 2, d: 0.8125, at: -0.8125 },
+  LRM8: { slot: 'rail', h: 0.8125, d: 2, at: LIP - 2 },
   TK8: { slot: 'toe', h: 4.5, d: 0.25, at: -TOE },
   FBM8: { slot: 'base', h: 4.5, d: 0.75, at: 0 },
   QR8: { slot: 'round', h: 0.75, d: 0.75, at: 0.25 - TOE },
@@ -28,7 +32,12 @@ export const MOLDS = {
 };
 export const isMold = (i) => i.type === 'molding';
 /* Stock length to order: around an exposed corner it is one more piece on each side */
-export const moldLength = (i) => (MOLDS[i.code]?.up ? i.h : i.w + (i.rl || 0) + (i.rr || 0));
+export function moldLength(i) {
+  const m = MOLDS[i.code],
+    /* the back of a light rail is under the cabinet, so it is shorter than what it goes around */
+    in2 = m?.slot === 'rail' ? -2 * m.at : 0;
+  return m?.up ? i.h : i.w + (i.rl ? i.rl + in2 : 0) + (i.rr ? i.rr + in2 : 0);
+}
 /* 8 ft pieces for a length in feet, with 10% for cuts */
 export const pieces = (feet) => Math.ceil((feet * 1.1) / 8);
 
@@ -126,14 +135,26 @@ function returnLength(r, end, blocked) {
 export function alongRun(code, r, { ceiling = 96, blocked = () => true } = {}) {
   const m = MOLDS[code],
     tan = (t) => Math.tan((t * Math.PI) / 360),
-    /* inside corners make a line further out shorter, and one further back longer */
-    s0 = m.at * tan(r.tl),
-    s1 = r.len - m.at * tan(r.tr),
+    turns = m.slot === 'crown' || m.slot === 'rail' || m.slot === 'base',
+    around = (end) => {
+      const n = turns && !r['j' + end] ? returnLength(r, end, blocked) + Math.min(0, m.at) : 0;
+      return n > 1 ? n : 0;
+    },
+    rl = around('l'),
+    rr = around('r'),
+    /* inside corners make a line further out shorter, and one further back longer; around the end of the
+       cabinets it is the other way round */
+    s0 = m.at * (rl ? -1 : tan(r.tl)),
+    s1 = r.len - m.at * (rr ? -1 : tan(r.tr)),
     s = (s0 + s1) / 2,
     o = m.at + m.d / 2,
     u = [cosd(r.rot), sind(r.rot)],
-    turns = m.slot === 'crown' || m.slot === 'rail' || m.slot === 'base',
-    z = m.slot === 'crown' ? Math.min(r.z, ceiling - m.h) : m.slot === 'rail' ? r.z - m.h : 0;
+    z =
+      m.slot === 'crown'
+        ? Math.min(r.z, ceiling - m.h)
+        : m.slot === 'rail'
+          ? r.z + REVEAL - m.h
+          : 0;
   return {
     w: s1 - s0,
     h: m.h,
@@ -144,10 +165,34 @@ export function alongRun(code, r, { ceiling = 96, blocked = () => true } = {}) {
     rot: r.rot,
     tl: r.tl,
     tr: r.tr,
-    rl: turns && !r.jl ? returnLength(r, 'l', blocked) : 0,
-    rr: turns && !r.jr ? returnLength(r, 'r', blocked) : 0,
+    rl,
+    rr,
     on: r.keys,
   };
+}
+/* The sizes that moldings had before they were measured from the catalog; the light rail stood upright */
+const OLD = { CM: [3.75, 2.5], CM4R: [4.75, 3.25], LRM8: [2, 0.8125] };
+/* Gives the moldings of an older design their real sizes, in the same place */
+export function renew(items) {
+  for (const i of items || []) {
+    const m = isMold(i) && MOLDS[i.code];
+    if (!m || i.h !== OLD[i.code]?.[0] || i.d !== OLD[i.code][1]) continue;
+    if (m.slot === 'rail') {
+      const back = m.at + i.d,
+        out = back + (m.d - i.d) / 2,
+        end = (r, t) => (r > 1 - m.at ? -m.at : back * Math.tan(((t || 0) * Math.PI) / 360)),
+        l = end(i.rl, i.tl),
+        r = end(i.rr, i.tr),
+        s = (l - r) / 2;
+      i.w -= l + r;
+      i.x += cosd(i.rot) * s - sind(i.rot) * out;
+      i.y += sind(i.rot) * s + cosd(i.rot) * out;
+      i.z += i.h + REVEAL - m.h;
+      for (const k of ['rl', 'rr']) if (i[k]) i[k] = i[k] > 1 - m.at ? i[k] + m.at : 0;
+    }
+    i.h = m.h;
+    i.d = m.d;
+  }
 }
 /* The shortest molding that dragging can make */
 const LEAST = 3;
@@ -466,17 +511,18 @@ const FACE = {
     [4.6, 0.002],
     [4.75, 0.135],
   ]),
-  /* a band with a small step under it, and a thinner back part that goes up to the cabinet */
+  /* a front edge with a small step, then a lower part that goes under the frame of the cabinet */
   LRM8: [
-    [0.655, 0],
-    [0.655, 0.19],
-    [0.69, 0.195],
-    ...bend([0.69, 0.195], [0.78, 0.23], 4, false),
-    ...bend([0.78, 0.23], [0.8125, 0.3], 4, false),
-    [0.8125, 0.645],
-    [0.7975, 0.66],
-    [0.58, 0.66],
-    [0.58, 2],
+    [2, 0],
+    [2, 0.655],
+    [1.81, 0.655],
+    [1.805, 0.69],
+    ...bend([1.805, 0.69], [1.77, 0.78], 4, true),
+    ...bend([1.77, 0.78], [1.7, 0.8125], 4, true),
+    [1.355, 0.8125],
+    [1.34, 0.7975],
+    [1.34, 0.577],
+    [0, 0.577],
   ],
   /* a flat board; above it a hollow, a round and a thin edge on top */
   FBM8: [
@@ -502,9 +548,11 @@ export function profile(code, h, d) {
   if (face) {
     const x = d / Math.max(...face.map((q) => q[0])),
       y = h / Math.max(...face.map((q) => q[1]));
-    return [[0, 0], ...face.map((q) => [q[0] * x, q[1] * y]), [0, h]].filter(
-      (q, k, l) => !k || Math.hypot(q[0] - l[k - 1][0], q[1] - l[k - 1][1]) > 1e-6,
-    );
+    return [
+      [0, 0],
+      ...face.map((q) => [q[0] * x, q[1] * y]),
+      ...(face.at(-1)[0] ? [[0, h]] : []),
+    ].filter((q, k, l) => !k || Math.hypot(q[0] - l[k - 1][0], q[1] - l[k - 1][1]) > 1e-6);
   }
   const e = Math.min(0.04, d / 4);
   return [

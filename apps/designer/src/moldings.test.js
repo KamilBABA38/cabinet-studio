@@ -21,6 +21,7 @@ import {
   sameSpot,
   sweep,
   pullTall,
+  renew,
   standing,
   tallTo,
   uprightAt,
@@ -339,6 +340,34 @@ describe('moldings along cabinets', () => {
       expect(Math.max(...p.map((q) => q[0]))).toBeCloseTo(m.d, 9);
       expect(Math.max(...p.map((q) => q[1]))).toBeCloseTo(w, 9);
     }
+  });
+  it('lay the light rail flat under the frame, with its edge in front of it', () => {
+    const [r] = moldingRuns(edges([cab({ z: 24, h: 30 })])),
+      at = alongRun('LRM8', r, { blocked: () => false }),
+      wide = Math.hypot(r.b[0] - r.a[0], r.b[1] - r.a[1]);
+    expect([at.h, at.d]).toEqual([0.8125, 2]);
+    /* it hangs 11/16" down, stands out 0.66" on all three sides, and ends at the wall */
+    expect(at.z).toBeCloseTo(54 - 0.6875, 9);
+    expect(at.y + at.d / 2 - r.a[1]).toBeCloseTo(0.66, 9);
+    expect(sweep(at, 2).map((q) => q[0])[0]).toBeCloseTo(-wide / 2 - 0.66, 9);
+    expect(at.y + sweep(at, 2)[0][1]).toBeCloseTo(r.a[1] - r.dl, 9);
+    expect(moldLength({ code: 'LRM8', ...at })).toBeCloseTo(wide + 2 * r.dl, 9);
+  });
+  it('get their real sizes in an older design', () => {
+    const [r] = moldingRuns(edges([cab({ z: 24, h: 30 })])),
+      now = { type: 'molding', code: 'LRM8', ...alongRun('LRM8', r, { blocked: () => false }) },
+      old = { ...now, w: r.len, h: 2, d: 0.8125, x: (r.a[0] + r.b[0]) / 2, y: r.a[1] - 0.40625 };
+    Object.assign(old, { z: 52, rl: r.dl, rr: r.dr });
+    const crown = { type: 'molding', code: 'CM', h: 3.75, d: 2.5, z: 84 },
+      own = { type: 'molding', code: 'CM', h: 5, d: 2.5 };
+    renew([old, crown, own]);
+    for (const k of ['w', 'h', 'd', 'x', 'y', 'z', 'rl', 'rr'])
+      expect(old[k]).toBeCloseTo(now[k], 9);
+    expect(crown).toMatchObject({ h: MOLDS.CM.h, d: MOLDS.CM.d, z: 84 });
+    expect(own.h).toBe(5);
+    const again = structuredClone(old);
+    renew([again]);
+    expect(again).toEqual(old);
   });
   it('have crowns that are the leaning boards of the catalog', () => {
     for (const [code, wide] of [
