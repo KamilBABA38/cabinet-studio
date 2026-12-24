@@ -27,9 +27,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
 
+  # Runners have no graphics card, so the 3D tests are slow there. Three of them share the tests.
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      # one failure must not hide the others
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -39,11 +45,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm e2e
+      - run: pnpm e2e --shard=${{ matrix.part }}/3
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.part }}
           path: playwright-report/
 
   # Every push to main that passes the checks becomes a release with the next version number.
