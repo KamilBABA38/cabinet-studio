@@ -1412,7 +1412,7 @@ for (const engine of ['the engine of this computer', 'no WebGPU']) {
     await page.getByRole('button', { name: 'Render', exact: true }).click();
     await expect(page.locator('#pts')).toContainText('Done', { timeout: PHOTO_TIME });
     const download = page.waitForEvent('download');
-    await page.getByRole('button', { name: 'Save image' }).click();
+    await page.locator('#modal').getByRole('button', { name: 'Download picture' }).click();
     const file = await download;
     expect(file.suggestedFilename()).toBe('Sample kitchen-render.png');
     const photo = await look(page, await readFile(await file.path()));
@@ -1427,6 +1427,134 @@ for (const engine of ['the engine of this computer', 'no WebGPU']) {
     expect(await page.locator('#main').innerText()).toBe(prices);
   });
 }
+
+/** How many points of a picture are pink, a colour that no kitchen has by itself. */
+async function pink(page: Page, png: Buffer) {
+  return page.evaluate(
+    async (src) => {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      const canvas = document.createElement('canvas');
+      [canvas.width, canvas.height] = [img.width, img.height];
+      const g = canvas.getContext('2d');
+      if (!g) throw new Error('no canvas');
+      g.drawImage(img, 0, 0);
+      const d = g.getImageData(0, 0, img.width, img.height).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const [r = 0, green = 0, b = 0] = d.subarray(i, i + 3);
+        if (Math.min(r, b) > green + 70) n += 1;
+      }
+      return n;
+    },
+    `data:image/png;base64,${png.toString('base64')}`,
+  );
+}
+
+test('a picture of the user stands outside the window, also from a file', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(PHOTO_TIME * 1.5);
+  await smallPhotos(page, 'mine');
+  await page.reload();
+  await newProject(page);
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await page.getByRole('button', { name: 'Add window' }).click();
+  await clickPlan(page, 50, 1);
+  await placeAt(page, 'B24', 100, 5);
+  await page.keyboard.press('Escape');
+  await clickPlan(page, 50, -2);
+  const picture = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = [600, 400];
+    const g = canvas.getContext('2d');
+    if (!g) throw new Error('no canvas');
+    g.fillStyle = '#e020e0';
+    g.fillRect(0, 0, 600, 400);
+    return canvas.toDataURL('image/png').split(',')[1] ?? '';
+  });
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Choose picture' }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: 'my garden.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(picture, 'base64'),
+  });
+  const preview = page.getByRole('img', { name: 'my garden' });
+  await expect(preview).toBeVisible();
+  const chosen = () =>
+    page.evaluate(() => {
+      const all = JSON.parse(localStorage.getItem('kd.projects') ?? '{}') as Record<
+        string,
+        { opts: { outside?: object }; items: { type: string; out?: object }[] }
+      >;
+      const project = all[JSON.parse(localStorage.getItem('kd.last') ?? '""') as string];
+      return {
+        all: project?.opts.outside,
+        one: project?.items.find(({ type }) => type === 'window')?.out,
+      };
+    });
+  const first = { pic: expect.stringMatching(/^u:\w+$/) as unknown, x: 0, y: 0, k: 1 };
+  expect(await chosen()).toEqual({ all: first });
+
+  // It can be moved, belong to this window alone, and all of that can be undone.
+  await page.getByLabel('Picture: size').fill('1.5');
+  await expect.poll(chosen).toEqual({ all: { ...first, k: 1.5 } });
+  await page.getByLabel('Use picture for').selectOption('one');
+  await expect.poll(chosen).toEqual({ all: { ...first, k: 1.5 }, one: { ...first, k: 1.5 } });
+  await page.keyboard.press('Control+z');
+  await expect.poll(chosen).toEqual({ all: { ...first, k: 1.5 } });
+
+  await page.getByRole('tab', { name: 'Home' }).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save file' }).click();
+  const file = await (await download).path();
+  const saved = JSON.parse(await readFile(file, 'utf8')) as {
+    materials: { name: string }[];
+    project: object;
+  };
+  expect(saved.materials.map((m) => m.name)).toEqual(['my garden']);
+  expect(JSON.stringify(saved.project)).not.toContain('data:image');
+
+  const inside = async (where: Page) => {
+    await openView(where, '3D');
+    await expect(where.locator('#gl canvas')).toBeVisible();
+    await where.getByRole('button', { name: 'Inside' }).click();
+  };
+  const seen = async (where: Page) => pink(where, await where.locator('#gl canvas').screenshot());
+  await inside(page);
+  await expect.poll(() => seen(page)).toBeGreaterThan(200);
+  await page.getByRole('button', { name: 'Render', exact: true }).click();
+  await expect(page.locator('#pts')).toContainText('Done', { timeout: PHOTO_TIME });
+  const photo = page.waitForEvent('download');
+  await page.locator('#modal').getByRole('button', { name: 'Download picture' }).click();
+  expect(await pink(page, await readFile(await (await photo).path()))).toBeGreaterThan(50);
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+
+  await openView(page, 'Plan');
+  await clickPlan(page, 50, -2);
+  await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(preview).toHaveCount(0);
+  expect(await chosen()).toEqual({});
+  await inside(page);
+  await expect.poll(() => seen(page)).toBe(0);
+
+  // Another computer, which does not have the picture yet.
+  const other = await browser.newContext();
+  const there = await other.newPage();
+  await servePhotos(there);
+  await there.goto(page.url());
+  const open = there.waitForEvent('filechooser');
+  await there.getByRole('button', { name: 'Open file' }).click();
+  await (await open).setFiles(file);
+  await inside(there);
+  await expect.poll(() => seen(there)).toBeGreaterThan(200);
+  await other.close();
+});
 
 test('a photo can be stopped and started again', async ({ page }) => {
   test.setTimeout(PHOTO_TIME * 1.2);

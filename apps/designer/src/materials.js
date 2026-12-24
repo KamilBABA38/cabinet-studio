@@ -2,7 +2,8 @@
    They are shared by all projects and kept in IndexedDB, because photos are too large for
    localStorage. A project refers to one as 'u:<id>', and a saved project file carries its photos.
 
-   { id, name, kind: 'counter' | 'splash' | 'floor', src: JPEG data URL, thumb, ratio: height / width,
+   { id, name, kind: 'counter' | 'splash' | 'floor', or 'view' for a picture
+     outside the windows (outside.js), src: JPEG data URL, thumb, ratio: height / width,
      w: inches the photo covers from left to right,
      lay: 'sheet' (a surface) | 'grid' | 'brick' (the photo shows one tile), grout: colour } */
 
@@ -35,7 +36,7 @@ export const isMaterial = (m) =>
   !!m &&
   typeof m.id === 'string' &&
   /^\w{1,40}$/.test(m.id) &&
-  ['counter', 'splash', 'floor'].includes(m.kind) &&
+  ['counter', 'splash', 'floor', 'view'].includes(m.kind) &&
   isPicture(m.src) &&
   isPicture(m.thumb) &&
   m.w > 0 &&

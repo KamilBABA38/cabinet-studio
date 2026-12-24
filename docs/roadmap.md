@@ -50,6 +50,7 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 
 - [x] Overhang and thickness, separate pieces of any size, material per cabinet or piece
 - [x] Countertop, tile and floor from the user's own photo
+- [x] The user's own picture outside the windows, in 3D, photos and the quote
 - [x] Click a countertop and drag its sides, or type its size
 - [x] Crown, light rail, toe kick, base and other moldings placed in the design, edited per run
 - [x] Trays, trash bins and glass racks placed in cabinets

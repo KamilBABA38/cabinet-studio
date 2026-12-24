@@ -1110,6 +1110,19 @@ th.num {
   border-radius: 8px;
   background: #dfe5e8;
 }
+.outv {
+  position: relative;
+  max-height: 190px;
+  max-width: 100%;
+  margin: 0 auto 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.outv img {
+  position: absolute;
+  max-width: none;
+}
 .ph {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 290px;

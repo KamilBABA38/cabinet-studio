@@ -46,6 +46,17 @@ Blender or another program beside the app (hundreds of megabytes).
   earlier engine. Texture pictures are kept in normal memory (`willReadFrequently`), because the
   browser empties the others when that happens, and stone and doors would turn black.
 
+## The user's own picture outside the window
+
+- `outside.js` has the choice (`P.opts.outside` for all windows, `item.out` for one) and the fit; both are
+  optional, so `v` stays 5. The picture is kept like the user's countertop photos, as a material of the
+  kind `view`, so project files and backups carry it. One that no project uses is deleted at the start.
+- The picture stands 60 inches behind the wall. This is nearer than a real garden, on purpose: from an
+  angle, a picture further away would show mostly its edge. Beyond its edges it goes on mirrored.
+- The windows of a wall that share a picture look at the same one, as at one garden.
+- **It does not light the room.** Daylight stays the same with every picture, so cabinet colours stay
+  true. In evening light the picture is dark.
+
 ## Measured
 
 On 2026-12-23, Windows 11 Pro, Intel Core i7-9700K, 16 GB RAM, NVIDIA RTX 2070 SUPER 8 GB (driver

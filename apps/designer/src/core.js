@@ -7,6 +7,7 @@ import { box, ext, sameRot, toWorld } from './geometry.js';
 import * as D from './doorstyles.js';
 import { LC_DATE, LC_REV, lineCraftItems } from './linecraft.js';
 import * as M from './moldings.js';
+import * as O from './outside.js';
 import { accessoryText, orderList } from './orderlist.js';
 import {
   dropUnused,
@@ -2988,13 +2989,20 @@ async function quoteRenders() {
     : null;
 }
 /* Pictures that no project uses any more. Undo can still bring back those of this session. */
-const tidyPictures = () =>
-  dropUnused([
-    JSON.stringify(store.get('projects', {})),
-    JSON.stringify(P),
-    ...undoS,
-    ...redoS,
-  ]).catch(() => {});
+const inUse = () => [
+  JSON.stringify(store.get('projects', {})),
+  JSON.stringify(P),
+  ...undoS,
+  ...redoS,
+];
+const tidyPictures = () => dropUnused(inUse()).catch(() => {});
+/* The same for pictures outside a window. Countertops, tiles and floors stay for other projects. */
+const tidyOutside = () => {
+  const texts = inUse();
+  for (const m of [...MATS.values()])
+    if (m.kind === 'view' && !texts.some((t) => t.includes(`"u:${m.id}"`)))
+      removeMaterial(m.id).catch(() => {});
+};
 function drawPlan() {
   const s = $('#svg[data-k=plan]');
   if (!s) return;
@@ -3116,7 +3124,7 @@ function renderProps() {
   ${isCab(i) ? `<span>Door style</span>${doorSel(i, 'Same as kitchen')}` : ''}
   ${OPEN.has(i.type) || i.type === 'top' ? '' : `<span>${L('Özel fiyat $', 'Price override $')}</span><input data-iset="price" data-k="price" inputmode="decimal" placeholder="${isCab(i) ? L('katalogdan', 'from catalog') : '0'}" value="${i.price ?? ''}">`}
   ${isCab(i) ? `<span>${L('Not', 'Note')}</span><input data-iset="note" value="${esc(i.note)}">` : ''}</div>${doorRow(i)}
-  <div class="row" style="margin-top:14px"><button data-act="rot">${L('Döndür', 'Rotate')}</button><button data-act="dup">${L('Çoğalt', 'Duplicate')}</button><button class="dan" data-act="del">${L('Sil', 'Delete')}</button></div>${touchBtn(i)}</section>${accProps(i)}${topProps(i)}`;
+  <div class="row" style="margin-top:14px"><button data-act="rot">${L('Döndür', 'Rotate')}</button><button data-act="dup">${L('Çoğalt', 'Duplicate')}</button><button class="dan" data-act="del">${L('Sil', 'Delete')}</button></div>${touchBtn(i)}</section>${viewProps(i, on, F)}${accProps(i)}${topProps(i)}`;
   } else if (!h) {
     const R = P.room;
     h = `${bad.size ? `<div class="warn">${L(`${bad.size} parça çakışıyor ya da odaya sığmıyor. Planda kırmızı görünüyorlar.`, `${bad.size} items overlap or do not fit. They are red on the plan.`)}</div>` : ''}${warnProps()}
@@ -3195,6 +3203,77 @@ function moldProps(i) {
   }</p><div class="row" style="margin-top:14px"><button data-act="rot">Rotate</button><button data-act="dup">Duplicate</button><button class="dan" data-act="del">Delete</button></div></section>`;
 }
 /* What is inside or under the selected cabinet */
+/* The user's own picture outside the selected window */
+function viewProps(i, f, F) {
+  if (i.type !== 'window' || !f || f.wall) return '';
+  const set = O.outsideOf(i, P.opts),
+    m = set && MATS.get(set.pic.slice(2)),
+    title = '<h3>Picture outside the window</h3>';
+  if (!m)
+    return `<section>${title}<p class="mut" style="font-size:13px;margin:0 0 8px">${set ? 'The picture is not on this computer. Choose it again.' : 'Show your own photo outside, such as the garden or the street.'}</p><button data-act="outpick">Choose picture</button></section>`;
+  const ops = opensOn(f, F).map((q) => {
+      const { s0, s1 } = G.span(q, f);
+      return { i: q, a: s0, b: s1, y0: q.z, y1: q.z + q.h };
+    }),
+    o = ops.find((q) => q.i === i),
+    r = O.preview(O.standing(o, ops, P.opts, m.ratio), o),
+    /* the picture and its mirror images around it */
+    img = [-1, 0, 1].flatMap((x) =>
+      [-1, 0, 1].map(
+        (y) =>
+          `<img src="${m.src}" alt="${x || y ? '' : esc(m.name)}" draggable="false" style="left:${r.left + x * r.w}%;top:${r.top + y * r.h}%;width:${r.w}%;height:${r.h}%;transform:scale(${x ? -1 : 1},${y ? -1 : 1})">`,
+      ),
+    ),
+    bar = (k, label, lo, hi) =>
+      `<span>${label}</span><input type="range" data-out="${k}" aria-label="Picture: ${label.toLowerCase()}" min="${lo}" max="${hi}" step="0.05" value="${set[k]}">`;
+  return `<section>${title}<div class="outv" style="aspect-ratio:${i.w}/${i.h}">${img.join('')}</div><div class="f"><span>Use for</span><select data-out="for" aria-label="Use picture for">${opt('all', 'All windows', i.out ? 'one' : 'all')}${opt('one', 'Only this window', i.out ? 'one' : 'all')}</select>${bar('k', 'Size', 0.5, 3)}${bar('x', 'Left, right', -0.5, 0.5)}${bar('y', 'Down, up', -0.5, 0.5)}</div><div class="row" style="margin-top:10px"><button data-act="outpick">Replace</button><button class="dan" data-act="outdel">Remove</button></div></section>`;
+}
+function setOutside(i, v) {
+  if (i.out) i.out = v;
+  else P.opts.outside = v;
+}
+function outChange(k, t) {
+  const i = sel(),
+    set = i && O.outsideOf(i, P.opts);
+  if (!set) return;
+  if (k !== 'for') setOutside(i, { ...set, [k]: +t.value });
+  else if (t.value === 'one') i.out = { ...set };
+  else {
+    P.opts.outside = i.out;
+    delete i.out;
+  }
+  commit();
+}
+async function useOutside(file, { id }) {
+  const project = P.id;
+  let m;
+  try {
+    const url = URL.createObjectURL(file),
+      img = await loadImage(url).finally(() => URL.revokeObjectURL(url));
+    if (!img.naturalWidth) throw new Error('empty');
+    m = {
+      id: uid(),
+      kind: 'view',
+      name: file.name.replace(/\.\w+$/, '').slice(0, 40) || 'My picture',
+      w: 1,
+      ...cutPhoto(img, { x: 0, y: 0, w: 1, h: 1 }, 2048),
+    };
+  } catch {
+    toast('This picture could not be read.');
+    return;
+  }
+  try {
+    await saveMaterial(m);
+  } catch {
+    toast('The picture could not be saved on this computer.');
+    return;
+  }
+  /* the window or the project may have changed meanwhile */
+  const i = P.id === project && P.items.find((q) => q.id === id);
+  if (!i) return;
+  setOutside(i, { pic: 'u:' + m.id, x: 0, y: 0, k: 1 });
+  commit();
+}
 function accProps(i) {
   if (!isCab(i)) return '';
   const fit = activeCat().items.filter((c) => c.type === 'accessory' && M.holds(i, c.code)),
@@ -3646,7 +3725,7 @@ function readProject(o) {
   if (!p.renders?.length) delete p.renders;
   if (p.costs) p.costs = readCosts(p.costs, uid);
   if (!p.costs?.length) delete p.costs;
-  return p;
+  return O.cleanOutside(p);
 }
 /* What comes with projects from a file. Returns false when there is no room for the pictures. */
 async function takeParts(catalogs, materials, renders) {
@@ -3806,7 +3885,7 @@ function photoModal() {
   );
 }
 function usedMaterials() {
-  const s = JSON.stringify([P.style, P.items.map((i) => i.cmat)]);
+  const s = JSON.stringify([P.style, P.opts.outside, P.items.map((i) => [i.cmat, i.out])]);
   return [...MATS.values()].filter((m) => s.includes(`"u:${m.id}"`));
 }
 const logoHTML = () => (isPicture(S.logo) ? `<img src="${S.logo}" alt="Logo">` : '');
@@ -4656,6 +4735,20 @@ const ACT = {
       photoModal();
     });
   },
+  outpick() {
+    const w = sel(),
+      i = document.createElement('input');
+    i.type = 'file';
+    i.accept = 'image/jpeg,image/png,image/webp';
+    i.onchange = () => i.files[0] && useOutside(i.files[0], w);
+    i.click();
+  },
+  outdel() {
+    const i = sel();
+    if (i.out) delete i.out;
+    else delete P.opts.outside;
+    commit();
+  },
   phpick: pickImage,
   phall() {
     ph.crop = { x: 0, y: 0, w: 1, h: 1 };
@@ -5034,6 +5127,7 @@ const ACT = {
       delete a[p.id];
       store.set('projects', a);
       tidyPictures();
+      tidyOutside();
       projectsModal();
     }
   },
@@ -5341,6 +5435,10 @@ document.addEventListener('change', (e) => {
     }
     commit();
     renderProps();
+    return;
+  }
+  if (d.out) {
+    outChange(d.out, t);
     return;
   }
   if (d.door != null) {
@@ -6154,6 +6252,7 @@ render();
 tidyPictures();
 loadMaterials()
   .then(() => {
+    tidyOutside();
     if (!MATS.size) return;
     K.matRev++;
     render();

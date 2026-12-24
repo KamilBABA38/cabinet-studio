@@ -3,6 +3,7 @@ import * as SPL from './backsplash.js';
 import { K } from './core.js';
 import * as GEO from './geometry.js';
 import { loadImage, pattern, repeat } from './materials.js';
+import * as OUT from './outside.js';
 import * as MOL from './moldings.js';
 import { fbm, noise } from './noise.js';
 import { cameraOf, pictureFov } from './views.js';
@@ -458,6 +459,37 @@ function THREEv() {
       return t;
     });
     return M({ map, roughness: rough }, repeat(m));
+  }
+  /* The user's picture outside a window. It is as bright as it is, whatever the light in the room. */
+  function viewMat(pic) {
+    const v = pic && K.MATS.get(pic.slice(2));
+    if (v?.kind !== 'view') return null;
+    return memo('view' + v.id, () => {
+      const t = cv(8, 8, (g, w, h) => {
+          g.fillStyle = '#dfe9ee';
+          g.fillRect(0, 0, w, h);
+        }),
+        m = new T.MeshBasicMaterial({ map: t, toneMapped: false }),
+        p = loadImage(v.src)
+          .then((img) => {
+            /* kept in normal memory, so that it survives a lost graphics card */
+            const c = document.createElement('canvas');
+            c.width = img.naturalWidth;
+            c.height = img.naturalHeight;
+            c.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0);
+            t.dispose();
+            t.image = c;
+            t.needsUpdate = true;
+            if (root) draw();
+          })
+          .catch(() => {})
+          .finally(() => pend.delete(p));
+      t.wrapS = t.wrapT = T.MirroredRepeatWrapping;
+      m.userData.photo = { view: OUT.DEPTH };
+      m.userData.ratio = v.ratio;
+      pend.add(p);
+      return m;
+    });
   }
   /* countertop material of one cabinet, when it differs from the rest of the kitchen */
   function cntOf(i) {
@@ -1477,6 +1509,42 @@ function THREEv() {
       );
     });
   }
+  /* The picture outside, on a pane at the back of the opening. For the 3D view and the older photo
+     engine aim() moves it for the camera; the newer engine does so itself for every ray. */
+  function view(g, f, o, ops) {
+    const m = viewMat(OUT.outsideOf(o.i, K.P.opts)?.pic);
+    if (!m) return;
+    const q = new T.Mesh(new T.PlaneGeometry(o.b - o.a, o.y1 - o.y0), m);
+    q.position.set(o.u, (o.y0 + o.y1) / 2, Math.min(0.05 - f.t, -4.35));
+    q.userData.view = {
+      f,
+      o,
+      r: OUT.standing(o, ops, K.P.opts, m.userData.ratio),
+    };
+    g.add(q);
+    look(q);
+    if (!fine) panes.push(q);
+  }
+  function look(q, c) {
+    const { f, o, r } = q.userData.view,
+      uv = q.geometry.attributes.uv,
+      p = c?.position,
+      eye = p && {
+        s: GEO.along(f, p.x, p.z) - f.len / 2,
+        z: p.y,
+        d: GEO.off(f, p.x, p.z) - q.position.z,
+      };
+    [
+      [o.a, o.y1],
+      [o.b, o.y1],
+      [o.a, o.y0],
+      [o.b, o.y0],
+    ].forEach(([s, z], n) => uv.setXY(n, ...OUT.seen(r, s, z, eye)));
+    uv.needsUpdate = true;
+  }
+  const aim = (c) => {
+    for (const q of panes) look(q, c);
+  };
   const onFace = (f, x, y) => {
     const s = GEO.along(f, x, y);
     return s > 0 && s < f.len;
@@ -1555,6 +1623,7 @@ function THREEv() {
       bx(g, m, k, h + k, 0.8, o.a - k / 2, yc + k / 2, 0.4);
       bx(g, m, k, h + k, 0.8, o.b + k / 2, yc + k / 2, 0.4);
       bx(g, m, w, k, 0.8, o.u, o.y1 + k / 2, 0.4);
+      if (o.i.type === 'window' && body && !f.wall) view(g, f, o, ops);
       if (o.i.type === 'opening') {
         /* lining of the opening */
         if (body)
@@ -1749,7 +1818,9 @@ function THREEv() {
   let floors = [];
   /* the backsplash, and the outlines of 4" strips in the room */
   let splash = [],
-    strips = [];
+    strips = [],
+    /* pictures outside the windows of the 3D view */
+    panes = [];
   const bounds = () => {
     const R = K.P.room,
       X = [0, R.w, ...floors.flat().map((q) => q.x)],
@@ -1789,6 +1860,7 @@ function THREEv() {
   /* Walls, floor, ceiling and everything in the plan, into `root` */
   function assemble() {
     walls = [];
+    if (!fine) panes = [];
     seed = 9;
     const R = K.P.room;
     F = K.faces().filter((f) => !f.open);
@@ -1887,6 +1959,7 @@ function THREEv() {
       const { n, c, inner } = w.userData;
       w.visible = inner || within || (p.x - c[0]) * n[0] + (p.z - c[1]) * n[1] > -0.5;
     }
+    aim(c0);
     ceil.visible = p.y < R.h && (R.pts ? within : walls.every((w) => w.visible));
   }
   function draw() {
@@ -2293,7 +2366,7 @@ function THREEv() {
     root.updateMatrixWorld();
     c.updateMatrixWorld();
     root.traverse((o) => {
-      if (o.isMesh && o.material !== mats.gls) ms.push(o);
+      if (o.isMesh && o.material !== mats.gls && !o.userData.view) ms.push(o);
     });
     const rc = new T.Raycaster(),
       eye = c.position,
@@ -2883,7 +2956,9 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
         ? { emit: night ? [0.02, 0.017, 0.013] : [0.046, 0.041, 0.034], color: [0.86, 0.86, 0.85] }
         : m === mats.steel
           ? { brushed: true }
-          : m.userData.photo;
+          : m.userData.photo?.view
+            ? { ...m.userData.photo, emit: night ? [0.03, 0.04, 0.065] : [1.25, 1.25, 1.25] }
+            : m.userData.photo;
   async function shootFast(t, el, o, cb, my) {
     /* the browser tests ask for a very small photo */
     const q = o.plan || (losses && o.q === 'best' ? QUALITY.good : QUALITY[o.q] || QUALITY.good),
@@ -3032,8 +3107,19 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
         sun: sun.visible,
         vis: walls.map((w) => w.visible),
         cv: ceil.visible,
+        panes: panes.map((q) => [q, q.material]),
       };
       scene.add(extra);
+      aim(c);
+      for (const [q, m] of old.panes) {
+        q.material = new T.MeshStandardMaterial({
+          color: '#000',
+          emissive: '#fff',
+          emissiveMap: m.map,
+          emissiveIntensity: night ? 0.03 : 1.5,
+        });
+        q.material.castShadow = false;
+      }
       undo = () => {
         undo = () => {};
         scene.remove(extra);
@@ -3045,6 +3131,10 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
         sun.visible = old.sun;
         walls.forEach((w, i) => (w.visible = old.vis[i]));
         ceil.visible = old.cv;
+        for (const [q, m] of old.panes) {
+          q.material.dispose();
+          q.material = m;
+        }
       };
       my.undo = () => undo();
       if (inside) {

@@ -71,7 +71,9 @@ export function collect(roots, { shown = () => true, describe }) {
   return { meshes, mats, textures };
 }
 
-/* extra: { glass, leaf, brushed, shine, light, color, emit }.
+/* extra: { glass, leaf, brushed, shine, light, color, emit, view }.
+   view: a pane that shows its picture standing this many inches behind it, `emit` times as bright as
+   the picture is; only the camera and mirrors see it, light goes through.
    shine: how much light the surface mirrors when seen straight on. leaf: share of the light that
    comes through. light: number of the lamp (from 1) that this surface is the visible part of. */
 export function material(m, extra = {}) {
@@ -82,10 +84,14 @@ export function material(m, extra = {}) {
     rough: m.roughness ?? 1,
     emit: extra.emit ?? (e ? [e.r * k, e.g * k, e.b * k] : [0, 0, 0]),
     metal: m.metalness ?? 0,
-    flags: (extra.glass ? 1 : 0) | (extra.leaf ? 2 : 0) | (extra.brushed ? 4 : 0),
+    flags:
+      (extra.glass || extra.view ? 1 : 0) |
+      (extra.leaf ? 2 : 0) |
+      (extra.brushed ? 4 : 0) |
+      (extra.view ? 8 : 0),
     bump: m.normalMap ? (m.normalScale?.x ?? 1) : 0,
     shine: extra.shine ?? 0.04,
     light: extra.light ?? 0,
-    spread: extra.leaf ?? 0,
+    spread: extra.view ?? extra.leaf ?? 0,
   };
 }

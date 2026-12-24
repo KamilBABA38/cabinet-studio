@@ -27,11 +27,11 @@ export async function servePhotos(page: Page) {
 }
 
 /** Makes every photo very small, so that a computer without a graphics card can finish it. */
-export async function smallPhotos(page: Page) {
-  await page.addInitScript(() => {
+export async function smallPhotos(page: Page, view = 'best') {
+  await page.addInitScript((view) => {
     const plan = { w: 320, h: 180, least: 4, most: 8, error: 0.05, looks: [], budget: 20 };
-    localStorage.setItem('kd.render', JSON.stringify({ q: 'fast', plan }));
-  });
+    localStorage.setItem('kd.render', JSON.stringify({ q: 'fast', plan, view }));
+  }, view);
 }
 
 /** Without a graphics card the shader of the older engine alone can take a minute. */

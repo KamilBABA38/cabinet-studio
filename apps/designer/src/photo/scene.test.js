@@ -33,6 +33,15 @@ describe('reading the 3D scene', () => {
     expect(pack(s.meshes).count).toBe(36);
   });
 
+  it('knows a pane that shows the picture outside', () => {
+    const map = new T.Texture({ width: 60, height: 40 }),
+      m = new T.Mesh(new T.PlaneGeometry(30, 40), new T.MeshBasicMaterial({ map }));
+    m.updateMatrixWorld(true);
+    const s = collect([m], { describe: () => ({ view: 60, emit: [2, 2, 2] }) });
+    /* 1: light goes through, 8: a picture this far behind it */
+    expect(s.mats[0]).toMatchObject({ flags: 9, spread: 60, emit: [2, 2, 2], tex: [0, -1, -1] });
+  });
+
   it('splits a mesh with several materials', () => {
     const m = new T.Mesh(
       new T.BoxGeometry(1, 1, 1),

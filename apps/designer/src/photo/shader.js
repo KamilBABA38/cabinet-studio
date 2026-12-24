@@ -33,7 +33,7 @@ struct Mat {
   color: vec3f, rough: f32,
   emit: vec3f, metal: f32,
   tex: vec3u,          // colour, normal, roughness: 0 none, else kind * 256 + layer + 1
-  flags: u32,          // 1 glass pane, 2 thin leaf or shade, 4 brushed along u
+  flags: u32,          // 1 glass pane, 2 thin leaf or shade, 4 brushed along u, 8 picture outside
   bump: f32, shine: f32, light: f32, spread: f32,
 }
 struct Light {
@@ -398,6 +398,20 @@ fn follow(px: vec2u) -> Pixel {
     var geo = normalize(cross(e1, e2));
     if (dot(geo, d) > 0.0) { geo = -geo; }
     let p = v0.xyz + e1 * uv.x + e2 * uv.y;
+    if ((m.flags & 8u) != 0u) {
+      /* the user's picture, standing behind the window. Light in the room does not come from it. */
+      if (pdf >= 0.0 || dot(cross(e1, e2), d) >= 0.0) { o = p - geo * 0.004; continue; }
+      let e = -dot(d, geo);
+      let c = beyond(e1, e2, (d / max(e, 1e-3) + geo) * m.spread);
+      let a = i1.xy * (1.0 - uv.x - uv.y) + i1.zw * uv.x + i2.xy * uv.y + (i1.zw - i1.xy) * c.x + (i2.xy - i1.xy) * c.y;
+      /* beyond its edges the picture goes on as in a mirror */
+      let b = clamp(1.0 - abs(fract(a * 0.5) * 2.0 - 1.0), vec2f(0.001), vec2f(0.999));
+      let s = tex(m.tex.x, b, i0.w, width + cone * m.spread / max(e, 1e-3)).rgb;
+      /* the noise filter keeps what it finds in the directions, and the exposure ignores this pixel */
+      if (first) { out.a = view; out.n = s; }
+      out.c += limit(thr * s * m.emit / F.ev.rgb, depth);
+      break;
+    }
     if ((m.flags & 1u) != 0u) {
       /* a pane: a little mirror, the rest goes straight on */
       let c = fresnel(vec3f(0.08), -dot(d, geo)).x;
@@ -499,6 +513,12 @@ fn follow(px: vec2u) -> Pixel {
     }
   }
   return out;
+}
+/* a way along a triangle, in parts of its two sides */
+fn beyond(e1: vec3f, e2: vec3f, w: vec3f) -> vec2f {
+  let a = dot(e1, e1); let b = dot(e1, e2); let c = dot(e2, e2);
+  let x = dot(w, e1); let y = dot(w, e2);
+  return vec2f(x * c - y * b, y * a - x * b) / (a * c - b * b);
 }
 fn limit(c: vec3f, depth: u32) -> vec3f {
   let l = lum(c * F.ev.rgb);
