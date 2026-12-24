@@ -1756,9 +1756,6 @@ test('a countertop gets another edge, in the whole kitchen or on one cabinet', a
 test('a right-click on a molding lets its ends be dragged', async ({ page }) => {
   const length = page.locator('#props').getByLabel('Length');
   const end = (k: string) => page.locator(`#svg .vx[data-mz="${k}"]`);
-  const inch = await page
-    .locator('#svg')
-    .evaluate((svg) => (svg as unknown as SVGSVGElement).getScreenCTM()?.a ?? 0);
   await page.getByRole('tab', { name: 'Items' }).click();
   // On the 36" wall cabinet to the right of the range.
   await placeAt(page, 'CM', 100, 14);
@@ -1774,6 +1771,10 @@ test('a right-click on a molding lets its ends be dragged', async ({ page }) => 
   };
   await page.mouse.click(...(await middle()), { button: 'right' });
   await expect(page.locator('#svg')).toContainText('Drag here');
+  // Only now: a tab with more buttons can leave less room for the plan.
+  const inch = await page
+    .locator('#svg')
+    .evaluate((svg) => (svg as unknown as SVGSVGElement).getScreenCTM()?.a ?? 0);
   await dragBy(page, end('r'), -10 * inch, 0);
   await expect(length).toHaveValue('26"');
 

@@ -42,6 +42,30 @@ async function openLink(page: Page, link: string) {
 
 const picture = async (page: Page) =>
   (await page.locator('#gl canvas').screenshot()).toString('base64');
+/**
+ * How much of the picture looks different, from 0 to 1. A computer without a graphics card does not
+ * draw the same view with exactly the same colors twice, so what no eye can see does not count.
+ */
+const change = (page: Page, a: string, b: string) =>
+  page.evaluate(
+    async (pictures) => {
+      const [p, q] = await Promise.all(
+        pictures.map(async (text) => {
+          const bytes = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+          const image = await createImageBitmap(new Blob([bytes]));
+          const g = new OffscreenCanvas(image.width, image.height).getContext('2d');
+          g?.drawImage(image, 0, 0);
+          return g?.getImageData(0, 0, image.width, image.height).data;
+        }),
+      );
+      if (p?.length !== q?.length || !p || !q) return 1;
+      let n = 0;
+      for (let k = 0; k < p.length; k += 4)
+        if ([0, 1, 2].some((c) => Math.abs((p[k + c] ?? 0) - (q[k + c] ?? 0)) > 4)) n++;
+      return n / (p.length / 4);
+    },
+    [a, b],
+  );
 
 test('a customer opens the link, walks around and opens cabinets', async ({ page, browser }) => {
   const app = await (await browser.newContext()).newPage();
@@ -64,9 +88,9 @@ test('a customer opens the link, walks around and opens cabinets', async ({ page
   const closed = await picture(page);
   await page.getByRole('button', { name: 'Open all' }).click();
   await expect(page.getByRole('button', { name: 'Close all' })).toBeVisible();
-  expect(await picture(page)).not.toBe(closed);
+  expect(await change(page, await picture(page), closed)).toBeGreaterThan(0.01);
   await page.getByRole('button', { name: 'Close all' }).click();
-  await expect.poll(() => picture(page)).toBe(closed);
+  await expect.poll(async () => change(page, await picture(page), closed)).toBe(0);
 
   // Walking with the keys, then looking around.
   await page.getByRole('button', { name: 'Walk inside' }).click();
@@ -75,13 +99,13 @@ test('a customer opens the link, walks around and opens cabinets', async ({ page
   await page.waitForTimeout(400);
   await page.keyboard.up('ArrowUp');
   const ahead = await picture(page);
-  expect(ahead).not.toBe(start);
+  expect(await change(page, ahead, start)).toBeGreaterThan(0.01);
   const size = page.viewportSize() ?? { width: 1280, height: 720 };
   await page.mouse.move(size.width / 2, size.height / 2);
   await page.mouse.down();
   await page.mouse.move(size.width / 2 + 200, size.height / 2, { steps: 4 });
   await page.mouse.up();
-  expect(await picture(page)).not.toBe(ahead);
+  expect(await change(page, await picture(page), ahead)).toBeGreaterThan(0.01);
   expect(errors).toEqual([]);
   await app.context().close();
 });
