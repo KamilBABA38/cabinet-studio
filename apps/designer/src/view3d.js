@@ -501,13 +501,14 @@ function THREEv() {
     const col = K.STYLE.color.find((x) => x[0] === color)[2],
       wood = color === 'SG',
       ns = (v) => new T.Vector2(v, v);
+    /* stained maple: the grain is hardly there */
     const cab = wood
       ? M(
           {
-            map: photo('oak_veneer_01', 'diff', { tint: col, amp: 0.72, draw: () => TX.wood(col) }),
+            map: photo('oak_veneer_01', 'diff', { tint: col, amp: 0.3, draw: () => TX.wood(col) }),
             normalMap: photo('oak_veneer_01', 'nor_gl'),
-            normalScale: ns(0.45),
-            roughnessMap: photo('oak_veneer_01', 'arm', { rough: 0.44, amp: 0.6 }),
+            normalScale: ns(0.15),
+            roughnessMap: photo('oak_veneer_01', 'arm', { rough: 0.44, amp: 0.3 }),
             roughness: 1,
           },
           [52, 52],

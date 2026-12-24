@@ -413,11 +413,12 @@ function migrate4(p) {
 
 /* ========== Proje ========== */
 const STYLE = {
+  /* the doors as measured in photos of the real cabinets, next to the white one */
   color: [
     ['SW', 'Shaker White (SW)', '#f4f5f6'],
-    ['SD', 'Shaker Dove (SD)', '#e0e0df'],
-    ['SG', 'Shaker Grain (SG)', '#ac7944'],
-    ['SE', 'Shaker Evergreen (SE)', '#848f6b'],
+    ['SD', 'Shaker Dove (SD)', '#edebe5'],
+    ['SG', 'Shaker Grain (SG)', '#a67e5e'],
+    ['SE', 'Shaker Evergreen (SE)', '#989d90'],
   ],
   counter: [
     ['quartz', ['Beyaz kuvars', 'White quartz'], '#ebeae6'],
