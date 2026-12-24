@@ -1314,7 +1314,17 @@ function calc() {
         D.accessoryStyle(code, find(code), doorOf(i)),
       );
   for (const e of P.extras)
-    add('x|' + e.code, e.code, { name: e.code, type: 'accessory' }, e.qty, 0, null, '');
+    add(
+      'x|' + e.code,
+      e.code,
+      { name: e.code, type: 'accessory' },
+      e.qty,
+      0,
+      null,
+      '',
+      false,
+      D.accessoryStyle(e.code, find(e.code), kitchen),
+    );
   const cabs = P.items.filter(isCab),
     doors = [kitchen, ...STYLE.color.map((x) => x[0]).filter((v) => v !== kitchen)],
     toeLF = (v) =>

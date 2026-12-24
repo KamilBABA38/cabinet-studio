@@ -742,3 +742,27 @@ test('compared totals keep the cabinets that have their own door style', async (
   await openView(page, 'Plan');
   await expect(page.locator('#svg .mold')).toHaveCount(1);
 });
+
+test('a tray in a cabinet and one added to the price list are ordered on one row', async ({
+  page,
+}) => {
+  await pricedKitchen(page);
+  await openView(page, 'Plan');
+  await page.getByPlaceholder('Search code').fill('ROT24');
+  await page.locator('.card[data-code="ROT24"]').click();
+  await page.getByRole('button', { name: 'Only add to the price list' }).click();
+  await openView(page, 'Price list');
+  await page.evaluate(() => {
+    window.print = () => undefined;
+  });
+  await page.getByRole('button', { name: 'Print order list' }).click();
+  const parts = page.locator('#print table').nth(1).locator('tr').filter({ hasText: 'ROT24' });
+  await expect(parts).toHaveCount(1);
+  await expect(parts.locator('td')).toHaveText([
+    '1',
+    'ROT24',
+    'Roll out tray for 24" cabinet',
+    '',
+    '2',
+  ]);
+});
