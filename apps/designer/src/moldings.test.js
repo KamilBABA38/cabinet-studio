@@ -152,7 +152,7 @@ describe('moldings along cabinets', () => {
   });
   it('stay under the ceiling', () => {
     const [r] = moldingRuns(edges([cab({ z: 66 })]));
-    expect(alongRun('CM', r, { ceiling: 96 }).z).toBe(92.25);
+    expect(alongRun('CM', r, { ceiling: 96 }).z).toBe(96 - MOLDS.CM.h);
   });
   it('find the row under the pointer', () => {
     const R = moldingRuns(edges([cab()], [cab({ x: 100 })]));
@@ -340,13 +340,19 @@ describe('moldings along cabinets', () => {
       expect(Math.max(...p.map((q) => q[1]))).toBeCloseTo(w, 9);
     }
   });
-  it('have a crown like the real one: a thin lip on top of a deep cove', () => {
-    const p = profile('CM', 3.75, 2.5),
-      out = p.map((q) => q[0]),
-      lip = p.filter((q) => q[0] > 2.45).map((q) => q[1]);
-    expect(Math.max(...lip) - Math.min(...lip)).toBeLessThan(0.4);
-    /* it only comes further out on the way up */
-    for (let k = 2; k < p.length - 2; k++) expect(out[k]).toBeGreaterThanOrEqual(out[k - 1] - 1e-9);
+  it('have crowns that are the leaning boards of the catalog', () => {
+    for (const [code, wide] of [
+      ['CM', 3.75],
+      ['CM4R', 4.75],
+    ]) {
+      const { h, d } = MOLDS[code],
+        p = profile(code, h, d);
+      expect(Math.abs(Math.hypot(h, d) - wide)).toBeLessThan(0.06);
+      /* the top edge is the furthest out, and nothing is behind the wall or above the ceiling */
+      expect(p.at(-2)[0]).toBeCloseTo(d, 9);
+      expect(p.at(-2)[1]).toBeCloseTo(h, 9);
+      for (const [x, y] of p) expect(Math.min(x, y, h - y)).toBeGreaterThan(-1e-9);
+    }
   });
   it('stand upright in their real size, a corner piece as an L that opens to its side', () => {
     for (const [code, m] of Object.entries(MOLDS))
@@ -380,10 +386,10 @@ describe('moldings along cabinets', () => {
         expect(a).toEqual(b);
         expect(a[0] * m[0] + a[1] * m[1]).toBeGreaterThan(0);
       }
-    const cove = profile('CM', 3.75, 2.5),
+    const cove = profile('CM', MOLDS.CM.h, MOLDS.CM.d),
       way = outward(cove);
     /* in the middle of the cove the end of a strip faces the same way as the start of the next */
-    for (let k = 16; k < 24; k++)
+    for (let k = 12; k < 20; k++)
       for (const c of [0, 1]) expect(way[k][1][c]).toBeCloseTo(way[k + 1][0][c], 9);
   });
   it('are ordered in 8 ft pieces with 10% for cuts', () => {

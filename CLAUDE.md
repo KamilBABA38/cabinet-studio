@@ -27,8 +27,9 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
 - `src/moldings.js`: which fronts a molding runs along, its profile and mitres, and which cabinets
   hold an accessory; pure and unit-tested. A molding with `on` follows its cabinets. `cut` is
   what the user changed on it by dragging its ends. An upright one (scribe, outside corner, batten)
-  also has `side`, its place on that front (`uprightPlaces`). The crown's shape follows the
-  owner's showroom; `autoCrowns()` in `core.js` are the ones of `P.opts.crown`, drawn and never saved.
+  also has `side`, its place on that front (`uprightPlaces`). The shapes (`FACE`, `section`) are
+  measured from LineCraft's specification guide; a crown leans, so it is lower than its board is wide.
+  `autoCrowns()` in `core.js` are the ones of `P.opts.crown`, drawn and never saved.
 - `src/edges.js`: the shapes of a countertop's edge; pure and unit-tested. `P.opts.edge` is the edge of
   the kitchen, `edge` on an item its own. `open` on a cabinet is the angle of its doors and `pull` how
   far its trays are out: only 3D and photos show them.

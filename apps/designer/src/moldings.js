@@ -14,8 +14,9 @@ import { cosd, degrees, sameRot, sind, toWorld } from './geometry.js';
 const TOE = 3.5;
 /* slot: where it goes. at: how far its back is in front of the cabinet front. */
 export const MOLDS = {
-  CM: { slot: 'crown', h: 3.75, d: 2.5, at: 0 },
-  CM4R: { slot: 'crown', h: 4.75, d: 3.25, at: 0 },
+  /* a crown leans: a board of 3-3/4" takes 2-3/4" of height, and one of 4-3/4" takes 3-5/8" */
+  CM: { slot: 'crown', h: 2.75, d: 2.5, at: 0 },
+  CM4R: { slot: 'crown', h: 3.625, d: 3, at: 0 },
   LRM8: { slot: 'rail', h: 2, d: 0.8125, at: -0.8125 },
   TK8: { slot: 'toe', h: 4.5, d: 0.25, at: -TOE },
   FBM8: { slot: 'base', h: 4.5, d: 0.75, at: 0 },
@@ -211,7 +212,7 @@ export function nearestRun(runs, x, y, reach = 18) {
   return best;
 }
 /* How far the outside corner molding stands out from the corner it goes around */
-export const WRAP = 0.1875;
+export const WRAP = 0.22;
 /* Every place where the upright piece `code` can stand. Edges also carry foot and top, the heights of the
    visible front, and low, the bottom of the side.
    Each place has `side`: 'a' or 'b' is that end of the front, 'as' or 'bs' the side of the cabinet at that
@@ -424,58 +425,86 @@ function bend(p, q, n, hollow, to = 90) {
   }
   return out;
 }
-/* The front of each molding from the bottom to the top, in inches at its real size */
+/* A shallow curve from w0 to w1 whose highest or lowest point is t at c; r: how round, below 0 for a bulge */
+const arc = (w0, w1, c, t, r, n) =>
+  Array.from({ length: n + 1 }, (_, k) => {
+    const w = w0 + ((w1 - w0) * k) / n;
+    return [w, t - (w - c) ** 2 / (2 * r)];
+  });
+/* A crown as it lies on its back: [along the board from the top edge, from the front backwards]. It is
+   turned into the place where it stands, with the top edge against the ceiling. */
+function sprung(board) {
+  const a = (48 * Math.PI) / 180,
+    p = board.map(([w, t]) => [
+      -w * Math.cos(a) - t * Math.sin(a),
+      -w * Math.sin(a) + t * Math.cos(a),
+    ]),
+    x = Math.min(...p.map((q) => q[0])),
+    y = Math.min(...p.map((q) => q[1]));
+  return p.map((q) => [q[0] - x, q[1] - y]).reverse();
+}
+/* The front of each molding from the bottom to the top, in inches. The shapes are those of LineCraft's
+   own products, measured from their specification guide of 2026. */
 const FACE = {
-  /* a small step and a bead, a deep cove, and a thin lip on top */
-  crown: [
-    [0.3, 0],
-    [0.35, 0.04],
-    [0.35, 0.28],
-    [0.43, 0.28],
-    ...bend([0.43, 0.28], [0.64, 0.52], 6, false),
-    [0.64, 0.58],
-    [0.72, 0.58],
-    ...bend([0.72, 0.58], [2.34, 3.34], 18, true, 80),
-    [2.34, 3.44],
-    [2.46, 3.44],
-    [2.5, 3.48],
-    [2.5, 3.71],
-    [2.46, 3.75],
+  /* a plain cove between two edges */
+  CM: sprung([
+    [0, 0.27],
+    [0.32, 0.02],
+    ...arc(0.34, 3.44, 1.89, 0.483, 2.61, 22),
+    [3.46, 0.02],
+    [3.75, 0.27],
+  ]),
+  /* a cove that turns into a round, a step, and a small cove below it */
+  CM4R: sprung([
+    [0, 0.285],
+    [0.34, 0.01],
+    ...arc(0.38, 2.36, 1.62, 0.281, 2.86, 16),
+    ...arc(2.55, 3.53, 2.97, 0.023, -1.1, 12),
+    [3.71, 0.056],
+    ...arc(3.75, 4.12, 4.12, 0.127, 1.1, 5),
+    ...arc(4.2, 4.58, 4.12, 0.127, 0.88, 6),
+    [4.6, 0.002],
+    [4.75, 0.135],
+  ]),
+  /* a band with a small step under it, and a thinner back part that goes up to the cabinet */
+  LRM8: [
+    [0.655, 0],
+    [0.655, 0.19],
+    [0.69, 0.195],
+    ...bend([0.69, 0.195], [0.78, 0.23], 4, false),
+    ...bend([0.78, 0.23], [0.8125, 0.3], 4, false),
+    [0.8125, 0.645],
+    [0.7975, 0.66],
+    [0.58, 0.66],
+    [0.58, 2],
   ],
-  /* flat below, and a hollow that goes back to the cabinet above it */
-  rail: [
-    [0.7325, 0],
-    ...bend([0.7325, 0], [0.8125, 0.08], 3, false),
-    [0.8125, 0.92],
-    ...bend([0.8125, 0.92], [0.7125, 1.02], 3, true),
-    [0.68, 1.02],
-    ...bend([0.68, 1.02], [0.42, 1.52], 8, false),
-    [0.42, 1.6],
-    [0.5, 1.64],
-    [0.5, 2],
+  /* a flat board; above it a hollow, a round and a thin edge on top */
+  FBM8: [
+    [0.72, 0],
+    [0.75, 0.03],
+    [0.75, 3.81],
+    [0.73, 3.83],
+    [0.7, 3.86],
+    [0.64, 3.9],
+    [0.575, 3.94],
+    [0.51, 3.975],
+    [0.465, 4.015],
+    [0.442, 4.06],
+    ...bend([0.44, 4.1], [0.28, 4.39], 8, true),
+    [0.21, 4.4],
+    [0.2, 4.41],
+    [0.2, 4.5],
   ],
-  /* a tall flat board with a step, a hollow and a small round on top */
-  base: [
-    [0.71, 0],
-    [0.75, 0.04],
-    [0.75, 3.36],
-    ...bend([0.75, 3.36], [0.67, 3.44], 3, true),
-    [0.62, 3.44],
-    ...bend([0.62, 3.44], [0.36, 3.94], 8, false),
-    [0.36, 4.02],
-    [0.42, 4.02],
-    [0.42, 4.3],
-    ...bend([0.42, 4.3], [0.24, 4.5], 5, true),
-  ],
-  round: [[0.75, 0], ...bend([0.75, 0], [0, 0.75], 14, true).slice(0, -1)],
+  QR8: [[0.75, 0], ...bend([0.75, 0], [0, 0.75], 14, true).slice(0, -1)],
 };
 export function profile(code, h, d) {
-  const m = MOLDS[code],
-    face = FACE[m?.slot];
+  const face = FACE[code];
   if (face) {
     const x = d / Math.max(...face.map((q) => q[0])),
       y = h / Math.max(...face.map((q) => q[1]));
-    return [[0, 0], ...face.map((q) => [q[0] * x, q[1] * y]), [0, h]];
+    return [[0, 0], ...face.map((q) => [q[0] * x, q[1] * y]), [0, h]].filter(
+      (q, k, l) => !k || Math.hypot(q[0] - l[k - 1][0], q[1] - l[k - 1][1]) > 1e-6,
+    );
   }
   const e = Math.min(0.04, d / 4);
   return [
@@ -523,19 +552,31 @@ export function section(code, w, d, side = 'b') {
     ]).map((q) => [q[0] * s, q[1]]);
   }
   if (slot === 'inside') {
-    /* a hollow between the two fronts, with a thin edge on each */
-    const e = 0.1;
-    return [[-x, -y], [x, -y], [x, e - y], ...bend([x, e - y], [e - x, y], 10, false), [-x, y]].map(
-      (q) => [q[0] * -s, q[1]],
-    );
+    /* a quarter of a circle hollowed out between two thin edges */
+    const e = 0.11;
+    return [
+      [-x, -y],
+      [x, -y],
+      [x, e - y],
+      [x - 0.17, e - y],
+      ...bend([x - 0.17, e - y], [e - x, y - 0.17], 12, false),
+      [e - x, y],
+      [-x, y],
+    ].map((q) => [q[0] * -s, q[1]]);
   }
-  const r = Math.min(d * 0.45, 0.17);
-  return rounded([
-    [-x, -y],
-    [x, -y],
-    [x, y, r],
-    [-x, y, r],
-  ]);
+  /* scribe: square where it meets the wall and round towards the cabinet */
+  if (slot === 'scribe')
+    return [
+      [x, -y],
+      [x, y],
+      [0.2 - x, y],
+      ...bend([0.2 - x, y], [-x, y - 0.18], 8, false),
+      [-x, -y],
+    ].map((q) => [q[0] * s, q[1]]);
+  /* batten: a dome on two low edges */
+  const low = -y + d * 0.42,
+    r = (x * x) / (2 * (y - low));
+  return [[-x, -y], [x, -y], ...arc(x, -x, 0, y, r, 14)];
 }
 /* Which way a closed outline faces: for every side the direction at its start and at its end. They are
    the same where two sides meet smoothly, so that a curve is not drawn as flat strips. */
