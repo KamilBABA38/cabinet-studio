@@ -3120,7 +3120,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
         const u = await denoiser();
         if (!u || gone()) return false;
         grab();
-        ev = meter(buf, G.alb, key, 4 * 61, 255);
+        ev = meter(buf, G.alb, key, 4 * 61, 255, true);
         const inp = new Float32Array(buf.length),
           k = [...ev, 1];
         for (let i = 0; i < buf.length; i++) {
@@ -3156,7 +3156,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
             if (n >= 1) {
               if (n >= 2 && metered < 3 && n >= metered * 3) {
                 grab();
-                ev = meter(buf, G.alb, key, 4 * 61, 255);
+                ev = meter(buf, G.alb, key, 4 * 61, 255, true);
                 metered++;
               }
               if (!clean) L.show(pt.target.texture, ev);
@@ -3170,7 +3170,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
             cb('clean', 1);
             if (!(await tidy()) && !gone()) {
               grab();
-              ev = meter(buf, G.alb, key, 4 * 61, 255);
+              ev = meter(buf, G.alb, key, 4 * 61, 255, true);
               L.show(pt.target.texture, ev);
             }
             if (gone()) return;

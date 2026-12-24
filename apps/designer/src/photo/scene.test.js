@@ -75,6 +75,18 @@ describe('light', () => {
     expect(brightness(sunlight([0, 1, 0], '#ffffff', 7).color)).toBeCloseTo(7);
   });
 
+  it('is measured darker when a part of the room is in the sun', () => {
+    const room = (sunny, noisy) => {
+      const l = [];
+      for (let i = 0; i < 100; i++) l.push(...Array(3).fill(i < sunny ? 20 : 1));
+      return meter(l, Array(300).fill(0.9), 0.7, 3, 1, noisy)[0];
+    };
+    expect(room(5)).toBeCloseTo(room(0));
+    expect(room(20)).toBeLessThan(room(0) / 3);
+    /* single bright points of a noisy picture are not the sun */
+    expect(room(20, true)).toBeCloseTo(room(0));
+  });
+
   it('is measured without the colour of the kitchen', () => {
     const under = (light, colour) => {
       const l = [],

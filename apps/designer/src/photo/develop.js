@@ -3,8 +3,9 @@
 
 /* Exposes and balances white for the light, not for the picture: light divided by surface colour.
    A dark kitchen stays dark and door colours stay true. `light` and `color` hold `step` numbers per
-   point, red, green and blue first; `white` is the number for a white surface. */
-export function meter(light, color, key, step = 4, white = 1) {
+   point, red, green and blue first; `white` is the number for a white surface. noisy: single points of an unfinished picture, whose
+   brightest ones mean nothing. */
+export function meter(light, color, key, step = 4, white = 1, noisy = false) {
   const v = [],
     m = [0, 0, 0];
   for (let i = 0; i < light.length; i += step) {
@@ -19,7 +20,10 @@ export function meter(light, color, key, step = 4, white = 1) {
   if (!v.length) return [1, 1, 1];
   v.sort((x, y) => x - y);
   /* a room that is half in the sun: darker, so that the sunny part keeps its detail */
-  const e = Math.min(key / v[(v.length * 0.6) | 0], (key * 2.6) / v[(v.length * 0.93) | 0]),
+  const e = Math.min(
+      key / v[(v.length * 0.6) | 0],
+      noisy ? Infinity : (key * 2.6) / v[(v.length * 0.93) | 0],
+    ),
     w = m.map((x) => x / v.length);
   return w.map((x) => e * Math.pow(Math.max(x, 1e-3), key < 0.6 ? -0.55 : -0.8));
 }

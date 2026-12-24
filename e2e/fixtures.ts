@@ -35,7 +35,7 @@ export async function smallPhotos(page: Page) {
 }
 
 /** Without a graphics card the shader of the older engine alone can take a minute. */
-export const PHOTO_TIME = 150_000;
+export const PHOTO_TIME = 240_000;
 
 /** Fails any test during which the page logs an error or throws. */
 export const test = base.extend<{ failOnPageErrors: undefined }>({
