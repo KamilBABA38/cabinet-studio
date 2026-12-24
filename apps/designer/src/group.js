@@ -1,7 +1,8 @@
 /* Several items selected at once: which of them move, how they move, which ones a box or a row takes in.
    Inches; same axes as geometry.js. Pure functions: no DOM and no app state, so they can be tested
    on their own. */
-import { overlap, toWorld } from './geometry.js';
+import { connected } from './doorstyles.js';
+import { overlap } from './geometry.js';
 import { isMold } from './moldings.js';
 
 /* Shift+click: adds an item to the selection, or takes it out. The last one is the main item. */
@@ -54,54 +55,20 @@ export function copies(items, newId) {
   });
 }
 
-/* ----- Cabinets that touch each other ----- */
-const GAP = 0.3;
-const level = (a, b) => a.z < b.z + b.h - 0.2 && b.z < a.z + a.h - 0.2;
-/* Outlines of an item made wider by w and deeper by d on each side (below 0: smaller) */
-const outlines = (i, rects, w = 0, d = 0) =>
-  rects.map(([x0, y0, x1, y1]) => {
-    const p = Math.max(w, (x0 - x1) / 4),
-      q = Math.max(d, (y0 - y1) / 4);
-    return [
-      [x0 - p, y0 - q],
-      [x1 + p, y0 - q],
-      [x1 + p, y1 + q],
-      [x0 - p, y1 + q],
-    ].map((v) => toWorld(i, ...v));
-  });
-const meet = (P, Q) => P.some((p) => Q.some((q) => overlap(p, q, 0)));
-/* Along a side, not only at a corner */
-const sideBySide = (a, b, rectsOf) =>
-  [
-    [a, b],
-    [b, a],
-  ].some(([p, q]) => {
-    const Q = outlines(q, rectsOf(q));
-    return meet(outlines(p, rectsOf(p), GAP, -1), Q) || meet(outlines(p, rectsOf(p), -1, GAP), Q);
-  });
-/* The row or island that `start` belongs to: everything that touches it, or touches something that
-   does, at the height of `start`. So a tall cabinet does not connect base cabinets to wall cabinets.
-   Countertop pieces and countertop drawers standing on the row come along.
-   items: without windows, doors and moldings. rectsOf(i): footprint in the item's own axes. */
-export function touching(items, start, rectsOf) {
-  const row = [start];
-  for (const a of row)
-    for (const b of items)
-      if (
-        b.type !== 'top' &&
-        !row.includes(b) &&
-        level(start, b) &&
-        level(a, b) &&
-        sideBySide(a, b, rectsOf)
-      )
-        row.push(b);
-  const on = (t, i) =>
-    Math.abs(t.z - i.z - i.h) < 2 && meet(outlines(t, rectsOf(t)), outlines(i, rectsOf(i)));
+/* The row or island that `start` stands in, as for door styles, with the countertop pieces and
+   countertop drawers that stand on it. items: without windows, doors and moldings. */
+export function touching(items, start, quadsOf) {
+  const loose = (i) => i.type === 'top' || i.type === 'ctd',
+    row = connected(
+      start,
+      items.filter((i) => i.type !== 'top'),
+      quadsOf,
+    ),
+    on = (t, i) =>
+      Math.abs(t.z - i.z - i.h) < 2 &&
+      quadsOf(t).some((p) => quadsOf(i).some((q) => overlap(p, q, 0)));
   return [
     ...row,
-    ...items.filter(
-      (t) =>
-        (t.type === 'top' || t.type === 'ctd') && !row.includes(t) && row.some((i) => on(t, i)),
-    ),
+    ...items.filter((t) => loose(t) && !row.includes(t) && row.some((i) => on(t, i))),
   ];
 }

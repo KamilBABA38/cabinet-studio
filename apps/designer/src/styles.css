@@ -40,6 +40,7 @@
   --floor: #8a6a3c12;
   --scene: #dbe4e9;
   --raise: #fff;
+  --tint: 60%;
 }
 /* Dark: near-black with the brass of the logo. Only on screen, so quotes always print on white. */
 @media screen {
@@ -65,6 +66,7 @@
     --g1: #26231d;
     --g4: #3f392e;
     --draw: #24211b;
+    --tint: 32%;
     --wall: #9c8a68;
     --half: #655a45;
     --side: #312d25;
@@ -625,6 +627,12 @@ section + section {
 }
 .it.open .b {
   fill: var(--glass);
+}
+/* The colour of the door style, in a kitchen with more than one */
+.it.tone .b,
+.tone .l,
+.tone .sideb {
+  fill: color-mix(in srgb, var(--tone) var(--tint), var(--draw));
 }
 .it.bad .b {
   fill: var(--bad);

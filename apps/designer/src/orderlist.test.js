@@ -5,13 +5,22 @@ const cabinet = (n, code, more = {}) => ({
   n,
   code,
   name: 'Base cabinet',
+  style: 'White',
   size: [24, 34.5, 24],
   hinge: '',
   note: '',
   acc: [],
   ...more,
 });
-const part = (code, qty, more = {}) => ({ code, name: code, qty, nums: [], stock: false, ...more });
+const part = (code, qty, more = {}) => ({
+  code,
+  name: code,
+  style: 'White',
+  qty,
+  nums: [],
+  stock: false,
+  ...more,
+});
 
 describe('order list', () => {
   it('puts equal cabinets on one row and keeps their numbers', () => {
@@ -24,6 +33,7 @@ describe('order list', () => {
 
   it.each([
     ['hinge side', { hinge: 'Right' }],
+    ['door style', { style: 'Evergreen' }],
     ['note', { note: 'Remove the back' }],
     ['accessories', { acc: [{ code: 'ROT24', q: 1 }] }],
     ['size', { size: [23, 34.5, 24] }],
@@ -51,6 +61,14 @@ describe('order list', () => {
     expect(parts.map((r) => [r.code, r.qty, r.stock])).toEqual([
       ['CM', 3, true],
       ['ROT24', 1, false],
+    ]);
+  });
+
+  it('keeps the same part in two door styles apart', () => {
+    const { parts } = orderList([], [part('TK8', 2), part('TK8', 1, { style: 'Evergreen' })]);
+    expect(parts.map((r) => [r.code, r.style, r.qty])).toEqual([
+      ['TK8', 'White', 2],
+      ['TK8', 'Evergreen', 1],
     ]);
   });
 

@@ -1,5 +1,6 @@
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import { toWorld } from './geometry.js';
 import { copies, inBox, moveAll, movers, sizeOf, starts, toggled, touching } from './group.js';
 
 const cab = (id, x, y, o = {}) => ({
@@ -14,7 +15,14 @@ const cab = (id, x, y, o = {}) => ({
   rot: 0,
   ...o,
 });
-const rects = (i) => [[-i.w / 2, -i.d / 2, i.w / 2, i.d / 2]];
+const quads = (i) => [
+  [
+    [-i.w / 2, -i.d / 2],
+    [i.w / 2, -i.d / 2],
+    [i.w / 2, i.d / 2],
+    [-i.w / 2, i.d / 2],
+  ].map((q) => toWorld(i, ...q)),
+];
 const ids = (list) => list.map((i) => i.id).sort();
 const isOpening = (i) => i.type === 'window';
 
@@ -111,12 +119,12 @@ describe('touching cabinets', () => {
       cab('left', 12, 36, { rot: 270 }),
       cab('far', 90, 12),
     ];
-    expect(ids(touching(items, items[1], rects))).toEqual(['a', 'b', 'c', 'left']);
+    expect(ids(touching(items, items[1], quads))).toEqual(['a', 'b', 'c', 'left']);
   });
 
   it('does not count cabinets that meet at a corner only', () => {
     const items = [cab('a', 12, 12), cab('b', 36, 36)];
-    expect(ids(touching(items, items[0], rects))).toEqual(['a']);
+    expect(ids(touching(items, items[0], quads))).toEqual(['a']);
   });
 
   it('takes both sides of an island at any angle, with its own countertop', async () => {
@@ -132,7 +140,7 @@ describe('touching cabinets', () => {
             at('top', 12, -12, { type: 'top', w: 51, d: 51, h: 1.5, z: 34.5 }),
             at('stool', 0, 40),
           ];
-        expect(ids(touching(items, items[0], rects))).toEqual(['back', 'front', 'next', 'top']);
+        expect(ids(touching(items, items[0], quads))).toEqual(['back', 'front', 'next', 'top']);
       }),
     );
   });
@@ -145,14 +153,14 @@ describe('touching cabinets', () => {
         cab('wall', 12, 6, up),
         cab('wall2', -12, 6, up),
       ];
-    expect(ids(touching(items, items[0], rects))).toEqual(['base', 'pantry']);
-    expect(ids(touching(items, items[2], rects))).toEqual(['pantry', 'wall', 'wall2']);
-    expect(ids(touching(items, items[1], rects))).toHaveLength(4);
+    expect(ids(touching(items, items[0], quads))).toEqual(['base', 'pantry']);
+    expect(ids(touching(items, items[2], quads))).toEqual(['wall', 'wall2']);
+    expect(ids(touching(items, items[1], quads))).toEqual(['base', 'pantry']);
   });
 
   it('finds thin panels', () => {
     const items = [cab('a', 12, 12), cab('p', 24.375, 12, { type: 'panel', w: 0.75 })];
-    expect(ids(touching(items, items[0], rects))).toEqual(['a', 'p']);
-    expect(ids(touching(items, items[1], rects))).toEqual(['a', 'p']);
+    expect(ids(touching(items, items[0], quads))).toEqual(['a', 'p']);
+    expect(ids(touching(items, items[1], quads))).toEqual(['a', 'p']);
   });
 });
