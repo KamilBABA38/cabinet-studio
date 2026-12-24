@@ -5,6 +5,7 @@ import * as D from './doorstyles.js';
 import { LC_DATE, LC_REV, lineCraftItems } from './linecraft.js';
 import * as M from './moldings.js';
 import { accessoryText, orderList } from './orderlist.js';
+import { largePicture, moveViews, nextName, readViews } from './views.js';
 import {
   MATS,
   cutPhoto,
@@ -2151,6 +2152,8 @@ export const K = {
   shot: null,
   view: null,
   failed: false,
+  /* a promise that ends when the 3D engine is loaded, or failed to load */
+  ready: null,
 };
 const opt = (v, l, s) =>
   `<option value="${esc(v)}" ${v === s ? 'selected' : ''}>${esc(l)}</option>`;
@@ -2215,6 +2218,7 @@ const IC = {
   dim: 'M3 4v12M17 4v12M3 10h14M6 7l-3 3 3 3M14 7l3 3-3 3',
   cube: 'M10 2.5l7 4v7l-7 4-7-4v-7zM3 6.5l7 4 7-4M10 10.5v7',
   eye: 'M2 10q8-9 16 0-8 9-16 0zM10 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
+  keep: 'M3 4h14v12H3zM8 4v7l2-1.6 2 1.6V4',
   down: 'M4 3h12v5H4zM10 10v7M7 14l3 3 3-3',
   render:
     'M10 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM10 2v2M10 16v2M2 10h2M16 10h2M4.5 4.5L6 6M14 14l1.5 1.5M15.5 4.5L14 6M6 14l-1.5 1.5',
@@ -2393,7 +2397,8 @@ function ribbonHTML() {
         '3D view',
         tb('cam3', 'Whole room', 'cube', { v: 'auto' }) +
           tb('cam3', 'Eye level', 'eye', { v: 'eye' }) +
-          tb('cam3', 'From above', 'down', { v: 'top' }),
+          tb('cam3', 'From above', 'down', { v: 'top' }) +
+          tb('viewadd', 'Save this view', 'keep', { dis: ui.view !== '3d' }),
       ) +
       grp('Photo', tb('render', 'Realistic photo', 'render')) +
       grp('Customer', tb('print', 'Print quote', 'quote')) +
@@ -2486,7 +2491,7 @@ function renderMain() {
     ).join('')}</div>`;
   } else if (ui.view === '3d') {
     if (!$('#gl'))
-      m.innerHTML = `<div id="gl"></div><div class="float tl">${[
+      m.innerHTML = `<div id="gl"></div><div id="views" role="region" aria-label="Saved views"></div><div class="float tl">${[
         ['auto', L('Genel', 'Overview')],
         ['eye', L('İçeriden', 'Inside')],
         ['top', L('Kuşbakışı', 'Top')],
@@ -2494,13 +2499,96 @@ function renderMain() {
         .map(([k, l]) => `<button data-act="cam" data-v="${k}">${l}</button>`)
         .join(
           '',
-        )}</div><div class="float tr"><button data-act="shot">${L('Ekranı kaydet', 'Save view')}</button></div><div class="float bl">${L('Sol tuş: çevir. Sağ tuş: kaydır. Tekerlek: yaklaş. Dolaba tıkla: seç.', 'Left drag: orbit. Right drag: pan. Wheel: zoom. Click a cabinet: select.')}</div>`;
+        )}</div><div class="float tr"><button data-act="viewadd">Save this view</button><button data-act="shot">${L('Resmi indir', 'Download picture')}</button></div><div class="float bl">${L('Sol tuş: çevir. Sağ tuş: kaydır. Tekerlek: yaklaş. Dolaba tıkla: seç.', 'Left drag: orbit. Right drag: pan. Wheel: zoom. Click a cabinet: select.')}</div>`;
+    renderViews();
     if (K.view) K.view.attach($('#gl'));
     else
       $('#gl').innerHTML =
         `<div class="offline"><div><b>${K.failed ? L('3D motoru yüklenemedi', '3D engine could not load') : L('3D motoru yükleniyor', 'Loading 3D engine')}</b><p>${K.failed ? L('3D ve render için internet bağlantısı gerekiyor. Bağlanıp sayfayı yenile (F5).', '3D and rendering need an internet connection. Connect, then reload (F5).') : ''}</p></div></div>`;
   } else if (ui.view === 'list') m.innerHTML = listHTML();
   else m.innerHTML = catalogHTML();
+}
+/* ========== Saved 3D views ========== */
+/* The project keeps only the cameras (views.js). Small pictures are made when the strip is shown. */
+const viewPics = { key: '', src: {}, timer: 0 };
+const viewsHTML = () =>
+  (P.views || [])
+    .map(
+      (v) =>
+        `<div class="vw" data-id="${esc(v.id)}"><button class="vp" data-act="viewgo" aria-label="Go to this view" title="Go to this view"><img alt=""></button><div><input data-vset="name" aria-label="Name of the view" maxlength="60" value="${esc(v.name)}"><label class="row"><input type="checkbox" data-vset="quote" ${v.quote ? 'checked' : ''}>Show in quote</label><div class="row"><button data-act="viewset" title="Change this view to the angle on the screen">Update</button><button class="dan" data-act="viewdel">Delete</button></div></div></div>`,
+    )
+    .join('');
+function renderViews() {
+  const e = $('#views'),
+    h = viewsHTML();
+  /* leave it alone when nothing changed, so that typing is not interrupted */
+  if (e.h !== h) e.innerHTML = e.h = h;
+  showViewPics();
+  const key = JSON.stringify([
+    P.id,
+    (P.views || []).map((v) => [v.id, v.pos, v.target, v.fov, v.asp]),
+    [P.items, P.room, P.walls, P.style, P.opts, K.matRev, S.theme],
+  ]);
+  if (!K.view || !h || key === viewPics.key) return;
+  viewPics.key = key;
+  clearTimeout(viewPics.timer);
+  viewPics.timer = setTimeout(makeViewPics, 150, key);
+}
+function showViewPics() {
+  for (const e of document.querySelectorAll('#views .vw')) {
+    const src = viewPics.src[e.dataset.id];
+    if (src) e.querySelector('img').src = src;
+  }
+}
+async function makeViewPics(key) {
+  const bg = getComputedStyle(document.documentElement).getPropertyValue('--scene').trim();
+  /* at once, and again when the photos of wood and stone have arrived */
+  for (const wait of [0, 30000]) {
+    const a = await K.view.pictures(() => P.views || [], 256, 144, { bg, wait });
+    if (viewPics.key !== key) return;
+    viewPics.src = Object.fromEntries(a.map((q) => [q.id, q.src]));
+    showViewPics();
+    if (!K.view.loading) return;
+  }
+}
+const viewOf = (e) => P.views?.find((v) => v.id === e.closest('.vw').dataset.id);
+function viewChange(k, t) {
+  const v = viewOf(t);
+  if (!v) return;
+  if (k === 'quote') v.quote = t.checked;
+  else t.value = v.name = t.value.trim() || v.name;
+  /* the strip already shows it: a new one would swallow the click that ended the typing */
+  $('#views').h = viewsHTML();
+  commit();
+}
+/* Large pictures of the ticked views, made new for every print. null: do not print. */
+async function quotePictures() {
+  const views = () => (P.views || []).filter((v) => v.quote),
+    id = P.id;
+  if (!views().length) return [];
+  toast('Making the pictures for the quote.');
+  clearTimeout(toast.t);
+  try {
+    await Promise.race([K.ready, new Promise((ok) => setTimeout(ok, 20000))]);
+    if (!K.view) throw new Error('The 3D engine is not loaded.');
+    const a = await K.view.pictures(views, 1600, 900, { wait: 10000 });
+    return P.id === id ? a : null;
+  } catch (e) {
+    console.error(e);
+    return confirm(
+      'The 3D pictures could not be made, so your saved views will be missing in the quote. Print anyway?',
+    )
+      ? []
+      : null;
+  } finally {
+    $('#toast').classList.remove('on');
+  }
+}
+function quotePicturesHTML(a) {
+  const big = largePicture(a.length, !!K.shot);
+  return a.length
+    ? `<div class="vs">${a.map((q, n) => `<figure${n === big ? ' class="big"' : ''}><img src="${q.src}" alt=""><figcaption>${esc(q.name)}</figcaption></figure>`).join('')}</div>`
+    : '';
 }
 function drawPlan() {
   const s = $('#svg[data-k=plan]');
@@ -3263,7 +3351,7 @@ function buildOrderPrint() {
         : ''
     }`;
 }
-function buildPrint() {
+function buildPrint(pictures = []) {
   const c = calc(),
     v = planBox(true),
     F = solid(),
@@ -3273,7 +3361,7 @@ function buildPrint() {
   const { sel, more } = ui;
   ui.sel = null;
   $('#print').innerHTML = `${printHead(L('Teklif', 'Quote'))}
- ${K.shot ? `<img src="${K.shot}" alt="">` : ''}<h2>${L('Ürün listesi', 'Item list')}: ${esc(doorNames(c))}</h2>${rowsHTML(c, true)}<div class="nb" style="margin:14px 0 0 auto;width:300px">${totHTML(c)}</div>
+ ${K.shot ? `<img src="${K.shot}" alt="">` : ''}${quotePicturesHTML(pictures)}<h2>${L('Ürün listesi', 'Item list')}: ${esc(doorNames(c))}</h2>${rowsHTML(c, true)}<div class="nb" style="margin:14px 0 0 auto;width:300px">${totHTML(c)}</div>
  <div class="pb"><h2>${L('Plan', 'Floor plan')}</h2><svg class="dw" viewBox="${v.x} ${v.y} ${v.w} ${v.h}">${planSVG(true)}</svg></div>${walls.map((r) => `<div class="nb"><h2>${wallName(r, F)}${r.plain ? ' wall' : ''}</h2><svg class="dw" viewBox="-22 -20 ${r.len + 34} ${r.h + 46}">${elevSVG(r)}</svg></div>`).join('')}`;
   ui.sel = sel;
   ui.more = more;
@@ -3405,6 +3493,7 @@ function tidyRoom() {
     w.ay -= y;
     w.by -= y;
   }
+  if (P.views) P.views = moveViews(P.views, x, y);
   for (const n of P.notes) {
     n.x -= x;
     n.y -= y;
@@ -3987,6 +4076,33 @@ const ACT = {
   cam(b) {
     K.view?.camera(b.dataset.v);
   },
+  viewadd() {
+    if (ui.view !== '3d' || !K.view) return;
+    const v = { id: uid(), name: nextName(P.views || []), ...K.view.getView(), quote: true };
+    P.views = [...(P.views || []), v];
+    commit();
+    $('#views').scrollLeft = 1e6;
+    toast(`${v.name} is saved. Click its picture to come back to this angle.`);
+  },
+  viewgo(b) {
+    const v = viewOf(b);
+    if (v) K.view?.setView(v);
+  },
+  viewset(b) {
+    const v = viewOf(b);
+    if (!v || !K.view) return;
+    Object.assign(v, K.view.getView());
+    commit();
+    toast(`${v.name} now has the angle on the screen.`);
+  },
+  viewdel(b) {
+    const v = viewOf(b);
+    if (!v) return;
+    P.views = P.views.filter((q) => q !== v);
+    if (!P.views.length) delete P.views;
+    commit();
+    toast(`${v.name} is deleted. Undo brings it back.`);
+  },
   shot() {
     if (!K.view) return;
     const d = K.view.snapshot();
@@ -4069,7 +4185,8 @@ const ACT = {
     P.extras = P.extras.filter((e) => e.code !== b.dataset.v);
     commit();
   },
-  print() {
+  async print() {
+    if (ACT.print.busy) return;
     const c = calc();
     if (
       c.missing &&
@@ -4078,8 +4195,17 @@ const ACT = {
       )
     )
       return;
-    buildPrint();
-    window.print();
+    ACT.print.busy = true;
+    try {
+      const pictures = await quotePictures();
+      if (!pictures) return;
+      buildPrint(pictures);
+      /* paper does not wait for a picture that is still being read */
+      await Promise.allSettled([...document.querySelectorAll('#print img')].map((i) => i.decode()));
+      window.print();
+    } finally {
+      ACT.print.busy = false;
+    }
   },
   orderprint() {
     buildOrderPrint();
@@ -4259,6 +4385,7 @@ const ACT = {
           CATALOGS.push(o.catalog);
           saveCats();
         }
+        if (p.views) p.views = readViews(p.views);
         for (const m of Array.isArray(o.materials) ? o.materials : [])
           if (isMaterial(m) && !MATS.has(m.id)) await saveMaterial(m);
         K.matRev++;
@@ -4505,6 +4632,10 @@ document.addEventListener('change', (e) => {
     if (!n) return;
     n[d.nset] = d.nset === 'fs' ? +t.value : t.value;
     commit();
+    return;
+  }
+  if (d.vset) {
+    viewChange(d.vset, t);
     return;
   }
   if (d.wset) {

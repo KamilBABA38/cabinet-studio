@@ -543,6 +543,66 @@ section + section {
 #gl canvas {
   display: block;
 }
+/* Saved views stand in their own strip under the 3D view; without views there is no strip */
+#views:empty {
+  display: none;
+}
+#views {
+  position: absolute;
+  inset: auto 0 0;
+  height: 112px;
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  overflow: auto hidden;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+#gl:has(+ #views:not(:empty)) {
+  bottom: 112px;
+}
+#views:not(:empty) ~ .bl {
+  bottom: 124px;
+}
+.vw {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+.vw > div {
+  display: grid;
+  align-content: space-between;
+  width: 132px;
+  font-size: 12.5px;
+}
+.vw .row {
+  gap: 6px;
+}
+.vw > div button {
+  padding: 2px 8px;
+}
+.vw input[data-vset='name'] {
+  padding: 2px 6px;
+  font-weight: 600;
+}
+.vp {
+  padding: 0;
+  width: 150px;
+  height: 84px;
+  overflow: hidden;
+  background: var(--soft);
+}
+.vp:hover {
+  border-color: var(--blue);
+}
+.vp img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.vp img:not([src]) {
+  visibility: hidden;
+}
 .offline {
   position: absolute;
   inset: 0;
@@ -1073,6 +1133,28 @@ progress {
   #print img {
     width: 100%;
     border-radius: 4px;
+  }
+  #print .vs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4mm;
+    margin-top: 4mm;
+  }
+  #print .hd + .vs {
+    margin-top: 0;
+  }
+  #print figure {
+    margin: 0;
+    break-inside: avoid;
+  }
+  #print .big {
+    grid-column: 1 / -1;
+  }
+  #print figure img {
+    display: block;
+  }
+  #print figcaption {
+    margin-top: 1mm;
   }
   #print .dw {
     width: 100%;

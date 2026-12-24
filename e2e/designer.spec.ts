@@ -856,3 +856,159 @@ test('a tray in a cabinet and one added to the price list are ordered on one row
     '2',
   ]);
 });
+
+interface SavedView {
+  name: string;
+  pos: number[];
+  target: number[];
+  fov: number;
+  quote: boolean;
+}
+
+const savedViews = (page: Page) =>
+  page.evaluate(() => {
+    const last = JSON.parse(localStorage.getItem('kd.last') ?? '""') as string;
+    const all = JSON.parse(localStorage.getItem('kd.projects') ?? '{}') as Record<
+      string,
+      { views?: SavedView[] }
+    >;
+    return all[last]?.views ?? [];
+  });
+
+/** Counts prints instead of opening the print window. Yes to printing without all prices. */
+const countPrints = (page: Page) =>
+  page.evaluate(() => {
+    document.body.dataset.prints = '0';
+    window.confirm = () => true;
+    window.print = () => {
+      document.body.dataset.prints = String(Number(document.body.dataset.prints) + 1);
+    };
+  });
+
+/** Prints the quote and returns the saved views on paper. Every picture must be complete by then. */
+async function printQuote(page: Page) {
+  const before = Number(await page.locator('body').getAttribute('data-prints'));
+  await page.locator('[data-act="print"]').first().click();
+  await expect(page.locator('body')).toHaveAttribute('data-prints', String(before + 1), {
+    timeout: 40_000,
+  });
+  return page.locator('#print figure').evaluateAll((all) =>
+    all.map((figure) => {
+      const picture = figure.querySelector('img');
+      return {
+        name: figure.textContent,
+        src: picture?.src ?? '',
+        width: picture?.complete ? picture.naturalWidth : 0,
+      };
+    }),
+  );
+}
+
+/** Two views of the sample kitchen: from outside and from inside the room. */
+async function saveTwoViews(page: Page) {
+  await openView(page, '3D');
+  const main = page.locator('#main');
+  await expect(page.locator('#gl canvas')).toBeVisible();
+  await main.getByRole('button', { name: 'Save this view' }).click();
+  await main.getByRole('button', { name: 'Inside' }).click();
+  await main.getByRole('button', { name: 'Save this view' }).click();
+  await expect(page.locator('.vw')).toHaveCount(2);
+}
+
+test('saved 3D views are kept with the project and bring the camera back', async ({ page }) => {
+  test.slow(); // GitHub's computers have no graphics card.
+  await saveTwoViews(page);
+  const names = page.getByLabel('Name of the view');
+  await expect(names.nth(0)).toHaveValue('View 1');
+  await expect(page.locator('.vp img[src^="data:"]')).toHaveCount(2);
+  // One click after typing both keeps the name and sets the tick.
+  await names.nth(1).fill('From the door');
+  await page.getByLabel('Show in quote').nth(1).click();
+
+  await page.reload();
+  await openView(page, '3D');
+  await expect(names.nth(1)).toHaveValue('From the door');
+  await expect(page.getByLabel('Show in quote').nth(1)).not.toBeChecked();
+  await expect(page.locator('.vp img[src^="data:"]')).toHaveCount(2);
+  const [first, second] = await savedViews(page);
+  expect(second?.pos).not.toEqual(first?.pos);
+
+  // Saving again after going back shows where the camera is.
+  const add = page.locator('#main').getByRole('button', { name: 'Save this view' });
+  await page.getByRole('button', { name: 'Go to this view' }).nth(1).click();
+  await add.click();
+  await page.getByRole('button', { name: 'Go to this view' }).nth(0).click();
+  await add.click();
+  const [, , third, fourth] = await savedViews(page);
+  for (const [saved, now] of [
+    [second, third],
+    [first, fourth],
+  ]) {
+    [...(saved?.pos ?? []), ...(saved?.target ?? []), saved?.fov ?? 0].forEach((value, n) => {
+      expect([...(now?.pos ?? []), ...(now?.target ?? []), now?.fov][n]).toBeCloseTo(value, 1);
+    });
+  }
+
+  await page.getByRole('button', { name: 'Update' }).nth(1).click();
+  expect((await savedViews(page))[1]?.pos).toEqual(fourth?.pos);
+  await page.locator('.vw').nth(3).getByRole('button', { name: 'Delete' }).click();
+  await expect(page.locator('.vw')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.locator('.vw')).toHaveCount(4);
+
+  await page.getByRole('button', { name: 'Projects' }).click();
+  await page.locator('#modal').getByRole('button', { name: 'Copy' }).click();
+  await expect(page.getByLabel('Project name')).toHaveValue('Sample kitchen (copy)');
+  await expect(page.locator('.vw')).toHaveCount(4);
+});
+
+test('the quote has new pictures of the ticked views', async ({ page }) => {
+  test.slow(); // GitHub's computers have no graphics card.
+  await saveTwoViews(page);
+  await page.locator('#main').getByRole('button', { name: 'Overview' }).click();
+  await page.locator('#main').getByRole('button', { name: 'Save this view' }).click();
+  await page.getByLabel('Show in quote').nth(1).uncheck();
+  await page.getByRole('tab', { name: 'Presentation' }).click();
+  await countPrints(page);
+  const canvas = page.locator('#gl canvas');
+  const size = () => canvas.evaluate((c: HTMLCanvasElement) => [c.width, c.height]);
+  const before = await size();
+  const old = await printQuote(page);
+  expect(old.map(({ name, width }) => [name, width])).toEqual([
+    ['View 1', 1600],
+    ['View 3', 1600],
+  ]);
+  expect(await size()).toEqual(before);
+
+  // After a reload the quote is printed from the plan, with 3D never opened and still loading.
+  await page.route('**/view3d*.js', async (route) => {
+    await new Promise((done) => setTimeout(done, 1500));
+    await route.continue();
+  });
+  await page.reload({ waitUntil: 'commit' });
+  await expect(planItems(page)).toHaveCount(20);
+  await page.locator('[data-act="style"][data-k="color"][data-v="SW"]').click();
+  await page.getByRole('tab', { name: 'Presentation' }).click();
+  await countPrints(page);
+  const fresh = await printQuote(page);
+  expect(fresh.map(({ name }) => name)).toEqual(['View 1', 'View 3']);
+  // Compared here, because a failed comparison of the pictures would print them.
+  expect(fresh[0]?.src === old[0]?.src).toBe(false);
+
+  // 3D still opens with its usual first view, not with the camera of a picture.
+  await openView(page, '3D');
+  await page.locator('#main').getByRole('button', { name: 'Save this view' }).click();
+  const views = await savedViews(page);
+  expect(views[3]?.fov).toBe(views[0]?.fov);
+  views[3]?.pos.forEach((value, n) => {
+    expect(value).toBeCloseTo(views[0]?.pos[n] ?? 0, 1);
+  });
+});
+
+test('a quote without saved views has no pictures', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Presentation' }).click();
+  await countPrints(page);
+  expect(await printQuote(page)).toEqual([]);
+  await expect(page.locator('#print img')).toHaveCount(0);
+  await expect(page.locator('#print')).toContainText('Item list');
+});
