@@ -13,6 +13,7 @@
     "dev:studio": "pnpm --filter @studio/app dev --port 5174 --strictPort",
     "build": "pnpm --filter @studio/designer build",
     "build:studio": "pnpm --filter @studio/app build",
+    "package": "pnpm --filter @studio/desktop run package",
     "check": "pnpm run \"/^check:/\"",
     "check:types": "pnpm -r --parallel run typecheck",
     "check:types-root": "tsc -p .",

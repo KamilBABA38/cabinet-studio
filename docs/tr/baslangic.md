@@ -14,6 +14,11 @@ Tarayıcıda http://localhost:5173 adresini açın. Cabinet Studio uygulaması g
 klasörü ve uygulamanın derlenmiş halini kimseye göndermeyin, ama kendinize bir yedeğini alın. Kod kaydedildikçe sayfa kendini yeniler. Durdurmak
 için terminalde Ctrl+C'ye basın.
 
+## Windows uygulaması
+
+Cabinet Studio'yu tarayıcısız, normal bir Windows programı gibi kurmak için:
+[Masaüstü uygulaması](masaustu.md).
+
 ## Bir değişikliği kontrol etme
 
 ```powershell

@@ -1,6 +1,7 @@
 # 1. TypeScript, web first, desktop later
 
-Date: 2026-12-23. Status: accepted.
+Date: 2026-12-23. Status: accepted. For Windows,
+[decision 4](0004-tauri-desktop-app.md) uses Tauri instead of Electron.
 
 ## Decision
 

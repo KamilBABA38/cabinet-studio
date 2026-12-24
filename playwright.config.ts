@@ -2,8 +2,15 @@ import { defineConfig } from '@playwright/test';
 
 const isCI = Boolean(process.env.CI);
 const apps = [
-  { name: 'designer', package: '@studio/designer', port: 4173 },
-  { name: 'studio', package: '@studio/app', port: 4174 },
+  { name: 'designer', package: '@studio/designer', port: 4173, build: '' },
+  { name: 'studio', package: '@studio/app', port: 4174, build: '' },
+  // The page inside the Windows app, without Windows around it.
+  {
+    name: 'desktop',
+    package: '@studio/designer',
+    port: 4175,
+    build: '--mode desktop --outDir dist/desktop',
+  },
 ];
 const urlOf = (port: number) => `http://localhost:${String(port)}`;
 
@@ -26,8 +33,8 @@ export default defineConfig({
     testMatch: `${name}.spec.ts`,
     use: { baseURL: urlOf(port) },
   })),
-  webServer: apps.map(({ package: pkg, port }) => ({
-    command: `pnpm --filter ${pkg} build && pnpm --filter ${pkg} exec vite preview --port ${String(port)} --strictPort --host localhost`,
+  webServer: apps.map(({ package: pkg, port, build }) => ({
+    command: `pnpm --filter ${pkg} exec vite build ${build} && pnpm --filter ${pkg} exec vite preview ${build} --port ${String(port)} --strictPort --host localhost`,
     url: urlOf(port),
     timeout: 60_000,
   })),

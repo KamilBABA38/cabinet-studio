@@ -87,7 +87,8 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 
 ## 9. Other products
 
-- [ ] Windows desktop build with installer (in progress) and updates
+- [x] Windows desktop build with installer, released on GitHub at every push to `main`
+- [ ] Automatic updates and a signed installer
 - [ ] Closets and storage with cut lists
 - [ ] Vanity and bath specifics: showers, tubs, niches
 - [ ] Other manufacturers' catalogs

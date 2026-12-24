@@ -14,6 +14,30 @@ pnpm dev
 
 Then open http://localhost:5173.
 
+## Desktop app
+
+```powershell
+pnpm package
+```
+
+This makes `apps/desktop/dist/Cabinet Studio Setup <version>.exe`, an installer for Windows 10 and 11
+(64-bit) that needs no admin rights. It stops if a price or project from `apps/designer/private/` is in
+the result. The installer is not signed, so Windows warns about an unknown publisher.
+
+Building needs two free tools:
+
+- [Rust](https://rustup.rs) for `x86_64-pc-windows-msvc`
+- [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the C++
+  compiler and a Windows SDK (needs admin rights)
+
+The version comes from `apps/desktop/package.json`. Raise it for every installer you give to someone.
+
+The installed app reads prices and projects at start from
+`%APPDATA%\com.cabinetstudio.desktop\private`: `linecraft-prices.txt` and `projects.json`, in the same
+format as in `apps/designer/private/`. Both are optional, and a changed file is taken over once. It
+keeps its own data in `%LOCALAPPDATA%\com.cabinetstudio.desktop`. Turkish guide:
+[docs/tr/masaustu.md](docs/tr/masaustu.md).
+
 ## Check
 
 ```powershell
@@ -26,6 +50,7 @@ pnpm e2e
 | Path               | Contents                                                               |
 | ------------------ | ---------------------------------------------------------------------- |
 | `apps/designer`    | **The application**: plan, elevations, 3D, photo render, prices, quote |
+| `apps/desktop`     | Windows app and installer around the designer                          |
 | `apps/studio`      | Earlier first slice built on the typed packages (`pnpm dev:studio`)    |
 | `packages/units`   | Exact lengths and money, fractional inch input/output                  |
 | `packages/catalog` | Catalog format, validation and a sample catalog                        |
@@ -35,4 +60,5 @@ pnpm e2e
 | `docs`             | Architecture, roadmap and decisions                                    |
 
 `apps/designer/private/` holds partner prices and saved projects. Git ignores it, so back it up
-yourself, and never publish or send a build: it contains those prices.
+yourself, and never publish or send a `pnpm build` result: it contains those prices. The installer does
+not.

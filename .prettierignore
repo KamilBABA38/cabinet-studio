@@ -1,5 +1,7 @@
 pnpm-lock.yaml
 dist/
+target/
+apps/desktop/src-tauri/gen/
 coverage/
 playwright-report/
 test-results/

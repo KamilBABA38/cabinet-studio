@@ -7,6 +7,7 @@ import tseslint from 'typescript-eslint';
 export default defineConfig(
   globalIgnores([
     '**/dist/',
+    '**/target/',
     'coverage/',
     'playwright-report/',
     'test-results/',
@@ -26,6 +27,10 @@ export default defineConfig(
   {
     files: ['apps/designer/src/**/*.js'],
     languageOptions: { globals: globals.browser },
+  },
+  {
+    files: ['apps/desktop/src/**/*.js', 'apps/designer/vite.config.js'],
+    languageOptions: { globals: globals.node },
   },
   {
     files: ['**/*.cjs'],

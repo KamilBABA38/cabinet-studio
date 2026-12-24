@@ -1,21 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
-import { expect, test } from './fixtures';
-
-/** A 1x1 image that stands in for the photo textures, so tests need no internet. */
-const PIXEL = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
-  'base64',
-);
+import { expect, PIXEL, servePhotos, test } from './fixtures';
 
 test.beforeEach(async ({ page }) => {
-  await page.route('https://dl.polyhaven.org/**', (route) =>
-    route.fulfill({
-      contentType: 'image/png',
-      headers: { 'access-control-allow-origin': '*' },
-      body: PIXEL,
-    }),
-  );
+  await servePhotos(page);
   // An existing but empty project list keeps the developer's private projects out of the tests.
   await page.addInitScript(() => {
     if (localStorage.getItem('kd.projects') === null) localStorage.setItem('kd.projects', '{}');
@@ -250,6 +238,7 @@ test('dark mode is remembered', async ({ page }) => {
 });
 
 test('a photo render starts in an angled room', async ({ page }) => {
+  test.slow(); // GitHub's computers have no graphics card.
   // Without the downloads the render still has to work, with plain light and no noise filter.
   await page.route('https://dl.polyhaven.org/**/*.hdr', (route) =>
     route.fulfill({
@@ -268,7 +257,7 @@ test('a photo render starts in an angled room', async ({ page }) => {
   await page.getByRole('button', { name: 'Render' }).click();
   // Shown once the whole scene is built. Preparing the graphics card after that can take a minute.
   await expect(page.locator('#pts')).toContainText(/Setting up the lights|Calculating light/, {
-    timeout: 15_000,
+    timeout: 60_000,
   });
 });
 
