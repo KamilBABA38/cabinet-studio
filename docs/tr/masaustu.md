@@ -35,15 +35,16 @@ koyup programı yeniden açın. Dosyadaki fiyatlar eskilerin yerine geçer. Prog
 dosya koyana kadar kalır. `projects.json` yalnızca programda olmayan projeleri ekler, var olanı
 değiştirmez.
 
-Tarayıcıda yaptığınız yeni projeler buraya kendiliğinden gelmez. Tarayıcıda **Projects**, **Save this
-project to a file** ile kaydedin, programda **Open from file** ile açın.
+Tarayıcıda yaptığınız yeni projeler buraya kendiliğinden gelmez. Tarayıcıda **Projects**, **Back up all
+projects** ile hepsini tek dosyaya kaydedin, programda **Projects**, **Open from file** ile o dosyayı açın.
+Var olan projelerin üstüne yazılmaz. Dosyada fiyatlarınız ve müşterileriniz vardır, kimseye göndermeyin.
 
 ## Yeni sürüm ve kaldırma
 
 - Yeni sürümü eskisinin üstüne kurun. Projeleriniz ve fiyatlarınız kalır.
 - Kaldırırken **Delete the application data** kutusunu işaretlemeyin. İşaretlerseniz bu bilgisayardaki
   projeleriniz ve fiyatlarınız silinir.
-- Önemli projeleri ara sıra **Save this project to a file** ile dosyaya da kaydedin.
+- Ara sıra **Projects**, **Back up all projects** ile bütün projelerin yedeğini alın.
 
 ## İnternet yoksa
 

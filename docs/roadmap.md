@@ -18,7 +18,7 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 - [x] Corner cabinets, fillers, panels, automatic toe kick and crown, simple automatic countertops
 - [x] Wall elevations, 3D view, photo render with daylight and evening light, decor
 - [x] Markup, tax, delivery, installation, printed quote / PDF, Excel list
-- [x] Autosave in the browser, projects saved to files
+- [x] Autosave in the browser, projects saved to files, all projects backed up in one file
 - [x] Tools grouped in tabs: Home, Room layout, Items, Surfaces, Annotations, Presentation
 - [x] Light and dark mode
 
@@ -73,7 +73,8 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 - [x] Total price of the kitchen in every door style, with one click to switch
 - [x] Order and installer list without prices, printed or for Excel
 - [ ] Quote versions, and a warning when a quote is older than its design
-- [ ] Discounts and surcharges by catalog or project, accessories and extra costs
+- [x] A discount per project, company logo and own text on the quote
+- [ ] Discounts and surcharges by catalog, extra costs
 - [ ] Contract with payment schedule, order form for the supplier, countertop list
 - [ ] Catalog versions, with prices pinned per design
 
