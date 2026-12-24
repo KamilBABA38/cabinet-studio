@@ -38,7 +38,10 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
   Both pure and unit-tested.
 - `src/geometry.js`: walls at any angle and snapping; `src/shapes.js`: the L, U and box of the Walls
   group; both pure and unit-tested. `P.room.free`: the outside walls were deleted, so the room is the
-  floor between the drawn walls (`roomOfWalls`), renewed by every `commit()`. `src/materials.js`: the
+  floor between the drawn walls (`roomOfWalls`), renewed by every `commit()`.
+- `src/wallmove.js`: which walls move together, where they snap, and pulling a square corner; pure and
+  unit-tested. A drag never changes a wall's size, corners and typed numbers do. Cabinets are not
+  attached to walls and stay where they are; only windows and doors go along. `src/materials.js`: the
   user's countertops, tiles and floors made from photos (IndexedDB, shared by all projects).
 - `src/plan*.js`: a new project from a PDF or photo ([decision 7](docs/decisions/0007-plans-read-by-ai.md)).
   `planread.js` (shape and check of the reading), `planmarks.js` (from texts and rectangles to a

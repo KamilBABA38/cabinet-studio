@@ -8,6 +8,7 @@ import * as D from './doorstyles.js';
 import { LC_DATE, LC_REV, lineCraftItems } from './linecraft.js';
 import * as GAP from './gaps.js';
 import * as M from './moldings.js';
+import * as W from './wallmove.js';
 import * as O from './outside.js';
 import { accessoryText, orderList } from './orderlist.js';
 import {
@@ -686,12 +687,30 @@ function followMolds() {
 }
 /* The outside walls were deleted: the room is the floor between the walls that were drawn */
 const freeRoom = () => !!P.room.free && !!P.room.pts?.every((q) => q.open);
+/* free: true until the drawn walls have a floor with everything on it, then 'walls': from there on the
+   floor always goes with the walls, also when a cabinet stays behind */
+const floorNow = () => G.roomOfWalls(P, isOpening, P.room.free === 'walls');
 function followWalls() {
   if (!freeRoom()) return;
-  const p = G.roomOfWalls(P, isOpening);
+  const p = floorNow();
+  P.room.free = p ? 'walls' : true;
   if (!p) return;
   P.room.pts = p;
   tidyRoom();
+}
+/* Walls are on their own: only their windows and doors go with them, cabinets stay where they are */
+const onWalls = () =>
+  G.attach({ ...P, items: P.items.filter(isOpening) }, isOpening).map((a) => ({
+    ...a,
+    at: [a.i.x, a.i.y],
+  }));
+/* A corner was pulled: windows and doors stay where they were, in the new place of their wall */
+function stayPut(list) {
+  const F = new Map(faces().map((f) => [f.key, f]));
+  G.reattach(
+    P,
+    list.map((a) => (F.has(a.key) ? { ...a, s: G.along(F.get(a.key), ...a.at) } : a)),
+  );
 }
 function commit() {
   followWalls();
@@ -1937,7 +1956,7 @@ function wallsSVG(print, F) {
       s += `<text x="${x}" y="${y + 1.3}" text-anchor="middle" style="font-size:3.8px;font-weight:700;fill:var(--paper)">${wallName(f, F).replace(/^Wall |,.*/g, '')}</text>`;
     }
   if (ui.tool?.cur?.room && !print) return s + '</g>';
-  if (ui.tab === 'room' && !print)
+  if (!print)
     for (const f of F) {
       if (f.key.endsWith(':b') || (!f.wall && freeRoom() && P.walls.length)) continue;
       const [a, b] = [0, f.len].map((q) => G.at(f, q, -f.t / 2));
@@ -2065,13 +2084,17 @@ function overSVG() {
     const [a, b] = [drag.at, drag.to];
     s += `<rect class="mq" x="${Math.min(a[0], b[0])}" y="${Math.min(a[1], b[1])}" width="${Math.abs(a[0] - b[0])}" height="${Math.abs(a[1] - b[1])}"/>`;
   }
-  if (ui.tab === 'room' && !ui.tool && !ui.placing) {
+  /* on the other tabs only the corners of the wall that was clicked */
+  const room = ui.tab === 'room',
+    shown = (key) => room || ui.wsel?.split(':')[0] === key;
+  if ((room || ui.wsel) && !ui.tool && !ui.placing) {
     /* without outside walls the drawn walls have the handles */
     const own = freeRoom() && P.walls.length ? [] : G.outline(P.room);
     own.forEach((q, k) => {
+      if (!shown('s' + k) && !shown('s' + ((k + own.length - 1) % own.length))) return;
       s += `<circle class="vx" data-vx="${k}" cx="${q.x}" cy="${q.y}" r="${r}"/>`;
     });
-    for (const w of P.walls)
+    for (const w of P.walls.filter((w) => shown(w.id)))
       for (const e of ['a', 'b'])
         s += `<circle class="vx" data-vx="${w.id}:${e}" cx="${w[e + 'x']}" cy="${w[e + 'y']}" r="${r}"/>`;
   }
@@ -3227,7 +3250,7 @@ function drawPlan() {
         ][Math.min(2, T.pts.length)],
       }[T.k]
     : ui.tab === 'room' && !ui.placing
-      ? 'Drag a corner or a wall to change the room. Click a wall for its exact size. Right drag: move the view.'
+      ? 'Drag a wall to move it. Drag a corner to change the size, or click a wall and type it. Right drag: move the view.'
       : ui.placing?.type === 'accessory'
         ? M.MOLDS[ui.placing.code]
           ? `${ui.placing.code}: point at a row of cabinets and click. It takes the length of the whole row. Esc to cancel.`
@@ -3247,7 +3270,7 @@ function drawPlan() {
                 ? 'Drag one of them to move them all. Shift+click: add or take out one. Delete: remove all. Esc: done.'
                 : L(
                     'Soldan dolap seç, plana tıkla. Taşı: sürükle. R: döndür. Delete: sil. Ctrl+D: çoğalt.',
-                    'Drag a cabinet to move it. Drag over the floor: select several. Right drag: move the view. R: rotate. Delete: remove.',
+                    'Drag a cabinet or a wall to move it. Drag over the floor: select several. Right drag: move the view. R: rotate. Delete: remove.',
                   );
 }
 /* Exact length and angle for the wall being drawn */
@@ -4481,7 +4504,7 @@ function tidyRoom() {
 /* Changes walls and carries along what stands on them. fn gets the corners and returns new ones,
    or nothing when it only changed inner walls. */
 function editWalls(fn) {
-  const list = G.attach(P, isOpening),
+  const list = onWalls(),
     p = fn(G.outline(P.room).map((q) => ({ ...q })));
   if (p && G.tangled(p)) {
     toast('The walls would run through each other. Nothing was changed.');
@@ -4765,10 +4788,7 @@ function reseat(old) {
     if (OPEN.has(i.type)) {
       if (i.rot === 90) i.x = P.room.w + i.d / 2;
       if (i.rot === 180) i.y = P.room.d + i.d / 2;
-      continue;
     }
-    if (i.rot === 90 && Math.abs(i.x + i.d / 2 - old.w) < 1) i.x = P.room.w - i.d / 2;
-    if (i.rot === 180 && Math.abs(i.y + i.d / 2 - old.d) < 1) i.y = P.room.d - i.d / 2;
   }
 }
 const ACT = {
@@ -5001,7 +5021,7 @@ const ACT = {
     const k = +ui.wsel.slice(1),
       n = G.outline(P.room).length,
       m = k ? k - 1 : n - 2,
-      list = G.attach(P, isOpening),
+      list = onWalls(),
       p = G.outline(P.room).map((q) => ({ ...q }));
     p.splice(k, 1);
     if (G.tangled(p)) {
@@ -6064,7 +6084,25 @@ function wallChange(k, t) {
   editWalls((p) => {
     if (w) {
       if (k === 'len') {
-        G.stretchWall(P.walls, w.id, v);
+        const l = Math.hypot(w.bx - w.ax, w.by - w.ay),
+          far = G.endsAt(P.walls, { x: w.bx, y: w.by }, w.id)[0]?.w,
+          rest = P.walls.filter((q) => q.id !== w.id),
+          loop =
+            far &&
+            G.endsAt(P.walls, { x: w.ax, y: w.ay }, w.id).some((q) =>
+              W.connected({ ...P, walls: rest }, far.id).walls.has(q.w.id),
+            );
+        if (
+          !loop ||
+          !W.pullCorner(
+            P.walls,
+            w.id,
+            'b',
+            ((w.bx - w.ax) * (v - l)) / l,
+            ((w.by - w.ay) * (v - l)) / l,
+          )
+        )
+          G.stretchWall(P.walls, w.id, v);
       } else if (k === 'h') w.h = v >= P.room.h ? null : v;
       else {
         /* windows and doors in the wall get its new depth */
@@ -6404,13 +6442,16 @@ function grab(e, p) {
   ui.sel = ui.nsel = ui.tsel = null;
   if (w != null) ui.wsel = w;
   ui.vb ??= planBox();
+  const group = vx == null && W.connected(P, w.includes(':') ? w.split(':')[0] : 'room');
   drag = {
     ...base,
     vx,
     w,
+    group,
+    snaps: group && W.snapPoints(P, group),
     pts: G.outline(P.room).map((q) => ({ ...q })),
     walls: structuredClone(P.walls),
-    list: G.attach(P, isOpening),
+    list: onWalls(),
   };
   drawPlan();
   renderProps();
@@ -6462,69 +6503,89 @@ function moveGrabbed(e) {
   const near = (v, a) => a.find((q) => Math.abs(q - v) < tol) ?? Math.round(v);
   const id = (d.vx ?? d.w).split(':')[0],
     w0 = d.walls.find((q) => q.id === id);
-  if (w0) {
-    const w = P.walls.find((q) => q.id === id);
-    if (d.vx) {
-      const end = d.vx.endsWith(':a') ? 'a' : 'b',
-        o = end === 'a' ? 'b' : 'a',
-        /* everything connected at this corner moves together */
-        with0 = G.endsAt(d.walls, { x: w0[end + 'x'], y: w0[end + 'y'] }, id),
-        near0 = [
-          ...G.outline(P.room),
-          ...d.walls
-            .filter((v) => v.id !== id && !with0.some((n) => n.w === v))
-            .flatMap((v) => [
-              { x: v.ax, y: v.ay },
-              { x: v.bx, y: v.by },
-            ]),
-        ].find((v) => Math.hypot(v.x - p[0], v.y - p[1]) < tol),
-        q =
-          near0 ??
-          G.aim({ x: w0[o + 'x'], y: w0[o + 'y'] }, ...p, {
-            step: e.shiftKey ? 0 : ui.step,
-            guides: G.outline(P.room),
-            F: solid().filter((f) => f.wall !== id && !with0.some((n) => n.w.id === f.wall)),
-            tol,
-          });
-      if (Math.hypot(q.x - w0[o + 'x'], q.y - w0[o + 'y']) < 3) return;
-      for (const n of [{ w, e: end }, ...with0]) {
-        const v = P.walls.find((x) => x.id === n.w.id);
-        v[n.e + 'x'] = q.x;
-        v[n.e + 'y'] = q.y;
-      }
-    } else {
-      const joined =
-        G.teesOn(d.walls, id).length ||
-        ['a', 'b'].some((k) => G.endsAt(d.walls, { x: w0[k + 'x'], y: w0[k + 'y'] }, id).length);
-      if (joined) {
-        /* sideways only: the walls it is connected to get longer or shorter */
-        const l = Math.hypot(w0.bx - w0.ax, w0.by - w0.ay),
-          all = structuredClone(d.walls);
-        G.pushWall(all, id, Math.round((dx * -(w0.by - w0.ay) + dy * (w0.bx - w0.ax)) / l));
-        if (all.some((v) => Math.hypot(v.bx - v.ax, v.by - v.ay) < 3)) return;
-        P.walls = all;
-      } else
-        for (const k of ['ax', 'bx', 'ay', 'by']) w[k] = w0[k] + Math.round(k[1] === 'x' ? dx : dy);
+  if (d.group) {
+    /* everything that is connected moves as it is: no wall gets another size */
+    const [x, y] = W.snapMove(d.snaps, dx, dy, tol);
+    P.walls = d.walls.map((v) =>
+      d.group.walls.has(v.id)
+        ? { ...v, ax: v.ax + x, bx: v.bx + x, ay: v.ay + y, by: v.by + y }
+        : { ...v },
+    );
+    if (d.group.room) P.room.pts = d.pts.map((q) => ({ ...q, x: q.x + x, y: q.y + y }));
+  } else if (w0) {
+    /* a room of drawn walls has no corners of its own to snap to */
+    const corners = freeRoom() ? [] : d.pts,
+      end = d.vx.endsWith(':a') ? 'a' : 'b',
+      o = end === 'a' ? 'b' : 'a',
+      /* everything connected at this corner moves together */
+      with0 = G.endsAt(d.walls, { x: w0[end + 'x'], y: w0[end + 'y'] }, id),
+      near0 = [
+        ...corners,
+        ...d.walls
+          .filter((v) => v.id !== id && !with0.some((n) => n.w === v))
+          .flatMap((v) => [
+            { x: v.ax, y: v.ay },
+            { x: v.bx, y: v.by },
+          ]),
+      ].find((v) => Math.hypot(v.x - p[0], v.y - p[1]) < tol),
+      q =
+        near0 ??
+        G.aim({ x: w0[o + 'x'], y: w0[o + 'y'] }, ...p, {
+          step: e.shiftKey ? 0 : ui.step,
+          guides: corners,
+          F: solid().filter((f) => f.wall !== id && !with0.some((n) => n.w.id === f.wall)),
+          tol,
+        });
+    if (Math.hypot(q.x - w0[o + 'x'], q.y - w0[o + 'y']) < 3) return;
+    /* a square corner stays square; Shift: any angle */
+    const all = structuredClone(d.walls),
+      by = near0
+        ? [q.x - w0[end + 'x'], q.y - w0[end + 'y']]
+        : [Math.round(p[0] - w0[end + 'x']), Math.round(p[1] - w0[end + 'y'])];
+    if (!e.shiftKey && W.pullCorner(all, id, end, ...by)) {
+      if (all.some((v) => Math.hypot(v.bx - v.ax, v.by - v.ay) < 3)) return;
+      P.walls = all;
+      stayPut(d.list);
+      if (freeRoom()) P.room.pts = floorNow() ?? P.room.pts;
+      return;
+    }
+    P.walls = structuredClone(d.walls);
+    for (const n of [{ w: w0, e: end }, ...with0]) {
+      const v = P.walls.find((x) => x.id === n.w.id);
+      v[n.e + 'x'] = q.x;
+      v[n.e + 'y'] = q.y;
     }
   } else {
-    let q;
-    if (d.vx != null) {
-      const k = +d.vx,
-        n = d.pts.length,
-        a = d.pts[(k + 1) % n],
-        z = d.pts[(k + n - 1) % n];
+    const k = +d.vx,
+      n = d.pts.length,
+      a = d.pts[(k + 1) % n],
+      z = d.pts[(k + n - 1) % n],
+      to = [near(p[0], [a.x, z.x]), near(p[1], [a.y, z.y])];
+    /* a square room stays square; Shift: only this corner moves */
+    let q =
+      !e.shiftKey &&
+      W.pullRoomCorner(
+        { pts: d.pts },
+        k,
+        Math.round(p[0] - d.pts[k].x),
+        Math.round(p[1] - d.pts[k].y),
+      );
+    if (q && q.some((v, j) => Math.hypot(v.x - q[(j + 1) % n].x, v.y - q[(j + 1) % n].y) < 3))
+      return;
+    const square = !!q;
+    if (!q) {
       q = d.pts.map((v) => ({ ...v }));
-      q[k].x = near(p[0], [a.x, z.x]);
-      q[k].y = near(p[1], [a.y, z.y]);
-    } else {
-      const f = G.faces({ room: { ...P.room, pts: d.pts } })[+id.slice(1)];
-      q = G.pushSide(d.pts, f.side, Math.round(dx * f.n[0] + dy * f.n[1]));
+      [q[k].x, q[k].y] = to;
     }
     if (G.tangled(q)) return;
     P.room.pts = q;
+    if (square) {
+      stayPut(d.list);
+      return;
+    }
   }
   G.reattach(P, d.list);
-  if (freeRoom()) P.room.pts = G.roomOfWalls(P, isOpening) ?? P.room.pts;
+  if (freeRoom()) P.room.pts = floorNow() ?? P.room.pts;
 }
 document.addEventListener('pointermove', (e) => {
   if (ui.tool && ui.view === 'plan' && !drag && overPlan(e)) {
@@ -6600,8 +6661,8 @@ document.addEventListener('pointerup', (e) => {
   } else if (d.mv) {
     if (d.list) {
       const id = (d.vx ?? d.w).split(':')[0];
-      if (P.walls.some((w) => w.id === id)) {
-        const list = G.attach(P, isOpening);
+      if (!d.group && P.walls.some((w) => w.id === id)) {
+        const list = onWalls();
         G.joinWalls(P.walls, [id]);
         G.reattach(P, list);
       }

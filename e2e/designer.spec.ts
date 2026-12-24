@@ -412,11 +412,12 @@ test('a U beside the kitchen snaps to its wall, and its walls stay connected', a
   expect(Math.min(...walls.flatMap((q) => [q.ax, q.bx]))).toBe(w + 4.5);
   expect(walls.map((q) => q.ay)).toEqual([-2.25, -2.25, d + 2.25]);
 
-  // Moving the wall across keeps the other two connected to it.
-  const x = walls[1]?.ax ?? 0;
-  await dragPlan(page, [x, d / 2], [x + 20, d / 2]);
-  const moved = (await roomOf(page)).walls;
-  expect([moved[0]?.bx, moved[1]?.ax, moved[2]?.ax]).toEqual([x + 20, x + 20, x + 20]);
+  // Pulling a corner makes the room bigger, and its walls stay square and connected.
+  const x = walls[1]?.ax ?? 0,
+    y = walls[1]?.ay ?? 0;
+  await dragPlan(page, [x, y], [x + 20, y]);
+  const pulled = (await roomOf(page)).walls;
+  expect([pulled[0]?.bx, pulled[1]?.ax, pulled[2]?.ax]).toEqual([x + 20, x + 20, x + 20]);
 
   await placeAt(page, 'B24', w + 50, 14);
   await expect(page.locator('#svg .bad')).toHaveCount(0);
@@ -1284,6 +1285,75 @@ test('the old room can be deleted, and the new walls become the room', async ({ 
   await openView(page, 'Plan');
   for (let n = 0; n < 2; n++) await page.getByRole('button', { name: 'Undo' }).click();
   await expect.poll(room).toMatchObject({ size: [156, 150], solid: 4 });
+});
+
+test('walls move from every tab with what is connected to them, and cabinets stay', async ({
+  page,
+}) => {
+  interface Spot {
+    code: string;
+    x: number;
+    y: number;
+  }
+  const spot = (all: Spot[], code: string) => {
+    const i = all.find((q) => q.code === code);
+    if (!i) throw new Error('No ' + code);
+    return [i.x, i.y] as const;
+  };
+  const before = await places(page);
+  const size = (await roomOf(page)).room;
+
+  // On the Home tab the back wall takes the whole room along. The sink stays, its window goes.
+  await dragPlan(page, [100, -2.5], [110, -22.5]);
+  const after = await places(page);
+  const sink = [spot(before, 'SB36'), spot(after, 'SB36')] as const;
+  const glass = [spot(before, 'WIN30'), spot(after, 'WIN30')] as const;
+  // The corner of the room is always at 0, so what stays has other numbers now.
+  expect([sink[1][0] - sink[0][0], sink[1][1] - sink[0][1]]).toEqual([-10, 20]);
+  expect(glass[1]).toEqual(glass[0]);
+  expect((await roomOf(page)).room).toEqual(size);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  expect(await places(page)).toEqual(before);
+
+  // A click on a wall shows its size, also here, and its corners to pull.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.vx')).toHaveCount(0);
+  await clickPlan(page, 100, -2.5);
+  await expect(page.locator('[data-wset=len]')).toHaveValue('156"');
+  await expect(page.locator('.vx')).toHaveCount(2);
+  await dragPlan(page, [156, 0], [176, 0]);
+  expect((await roomOf(page)).room).toMatchObject({ w: 176, d: 150 });
+  expect((await roomOf(page)).room.pts).toBeUndefined();
+  expect(await places(page)).toEqual(before);
+  await page.locator('[data-wset=len]').fill('160');
+  await page.locator('[data-wset=len]').press('Enter');
+  expect((await roomOf(page)).room).toMatchObject({ w: 160, d: 150 });
+});
+
+test('a loose wall moves by itself, and connected walls move together', async ({ page }) => {
+  await newProject(page);
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await page.locator('#svg').hover();
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 200);
+  const draw = async (...points: [number, number][]) => {
+    await page.getByRole('button', { name: 'Straight wall' }).click();
+    for (const [x, y] of points) await clickPlan(page, x, y);
+    await page.getByRole('button', { name: 'Finish' }).click();
+  };
+  await draw([240, 0], [340, 0], [340, 90]);
+  await draw([240, 140], [340, 140]);
+  await page.getByRole('tab', { name: 'Home' }).click();
+  const walls = async () => (await roomOf(page)).walls.map((w) => [w.ax, w.ay, w.bx, w.by]);
+  const [a = [], b = [], c = []] = await walls();
+  await dragPlan(page, [290, 140], [300, 163]);
+  expect(await walls()).toEqual([a, b, [250, 163, 350, 163]]);
+  expect(c).toEqual([240, 140, 340, 140]);
+  await dragPlan(page, [290, 0], [320, 30]);
+  expect(await walls()).toEqual([
+    [270, 30, 370, 30],
+    [370, 30, 370, 120],
+    [250, 163, 350, 163],
+  ]);
 });
 
 test('Save file saves the design, the quote or the layout by itself', async ({ page }) => {
