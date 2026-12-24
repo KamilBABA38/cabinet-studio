@@ -133,6 +133,37 @@ export function sortText(text, find) {
   return { is: 'note' };
 }
 
+/* The texts that a PDF gives away, in the shape of a page: a word can come in pieces there.
+   list: [{ text, box, up }] with boxes in points of a page of w x h, in the order of the file; `up` is
+   for writing that runs up or down the page. */
+export function textsOf(list, w, h) {
+  const out = [];
+  for (const { text, box, up = false } of list) {
+    if (!plain(text)) continue;
+    const last = out.at(-1);
+    if (last && last.up === up) {
+      const [a, b] = [last.box, box],
+        v = up ? 1 : 0,
+        high = b[3 - v] - b[1 - v],
+        level = Math.abs(a[1 - v] - b[1 - v]) + Math.abs(a[3 - v] - b[3 - v]) < high * 0.5,
+        gap = Math.max(b[v] - a[v + 2], a[v] - b[v + 2]);
+      if (level && gap > -high * 0.3 && gap < high * 0.4) {
+        last.text += (gap > high * 0.15 ? ' ' : '') + text;
+        last.box = [0, 1, 2, 3].map((k) => Math[k < 2 ? 'min' : 'max'](a[k], b[k]));
+        continue;
+      }
+    }
+    out.push({ text, box, up });
+  }
+  return out.map((t) => ({
+    text: plain(t.text),
+    bbox_2d: t.box.map((q, k) => Math.round((q / (k % 2 ? h : w)) * 1000)),
+  }));
+}
+/* Enough cabinet codes among them to trust that the writing on the page is not part of a picture */
+export const enough = (texts, find) =>
+  texts.filter((t) => sortText(t.text, find)?.is === 'item').length >= 3;
+
 const itemOf = (more) => ({
   row: 'floor',
   wall: '',
@@ -149,9 +180,10 @@ const itemOf = (more) => ({
   ...more,
 });
 
-/* pages: [{ room, texts, boxes, w, h }], w and h of the picture in points.
+/* pages: [{ room, texts, boxes, w, h, page }], w and h of the picture in points, page its number.
+   plan: the number of the page that the user says is the plan.
    find: (code) => [catalog entry or null, door style]. Returns an answer for checkedPlan(). */
-export function planFromMarks(pages, find) {
+export function planFromMarks(pages, find, plan) {
   const doubts = [],
     notes = [],
     doubt = (text, page) => doubts.push({ text, page });
@@ -162,7 +194,7 @@ export function planFromMarks(pages, find) {
     const have = (list, b) => list.filter((q) => key(q.text) === key(b.text)).length;
     for (const b of boxes) if (b.text && have(texts, b) < have(boxes, b)) texts.push(b);
     return {
-      page: k + 1,
+      page: p.page ?? k + 1,
       w: p.w || 1000,
       h: p.h || 1000,
       room: boxOf(p.room),
@@ -172,7 +204,9 @@ export function planFromMarks(pages, find) {
   });
   const count = (p) => p.texts.filter((t) => t.is === 'item').length,
     isRoom = (p) => p.room && p.room[2] - p.room[0] > 150 && p.room[3] - p.room[1] > 150,
-    main = read.filter(isRoom).reduce((a, b) => (a && count(a) >= count(b) ? a : b), null);
+    main =
+      read.find((p) => p.page === plan && isRoom(p)) ??
+      read.filter(isRoom).reduce((a, b) => (a && count(a) >= count(b) ? a : b), null);
   const answer = {
     name: '',
     customer: '',

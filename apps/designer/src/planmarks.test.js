@@ -1,7 +1,7 @@
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { lineCraftItems } from './linecraft.js';
-import { planFromMarks, sortText } from './planmarks.js';
+import { enough, planFromMarks, sortText, textsOf } from './planmarks.js';
 import { checkReading } from './planread.js';
 
 const items = lineCraftItems(),
@@ -308,6 +308,55 @@ describe('the room', () => {
     expect(p.walls[0].page).toBe(2);
     expect(p.notes.map((n) => [n.text, n.page])).toContainEqual(['white shaker, call first', 1]);
     expect(says(p)).toContain('The room is taken from page 2');
+  });
+  it('takes the room from the page that the user chose, and keeps the numbers of the pages', () => {
+    const page = (n, ...codes) => ({
+        room: [100, 100, 900, 900],
+        texts: codes.map((text, k) => ({ text, bbox_2d: [120 + 90 * k, 120, 180 + 90 * k, 160] })),
+        boxes: [],
+        w: 1500,
+        h: 1050,
+        page: n,
+      }),
+      pages = [page(2, 'B24', 'B30'), page(5, 'B18')],
+      find = (code) => [lineCraftItems().find((i) => i.code === code) ?? null, null],
+      codes = (chosen) => planFromMarks(pages, find, chosen).items.map((i) => [i.code, i.page]);
+    expect(codes(5)).toEqual([['B18', 5]]);
+    expect(codes(2)).toEqual([
+      ['B24', 2],
+      ['B30', 2],
+    ]);
+    expect(codes(undefined)).toHaveLength(2);
+  });
+  it('puts the pieces of a word in a PDF together, and nothing else', () => {
+    const at = (text, ...box) => ({ text, box });
+    expect(
+      textsOf(
+        [
+          at("13'", 100, 50, 120, 62),
+          at('6"', 123, 50, 135, 62),
+          at('B', 200, 100, 208, 112),
+          at('24', 208, 100, 222, 112),
+          at('B30', 240, 100, 262, 112),
+          at(' ', 262, 100, 266, 112),
+          at('W2430', 240, 114, 280, 126),
+          { ...at("11'", 500, 300, 512, 330), up: true },
+          { ...at('4"', 500, 280, 512, 297), up: true },
+        ],
+        1000,
+        500,
+      ),
+    ).toEqual([
+      { text: '13\' 6"', bbox_2d: [100, 100, 135, 124] },
+      { text: 'B24', bbox_2d: [200, 200, 222, 224] },
+      { text: 'B30', bbox_2d: [240, 200, 262, 224] },
+      { text: 'W2430', bbox_2d: [240, 228, 280, 252] },
+      { text: '11\' 4"', bbox_2d: [500, 560, 512, 660] },
+    ]);
+    const find = (code) => [lineCraftItems().find((i) => i.code === code) ?? null, null],
+      said = (...all) => all.map((text) => ({ text }));
+    expect(enough(said('B24', 'SB36', 'W2430'), find)).toBe(true);
+    expect(enough(said('Scanned with a phone', 'B24', 'page 1 of 2'), find)).toBe(false);
   });
   it('finds no room on a page without one', () => {
     expect(() => plan({ room: [0, 0, 0, 0], texts: [], boxes: [] })).toThrow('No walls');

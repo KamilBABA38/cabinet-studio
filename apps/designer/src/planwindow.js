@@ -8,6 +8,7 @@
    Nothing here changes the open project. The state outlives the window, so that closing it by
    mistake never costs a reading that was paid for. */
 import { buildPlan, markKey } from './planbuild.js';
+import { buildLines, planFromLines } from './planlines.js';
 import { MOST_PAGES, PageError, drawPage, openFiles, toSend } from './planpages.js';
 import { KINDS, OPENINGS, ReadError } from './planread.js';
 
@@ -18,6 +19,8 @@ export function planWindow(app) {
   const { esc, fmt, reader } = app;
   let step = 'files',
     pages = [],
+    main = null, // the page that the user said is the plan
+    also = false, // read the writing on the other pages too
     busy = '',
     problem = null,
     reading = null, // what was read, with the corrections of the user
@@ -35,23 +38,50 @@ export function planWindow(app) {
   const btn = (act, text, more = '') => `<button data-pl="${act}" ${more}>${text}</button>`;
 
   /* ----- Choosing the pages ----- */
+  /* One page becomes the plan, and each page takes minutes. Until the user says which one it is, it
+     is one that can be copied from its lines, then the one with the most cabinet codes that a PDF gives
+     away, or else the first. An elevation can have more codes than the plan. */
+  const planPage = () => {
+      const worth = (p) => (exactOf(p) ? 1e4 : 0) + (p.codes || 0);
+      return pages.includes(main)
+        ? main
+        : pages.reduce((a, b) => (a && worth(a) >= worth(b) ? a : b), null);
+    },
+    toRead = () => pages.filter((p) => also || p === planPage()),
+    /* what the lines of a design program say, or null for a scan or a photo */
+    exactOf = (p) => {
+      if (p && p.exact === undefined) p.exact = p.lines ? planFromLines(p.lines, app.kit()) : null;
+      return p?.exact ?? null;
+    };
+  const EXACT = {
+    title: 'This page is read exactly, in a second',
+    lines: [
+      'It was saved by a design program, so the walls and cabinets in it are real lines and the codes are real text. The app copies them as they are, without the AI. Nothing is sent anywhere.',
+      'You check everything before the new layout is made.',
+    ],
+    button: 'Read the plan',
+    cost: null,
+  };
   function filesHTML() {
     const n = pages.length,
-      ask = reader.key,
-      before = reader.before(pages.flatMap((p) => p.images)),
+      exact = n ? exactOf(planPage()) : null,
+      ask = exact ? null : reader.key,
+      before = exact ? EXACT : reader.before(toRead().flatMap((p) => p.images)),
       para = (t, cls = '') => `<p class="${cls}">${esc(t)}</p>`,
       shots = pages
         .map(
           (p, k) =>
-            `<figure><img src="${p.url}" alt="Page ${k + 1}"><figcaption>Page ${k + 1}</figcaption>
-            <div>${btn('turn', 'Turn', `data-k="${k}" aria-label="Turn page ${k + 1}"`)}${btn('take', 'Remove', `data-k="${k}" aria-label="Remove page ${k + 1}"`)}</div></figure>`,
+            `<figure class="${n > 1 && p === planPage() ? 'on' : ''}"><img src="${p.url}" alt="Page ${k + 1}"><figcaption>Page ${k + 1}</figcaption>
+            ${n > 1 ? btn('main', p === planPage() ? 'This is the plan' : 'Use as the plan', `data-k="${k}" aria-pressed="${p === planPage()}"`) : ''}<div>${btn('turn', 'Turn', `data-k="${k}" aria-label="Turn page ${k + 1}"`)}${btn('take', 'Remove', `data-k="${k}" aria-label="Remove page ${k + 1}"`)}</div></figure>`,
         )
         .join('');
     return `<h2>New from a plan</h2>
     <div class="plbody"><div class="plstart">
       <p class="mut">Add every page that shows this room: PDF files, scans, or photos of a sketch. Handwriting is read too. Use only one room at a time.</p>
       <button class="drop" data-pl="pick"><b>${n ? 'Add more pages' : 'Choose files'}</b><span class="mut">or drop them here. PDF, JPG or PNG, up to ${MOST_PAGES} pages.</span></button>
+      ${n > 1 ? '<p>Which page shows the room from above, with the cabinets? Only that page is read.</p>' : ''}
       ${n ? `<div class="plshots">${shots}</div><p class="mut">Turn pages that are not upright. It helps the reading.</p>` : ''}
+      ${n > 1 && !exact ? `<label class="pluse"><input type="checkbox" data-also ${also ? 'checked' : ''}> Also copy the writing on the other pages as notes. This takes much longer.</label>` : ''}
       ${
         !ask
           ? ''
@@ -82,14 +112,14 @@ export function planWindow(app) {
       ${btn('read', esc(before.button), `class="pri" ${n && !busy ? '' : 'disabled'}`)}</div>`;
   }
   const waitHTML = () => `<h2>New from a plan</h2>
-    <div class="plwait" role="status"><progress></progress><b id="plstep">Starting…</b>
+    <div class="plwait" role="status"><progress max="100"></progress><b id="plstep">Starting…</b>
       <p class="mut">This can take a few minutes. You can close this window and go on working.</p></div>
     <div class="plfoot"><span class="grow"></span><button data-act="close">Close</button>${btn('stop', 'Stop')}</div>`;
 
   /* ----- Checking what was read ----- */
   const left = (m) => m.level === 'ask' || (m.level === 'check' && !m.ok);
   function rebuild() {
-    built = buildPlan(reading, app.kit());
+    built = (reading.lines ? buildLines : buildPlan)(reading, app.kit());
     view = built.room ? app.preview(built) : null;
     for (const ref of view?.clashes ?? []) {
       const m = {
@@ -161,6 +191,60 @@ export function planWindow(app) {
         page(i.page),
     );
   }
+  /* The list for a plan that was read from its lines: places and sizes are exact, so only what the
+     page does not say is asked */
+  function linesHTML(section) {
+    const r = reading,
+      n = r.lines.items.length,
+      row1 = (i, k) =>
+        row(
+          `item:${k}`,
+          !i.use,
+          use(`items.${k}.use`, i.use, i.label || i.code) +
+            (i.code
+              ? field(`items.${k}.code`, i.code, 'Code', 'list="plcodes"')
+              : `<span class="mut">${esc(KINDS[i.kind])}</span>`),
+        );
+    return (
+      section(
+        'Copied from the lines of the plan',
+        `<p>${n} cabinets, panels and appliances, ${r.lines.walls.length} walls and ${r.openings.length} ${r.openings.length === 1 ? 'window or door' : 'windows and doors'}. Every place is as it is drawn.</p>` +
+          r.lines.lost
+            .map(
+              (_, k) => `<div class="plrow" data-ref="doubt:${k}">${marksHTML(`doubt:${k}`)}</div>`,
+            )
+            .join('') +
+          ['style', 'crown']
+            .map(
+              (ref) =>
+                marksHTML(ref) && `<div class="plrow" data-ref="${ref}">${marksHTML(ref)}</div>`,
+            )
+            .join(''),
+      ) +
+      section(
+        'Project',
+        `<div class="plrow"><div class="plfields">${field('name', r.name, 'Name', 'placeholder="New project"')}${field('customer', r.customer, 'Customer')}${field('address', r.address, 'Address')}</div></div>`,
+      ) +
+      section(
+        'Room',
+        row('ceiling', false, size('ceiling', r.ceiling, 'Ceiling height', built.room?.h)),
+      ) +
+      section(
+        'Windows and doors',
+        r.openings
+          .map((o, k) =>
+            row(
+              `open:${k}`,
+              !o.use,
+              use(`openings.${k}.use`, o.use, `${OPENINGS[o.kind]} ${fmt(o.w)} wide`) +
+                choice(`openings.${k}.kind`, o.kind, 'What', OPENINGS),
+            ),
+          )
+          .join(''),
+      ) +
+      section('Cabinets and appliances', r.items.map(row1).join(''))
+    );
+  }
   function reviewHTML() {
     const r = reading,
       walls = Object.fromEntries(
@@ -200,15 +284,18 @@ export function planWindow(app) {
           .kit()
           .items.map((c) => `<option value="${esc(c.code)}">${esc(c.name)}</option>`)
           .join('')}</datalist>
-        ${section(
-          'The AI was not sure about',
-          r.doubts
-            .map(
-              (d, k) =>
-                `<div class="plrow" data-ref="doubt:${k}">${marksHTML(`doubt:${k}`)}${page(d.page)}</div>`,
-            )
-            .join(''),
-        )}
+        ${
+          r.lines
+            ? linesHTML(section)
+            : `${section(
+                'The AI was not sure about',
+                r.doubts
+                  .map(
+                    (d, k) =>
+                      `<div class="plrow" data-ref="doubt:${k}">${marksHTML(`doubt:${k}`)}${page(d.page)}</div>`,
+                  )
+                  .join(''),
+              )}
         ${section(
           'Project',
           `<div class="plrow"><div class="plfields">${field('name', r.name, 'Name', 'placeholder="New project"')}${field('customer', r.customer, 'Customer')}${field('address', r.address, 'Address')}</div></div>`,
@@ -283,7 +370,8 @@ export function planWindow(app) {
             )
             .join(''),
           '<p class="mut">These are put under the new plan.</p>',
-        )}
+        )}`
+        }
       </div>
     </div>
     <div class="plfoot">${footHTML()}</div>`;
@@ -356,7 +444,39 @@ export function planWindow(app) {
     i.click();
   }
 
+  /* A plan from a design program needs no reader */
+  function copy(exact) {
+    reading = {
+      lines: exact,
+      name: '',
+      customer: '',
+      address: '',
+      ceiling: { value: null, written: '', sure: false },
+      items: structuredClone(exact.items),
+      openings: structuredClone(exact.windows),
+      walls: [],
+      islands: [],
+      notes: [],
+      doubts: [],
+      ok: {},
+    };
+    cost = 0;
+    seen = [...pages];
+    at = pages.indexOf(planPage());
+    zoom = 1;
+    tab = 'new';
+    sure = false;
+    problem = null;
+    rebuild();
+    step = 'check';
+    render();
+  }
   async function read() {
+    const exact = exactOf(planPage());
+    if (exact) {
+      copy(exact);
+      return;
+    }
     const field = root()?.querySelector('#plkey');
     if (field) {
       const key = field.value.trim();
@@ -372,25 +492,29 @@ export function planWindow(app) {
     problem = null;
     step = 'wait';
     render();
-    const sent = [...pages];
+    const sent = [...pages],
+      plan = sent.indexOf(planPage()),
+      images = toRead();
     try {
       const done = await reader.read({
-        images: toSend(sent),
+        images: toSend(sent).filter((i) => images.includes(sent[i.page - 1])),
         pages: sent.length,
+        plan: plan + 1,
         codes: app.kit().items.map((c) => c.code),
         find: app.kit().find,
         key: reader.key && app.getKey(),
         signal: mine.signal,
-        step: (text) => {
+        step: (text, done) => {
           const t = run === mine && root()?.querySelector('#plstep');
           if (t && t.textContent !== text) t.textContent = text;
+          if (t && done != null) t.previousElementSibling.value = Math.round(done * 100);
         },
       });
       if (run !== mine) return;
       cost = done.cost;
       reading = { ...done.plan, ok: {} };
       seen = sent;
-      at = 0;
+      at = plan;
       zoom = 1;
       tab = 'plan';
       sure = false;
@@ -494,6 +618,7 @@ export function planWindow(app) {
     const done = built;
     step = 'files';
     pages = [];
+    also = false;
     sure = false;
     app.hide();
     app.create(done, reading, texts);
@@ -515,6 +640,10 @@ export function planWindow(app) {
       }
       busy = '';
       refresh();
+    },
+    main(b) {
+      main = pages[b.dataset.k];
+      render();
     },
     take(b) {
       if (busy) return;
@@ -591,6 +720,10 @@ export function planWindow(app) {
   });
   document.addEventListener('change', (e) => {
     if (e.target.matches?.('.box.plan [data-path]')) correct(e.target);
+    if (e.target.matches?.('.box.plan [data-also]')) {
+      also = e.target.checked;
+      render();
+    }
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && e.target.matches?.('.box.plan input[data-path]')) e.target.blur();

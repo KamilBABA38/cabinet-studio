@@ -1,7 +1,7 @@
 /* The free reader: an open AI model that runs on the user's own computer with Ollama. No page leaves
    the computer and nothing costs money. The only file that talks to it; planread.js says what a
    reader is. The model copies what is written and where, planmarks.js works out the room. */
-import { planFromMarks } from './planmarks.js';
+import { enough, planFromMarks } from './planmarks.js';
 import { ReadError, checkedPlan } from './planread.js';
 
 export const MODEL = 'qwen3-vl:8b-instruct';
@@ -11,8 +11,10 @@ const address = () =>
   globalThis.CABINET_STUDIO_FILES
     ? 'https://reader.localhost/chat'
     : 'http://127.0.0.1:11434/api/chat';
-/* Larger pictures need more memory than a graphics card of 8 GB has */
-const LONG = 1600,
+/* A picture of 1600 and more room for the answer were read no better, and took almost twice as long: a
+   graphics card of 8 GB has too little memory for them. `num_gpu` stays out: when other programs use the
+   card, forcing the whole model onto it can take three times as long. */
+const LONG = 1280,
   MOST_WAIT = 6 * 60 * 1000;
 
 const box = { type: 'array', items: { type: 'integer' }, minItems: 4, maxItems: 4 },
@@ -20,29 +22,44 @@ const box = { type: 'array', items: { type: 'integer' }, minItems: 4, maxItems: 
     type: 'array',
     items: {
       type: 'object',
-      properties: { text: { type: 'string' }, bbox_2d: box },
-      required: ['text', 'bbox_2d'],
+      properties: { t: { type: 'string' }, b: box },
+      required: ['t', 'b'],
     },
-  };
+  },
+  boxes = { type: 'array', items: box };
+/* Short names and no spaces: every letter of the answer takes time */
+const SHAPE =
+  'All bounding boxes are [x1,y1,x2,y2] from 0 to 1000. Answer with compact JSON on one line, without spaces or line breaks.';
 const FORMAT = {
   type: 'object',
-  properties: { room: box, texts: marks, boxes: marks },
+  properties: { room: box, texts: marks, boxes },
   required: ['room', 'texts', 'boxes'],
 };
 const ASK = `This is a floor plan of a kitchen seen from above, drawn by hand.
 "room": the bounding box of the outline of the room, the large rectangle made by the walls.
-"texts": every piece of writing on the page, copied exactly, each with its bounding box. Some writing may be sideways. Do not leave any out.
-"boxes": every smaller rectangle drawn inside the room (a cabinet or an appliance), with its bounding box and the writing inside it.
-All bounding boxes are [x1, y1, x2, y2] from 0 to 1000.`;
+"texts": every piece of writing on the page, copied exactly as "t", each with its bounding box "b". Some writing may be sideways. Do not leave any out.
+"boxes": the bounding box of every smaller rectangle drawn inside the room (a cabinet or an appliance).
+${SHAPE}`;
 
-export const request = (data) => ({
+/* For a page whose writing the PDF gives away: exact, and the answer is a quarter as long */
+const BOXES = {
+  type: 'object',
+  properties: { room: box, boxes },
+  required: ['room', 'boxes'],
+};
+const ASK_BOXES = `This is a floor plan of a kitchen seen from above.
+"room": the bounding box of the outline of the room, the large rectangle made by the walls.
+"boxes": the bounding box of every smaller rectangle drawn inside the room (a cabinet or an appliance).
+${SHAPE}`;
+
+export const request = (data, known = false) => ({
   model: MODEL,
-  messages: [{ role: 'user', images: [data], content: ASK }],
-  format: FORMAT,
+  messages: [{ role: 'user', images: [data], content: known ? ASK_BOXES : ASK }],
+  format: known ? BOXES : FORMAT,
   stream: false,
   /* gives the memory back soon after the last page */
   keep_alive: '30s',
-  options: { temperature: 0, seed: 1, num_ctx: 6144, num_predict: 3000 },
+  options: { temperature: 0, seed: 1, num_ctx: 4096, num_predict: 2500 },
 });
 
 const START =
@@ -74,6 +91,16 @@ export function pageOf(status, body) {
   throw new ReadError('The answer of the free reader was not usable. Try again.');
 }
 
+/* The answer in the shape that planmarks.js wants */
+export function marksOf(got, texts) {
+  const list = (v) => (Array.isArray(v) ? v : []);
+  return {
+    room: got.room,
+    texts: texts ?? list(got.texts).map((q) => ({ text: q?.t, bbox_2d: q?.b })),
+    boxes: list(got.boxes).map((b) => ({ text: '', bbox_2d: b })),
+  };
+}
+
 /* The page as a JPEG that is not larger than the reader can take */
 async function smaller({ data, w, h }) {
   const s = LONG / Math.max(w, h);
@@ -90,33 +117,82 @@ async function smaller({ data, w, h }) {
   return c.toDataURL('image/jpeg', 0.9).split(',')[1];
 }
 
-async function read({ images, pages, find, signal, step = () => {} }) {
+/* How long the last page took on this computer, for the percentage while the next one is read */
+const PACE = 'kd.readpace';
+function pace(ms) {
+  try {
+    if (ms) localStorage.setItem(PACE, String(Math.round(ms)));
+    return Number(localStorage.getItem(PACE)) || 90_000;
+  } catch {
+    return 90_000;
+  }
+}
+/* The share that is done after `ms`. It is a guess, so it slows down and never says that it is ready. */
+export const guess = (ms, usual) => {
+  const t = ms / usual;
+  return t < 0.8 ? t : 0.8 + 0.19 * (1 - Math.exp((0.8 - t) * 2));
+};
+
+async function read({ images, pages, plan, find, signal, step = () => {} }) {
   /* the enlarged parts of a large sheet are for a reader that understands how they fit together */
-  const whole = images.filter((i) => !i.part),
+  const all = images.filter((i) => !i.part),
+    /* the plan first: without it the other pages are of no use */
+    whole = [...all.filter((i) => i.page === plan), ...all.filter((i) => i.page !== plan)],
+    lost = [],
     out = [];
   for (const [k, i] of whole.entries()) {
-    step(whole.length > 1 ? `Reading page ${k + 1} of ${whole.length}…` : 'Reading the plan…');
+    const known = !!i.texts && enough(i.texts, find),
+      start = Date.now(),
+      usual = pace(),
+      tell = () => {
+        const part = guess(Date.now() - start, usual),
+          all = (k + part) / whole.length;
+        step(
+          `${whole.length > 1 ? `Reading page ${k + 1} of ${whole.length}` : 'Reading the plan'}: about ${Math.round(all * 100)}%`,
+          all,
+        );
+      };
+    tell();
+    const clock = setInterval(tell, 1000);
     const late = AbortSignal.timeout(MOST_WAIT);
-    let answer, body;
+    let answer, body, failed;
     try {
       answer = await fetch(address(), {
         method: 'POST',
-        body: JSON.stringify(request(await smaller(i))),
+        body: JSON.stringify(request(await smaller(i), known)),
         signal: AbortSignal.any([signal, late]),
       });
       body = await answer.json().catch(() => null);
     } catch {
       if (signal.aborted) throw new ReadError('Stopped.', { stopped: true });
-      if (late.aborted)
-        throw new ReadError(
-          'The free reader took too long. Close other programs, or use a simpler page.',
-        );
-      throw new ReadError(START);
+      failed = new ReadError(
+        late.aborted
+          ? 'The free reader took too long. Close other programs, or use a simpler page.'
+          : START,
+      );
+    } finally {
+      clearInterval(clock);
     }
     if (signal.aborted) throw new ReadError('Stopped.', { stopped: true });
-    out.push({ ...pageOf(answer.status, body), w: i.w, h: i.h });
+    let got;
+    try {
+      if (failed) throw failed;
+      got = pageOf(answer.status, body);
+    } catch (e) {
+      /* one bad page never costs the pages that were read already */
+      if (!out.length) throw e;
+      lost.push({
+        page: i.page,
+        text: `Page ${i.page} could not be read, so its notes are missing.`,
+      });
+      continue;
+    }
+    out.push({ ...marksOf(got, known ? i.texts : null), w: i.w, h: i.h, page: i.page });
+    pace(Date.now() - start);
   }
-  return checkedPlan(planFromMarks(out, find), pages);
+  const found = planFromMarks(out, find, plan);
+  found.doubts.push(...lost);
+  return checkedPlan(found, pages);
 }
 
 export const localReader = {
@@ -126,7 +202,7 @@ export const localReader = {
     return {
       title: 'Free, and only on this computer',
       lines: [
-        `The pages are read by an AI model on this computer. Nothing is sent anywhere and it costs nothing. It takes about 1 to 3 minutes for each page${n > 1 ? `, and there are ${n} pages` : ''}. The computer can be slower during that time.`,
+        `The pages are read by an AI model on this computer. Nothing is sent anywhere and it costs nothing. It takes about 1 to 2 minutes for each page${n > 1 ? `, and there are ${n} pages` : ''}. The computer can be slower during that time.`,
         'It works best with a plan of one room seen from above, with the cabinet codes written inside their boxes. You check everything before the new layout is made.',
       ],
       button: 'Read the plan',

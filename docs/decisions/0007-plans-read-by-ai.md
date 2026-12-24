@@ -28,6 +28,9 @@ does not want to pay for each plan.
   Instead of changing Ollama's settings, `reader.rs` answers one address, `reader.localhost/chat`,
   and passes it on to Ollama on the same computer. It takes this one request from this one page only.
 
+Since 2026-12-24 a PDF from a design program does not need the AI
+([decision 11](0011-exact-plans-from-pdf-lines.md)).
+
 Limits: every room is taken as a rectangle with four walls, seen from above, and only one page
 becomes the plan; other pages are copied as notes. It needs a graphics card with about 8 GB. It was
 only tried with invented plans in handwriting fonts, not with real handwriting or photos yet.

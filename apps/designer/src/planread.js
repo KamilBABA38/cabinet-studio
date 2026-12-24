@@ -7,8 +7,11 @@
    { key: null, or when the user has to type in a key { title, about: [text], hint, saved,
        wrong(typed): what is wrong with it, or '' },
      before(images): { title, lines: [text], button, cost: null or [from, to] in dollars },
-     async read({ images: [{ page, part?, w, h, data: JPEG in base64 }], pages: how many,
-       codes: [cabinet code], find: (code) => [catalog entry or null, door style], key, signal: AbortSignal, step(text) }):
+     async read({ images: [{ page, part?, w, h, data: JPEG in base64, texts?: what a PDF says itself,
+       see textsOf() in planmarks.js }], pages: how many,
+       plan: the number of the page with the room,
+       codes: [cabinet code], find: (code) => [catalog entry or null, door style], key, signal: AbortSignal,
+       step(text, share that is done) }):
        { plan: from checkedPlan(), cost: dollars, 0 when it is free } }
 
    read() throws a ReadError with a text for the user, and has to end when `signal` says so.

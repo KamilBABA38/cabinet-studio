@@ -1442,6 +1442,13 @@ progress {
   margin: 0;
   text-align: center;
 }
+.plshots .on img {
+  outline: 3px solid var(--blue);
+}
+.plshots [aria-pressed='true'] {
+  color: var(--blue);
+  border-color: var(--blue);
+}
 .plshots img {
   width: 100%;
   height: 130px;

@@ -58,8 +58,10 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
 - `src/plan*.js`: a new project from a PDF or photo ([decision 7](docs/decisions/0007-plans-read-by-ai.md)).
   `planread.js` (shape and check of the reading), `planmarks.js` (from texts and rectangles to a
   room) and `planbuild.js` (makes the kitchen) are pure and unit-tested; `planlocal.js` is the only
-  file that talks to the AI, which runs free on the user's own computer (Ollama). Never hide a guess,
-  and never add a paid or online reader without the owner's yes.
+  file that talks to the AI, which runs free on the user's own computer (Ollama). `planlines.js` (pure,
+  unit-tested) copies a PDF of a design program from its lines instead, without the AI
+  ([decision 11](docs/decisions/0011-exact-plans-from-pdf-lines.md)). Never hide a guess, and never add a
+  paid or online reader without the owner's yes.
 - `src/stock.js` (pure, unit-tested) and `src/stockroom.js`: which items LineCraft has not enough of
   ([decision 10](docs/decisions/0010-linecraft-stock.md)). Only the Windows app can ask: `stock.rs` reads the
   partner site in a hidden window where the owner signed in. Read only: never order, quote or change

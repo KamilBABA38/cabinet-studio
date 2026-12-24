@@ -1,6 +1,9 @@
 /* Turns the files of a plan into pictures: one for each page, for the screen and for the AI.
    PDF pages are drawn here instead of being sent as PDF, because the AI service looks at pictures
    in a higher resolution, which handwriting needs. */
+import { shapesOf } from './planlines.js';
+import { textsOf } from './planmarks.js';
+
 const LONG = 2576, // the longest side the AI service looks at
   AREA = 4784 * 28 * 28; // and the most pixels
 export const MOST_PAGES = 20;
@@ -9,6 +12,8 @@ const MOST_BYTES = 80e6, // as sent; the service takes up to 128 MB
   /* Sheets larger than 11 x 17 inches also go in four enlarged parts */
   SHEET = 17.5 * 72,
   HUGE = 30e6;
+
+const CODE = /^\s*(?:W|B|DB|SB|FSB|LS|LSB|BBC|U|UC|PC|DW|V|VSB|VSD)[A-Z]{0,2} ?\d{2}/i;
 
 export class PageError extends Error {}
 
@@ -73,6 +78,70 @@ async function openPdf(file) {
     );
   }
   return Array.from({ length: doc.numPages }, (_, k) => ({
+    /* how many cabinet codes are on the page, when it is not a scan */
+    async codes() {
+      const { items } = await (await doc.getPage(k + 1)).getTextContent();
+      return items.filter((i) => CODE.test(i.str)).length;
+    },
+    /* the writing and where it is, the way up that the user chose */
+    async texts(turn) {
+      const page = await doc.getPage(k + 1),
+        view = page.getViewport({ scale: 1, rotation: page.rotate + turn }),
+        { items } = await page.getTextContent();
+      return textsOf(
+        items
+          .filter((i) => i.str?.trim())
+          .map(({ str, width, height, transform: [a, b, c, d, x, y] }) => {
+            const along = Math.hypot(a, b) || 1,
+              up = Math.hypot(c, d) || 1,
+              [p, q, from, run] = [
+                [0, 0],
+                [(a / along) * width + (c / up) * height, (b / along) * width + (d / up) * height],
+                [0, 0],
+                [a / along, b / along],
+              ].map(([e, f]) => view.convertToViewportPoint(x + e, y + f));
+            return {
+              text: str,
+              up: Math.abs(run[1] - from[1]) > Math.abs(run[0] - from[0]),
+              box: [
+                Math.min(p[0], q[0]),
+                Math.min(p[1], q[1]),
+                Math.max(p[0], q[0]),
+                Math.max(p[1], q[1]),
+              ],
+            };
+          }),
+        view.width,
+        view.height,
+      );
+    },
+    /* the outlines and texts for planlines.js */
+    async lines(turn) {
+      const page = await doc.getPage(k + 1),
+        view = page.getViewport({ scale: 1, rotation: page.rotate + turn }),
+        [{ fnArray, argsArray }, { items }] = await Promise.all([
+          page.getOperatorList(),
+          page.getTextContent(),
+        ]);
+      return {
+        shapes: shapesOf({ fn: fnArray, args: argsArray, OPS: pdfjs.OPS, base: view.transform }),
+        texts: items
+          .filter((i) => i.str?.trim())
+          .map(({ str, width, transform: [a, b, , , x, y] }) => {
+            const long = Math.hypot(a, b) || 1,
+              half = width / 2,
+              from = view.convertToViewportPoint(x, y),
+              to = view.convertToViewportPoint(x + (a / long) * width, y + (b / long) * width);
+            return {
+              text: str,
+              at: half ? [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2] : from,
+              turn:
+                Math.round((Math.atan2(to[1] - from[1], to[0] - from[0]) * 180) / Math.PI / 90) *
+                90,
+            };
+          }),
+      };
+    },
     async size(turn) {
       const p = await doc.getPage(k + 1),
         v = p.getViewport({ scale: 1, rotation: p.rotate + turn });
@@ -145,6 +214,9 @@ export async function drawPage(p) {
     }
     sheet.width = sheet.height = 0;
   }
+  full.texts = (await p.source.texts?.(p.turn).catch(() => null)) ?? [];
+  p.lines = p.codes > 2 ? await p.source.lines(p.turn).catch(() => null) : null;
+  p.exact = undefined;
   if (p.url) URL.revokeObjectURL(p.url);
   Object.assign(p, { url: urlOf(full), images: [full, ...parts] });
   return p;
@@ -166,7 +238,14 @@ export async function openFiles(files, have = 0) {
       );
     for (const source of sources)
       try {
-        pages.push(await drawPage({ name: file.name, source, turn: 0 }));
+        pages.push(
+          await drawPage({
+            name: file.name,
+            source,
+            turn: 0,
+            codes: (await source.codes?.().catch(() => 0)) ?? 0,
+          }),
+        );
       } catch (e) {
         throw e instanceof PageError
           ? e

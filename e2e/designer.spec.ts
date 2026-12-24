@@ -10,7 +10,7 @@ import {
   smallPhotos,
   test,
 } from './fixtures';
-import { MARKS, NOTE, SERVICE, choosePlan, planPdf, sendAnswer } from './plan';
+import { MARKS, NOTE, SERVICE, choosePlan, linesPdf, planPdf, sendAnswer } from './plan';
 
 test.beforeEach(async ({ page }) => {
   await servePhotos(page);
@@ -2635,10 +2635,11 @@ test('a tray in a cabinet and one added to the price list are ordered on one row
 });
 
 test.describe('New from a plan', () => {
-  const readPlan = async (page: Page) => {
+  const readPlan = async (page: Page, notes = false) => {
     await page.getByRole('button', { name: 'New from a plan' }).click();
     await choosePlan(page);
     await expect(page.getByAltText('Page 2')).toBeVisible();
+    if (notes) await page.getByLabel(/Also copy the writing on the other pages/).check();
     await page.getByRole('button', { name: 'Read the plan' }).click();
   };
   /** The first page is the plan, the second one has a note. */
@@ -2654,7 +2655,7 @@ test.describe('New from a plan', () => {
       if (request.url().includes(':11434/')) sent.push(request.postData() ?? '');
     });
     await answerBoth(page);
-    await readPlan(page);
+    await readPlan(page, true);
     await expect(page.getByRole('heading', { name: 'Check what was read' })).toBeVisible();
 
     // One request for each page, with its picture and without the name of the file.
@@ -2698,6 +2699,124 @@ test.describe('New from a plan', () => {
     );
     expect(projects.map((p) => p.room.w)).toContain(162);
     expect(projects.some((p) => p.name === 'Sample kitchen')).toBe(true);
+  });
+
+  test('only the page with the plan is read, and the user can choose another', async ({ page }) => {
+    const sent: string[] = [];
+    const asked: string[][] = [];
+    let answer: () => void = () => undefined;
+    await page.route(SERVICE, async (route) => {
+      const { messages, format } = route.request().postDataJSON() as {
+        messages: { images: string[] }[];
+        format: { required: string[] };
+      };
+      asked.push(format.required);
+      sent.push(messages[0]?.images[0] ?? '');
+      await new Promise<void>((ok) => {
+        answer = ok;
+      });
+      await sendAnswer(route, { room: MARKS.room, boxes: MARKS.boxes });
+    });
+    await page.getByRole('button', { name: 'New from a plan' }).click();
+    await choosePlan(page, {
+      name: 'plan.pdf',
+      mimeType: 'application/pdf',
+      buffer: planPdf(true),
+    });
+    // The second page has the cabinet codes.
+    const [first, second] = [0, 1].map((n) => page.locator('.plshots figure').nth(n));
+    if (!first || !second) throw new Error('no pages');
+    await expect(second.getByRole('button', { name: 'This is the plan' })).toBeVisible();
+    await expect(first.getByRole('button', { name: 'Use as the plan' })).toBeVisible();
+    await expect(page.getByRole('dialog')).not.toContainText('there are 2 pages');
+
+    const read = page.getByRole('button', { name: 'Read the plan' });
+    await read.click();
+    await expect(page.locator('#plstep')).toContainText('%');
+    await expect.poll(() => sent.length).toBe(1);
+    answer();
+    await expect(page.getByRole('heading', { name: 'Check what was read' })).toBeVisible();
+    await expect(page.getByAltText('Page 2 of your plan')).toBeVisible();
+    expect(sent).toHaveLength(1);
+    // The codes and sizes come from the PDF itself, so only the boxes are asked for.
+    expect(asked[0]).toEqual(['room', 'boxes']);
+    for (const code of ['B24', 'SB36', 'LSB36', 'RANGE 30', 'B31'])
+      await expect(page.locator('.pllist .pluse', { hasText: code }).first()).toBeVisible();
+    await expect(row(page, 'wall:0').getByLabel('Length')).toHaveValue('156"');
+
+    await page.getByRole('button', { name: 'Back' }).click();
+    await first.getByRole('button', { name: 'Use as the plan' }).click();
+    await expect(first.getByRole('button', { name: 'This is the plan' })).toBeVisible();
+    await read.click();
+    await expect.poll(() => sent.length).toBe(2);
+    answer();
+    await expect(page.getByAltText('Page 1 of your plan')).toBeVisible();
+    expect(sent[1]).not.toBe(sent[0]);
+    expect(asked[1]).toEqual(['room', 'texts', 'boxes']);
+  });
+
+  test('a plan from a design program is copied exactly, without the AI', async ({ page }) => {
+    let asked = 0;
+    await page.route(SERVICE, (route) => {
+      asked++;
+      return route.abort();
+    });
+    await page.getByRole('button', { name: 'New from a plan' }).click();
+    await choosePlan(page, {
+      name: 'plan.pdf',
+      mimeType: 'application/pdf',
+      buffer: linesPdf(),
+    });
+    await expect(page.getByText('This page is read exactly, in a second')).toBeVisible();
+    await page.getByRole('button', { name: 'Read the plan' }).click();
+    await expect(page.getByText('Copied from the lines of the plan')).toBeVisible();
+    await expect(page.getByRole('img', { name: 'The new layout' })).toContainText('LSB36');
+    await expect(page.getByText('It does not fit here')).toHaveCount(0);
+
+    await row(page, 'ceiling').getByLabel('Ceiling height').fill("9'");
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'Create the layout' }).click();
+    await page.getByRole('button', { name: 'Create anyway' }).click();
+    await expect(planItems(page)).toHaveCount(8);
+    await expect(page.locator('#svg .bad')).toHaveCount(0);
+    expect(asked).toBe(0);
+
+    // The cabinets stand at the walls as they are drawn.
+    const made = await page.evaluate(() => {
+      interface Item {
+        code: string;
+        x: number;
+        y: number;
+        rot: number;
+        d: number;
+      }
+      interface Wall {
+        ax: number;
+        ay: number;
+        bx: number;
+      }
+      interface Project {
+        room: { h: number; free: unknown };
+        walls: Wall[];
+        items: Item[];
+      }
+      const all = Object.values(
+        JSON.parse(localStorage.getItem('kd.projects') ?? '{}') as Record<string, Project>,
+      );
+      const p = all.find((q) => q.walls.length);
+      const item = (code: string) => p?.items.find((i) => i.code === code);
+      return {
+        room: p?.room,
+        wall: p?.walls.find((w) => w.bx - w.ax > 100),
+        count: p?.walls.length,
+        b24: item('B24'),
+      };
+    });
+    expect(made.count).toBe(4);
+    expect(made.room).toMatchObject({ h: 108 });
+    expect(made.room?.free).toBeTruthy();
+    expect((made.b24?.x ?? 0) - (made.wall?.ax ?? 0)).toBeCloseTo(12, 1);
+    expect((made.b24?.y ?? 0) - (made.wall?.ay ?? 0)).toBeCloseTo(14.25, 1);
   });
 
   test('closing the window by mistake does not lose a reading', async ({ page }) => {

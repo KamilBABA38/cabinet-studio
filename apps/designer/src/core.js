@@ -4440,12 +4440,18 @@ function fromPlan(b, work) {
   const was = P;
   try {
     P = blank();
-    P.room = b.room;
+    /* what the app changes in the new kitchen must not change the plan that it comes from */
+    P.room = structuredClone(b.room);
     if (b.color) P.style.color = b.color;
     P.items = b.items.map(({ c, x, y, rot, z, over }) => ({
       ...make({ ...c, ...over }, x, y, rot, z),
       ...over,
     }));
+    if (b.drawn) {
+      P.walls = structuredClone(b.drawn);
+      P.opts.crown = b.crown;
+      followWalls();
+    }
     return work();
   } finally {
     P = was;
