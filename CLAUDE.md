@@ -31,6 +31,8 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
 - `src/edges.js`: the shapes of a countertop's edge; pure and unit-tested. `P.opts.edge` is the edge of
   the kitchen, `edge` on an item its own. `open` on a cabinet is the angle of its doors and `pull` how
   far its trays are out: only 3D and photos show them.
+- `src/dovetail.js`: the dovetailed corners of a drawer box and how far each drawer comes out; pure and
+  unit-tested. `slid` on a cabinet lists the numbers of its fronts that stand out (3D and photos only).
 - `src/gaps.js`: the gaps from an item to the walls and to what stands next to it, seen from its front;
   pure and unit-tested.
 - `src/doorstyles.js`: prices per door style and which cabinets stand in one piece; pure and

@@ -1331,6 +1331,41 @@ const edgeSel = (attr, v, same) =>
 const hasDoors = (i) =>
   isCab(i) && (isCorner(i) || fronts(i).some((f) => f.k === 'door' || f.k === 'glass'));
 const MAXOPEN = 170;
+/* i.slid: the numbers of the fronts (drawers and pull-outs) that stand out */
+const drawersOf = (i) =>
+  isCab(i)
+    ? fronts(i)
+        .map((f, n) => ({ ...f, n }))
+        .filter((f) => f.k === 'drawer' || f.k === 'pull')
+        .sort((a, b) => b.y - a.y || a.x - b.x)
+    : [];
+function setSlid(i, list) {
+  if (list.length) i.slid = list;
+  else delete i.slid;
+}
+/* The cabinets of the button: the selected ones, or else all */
+const drawerCabs = () => {
+  const a = selItems().filter((i) => drawersOf(i).length);
+  return a.length ? a : P.items.filter((i) => drawersOf(i).length);
+};
+function drawerProps(i) {
+  const a = i.show ? [] : drawersOf(i);
+  if (!a.length) return '';
+  const row = a.every((f) => f.y === a[0].y),
+    name = (k) =>
+      a.length === 1
+        ? 'Pull it out'
+        : row
+          ? ['Left', 'Right'][k]
+          : k === 0
+            ? 'Top'
+            : k === a.length - 1
+              ? 'Bottom'
+              : a.length === 3
+                ? 'Middle'
+                : `Number ${k + 1}`;
+  return `<section><h3>Drawers in 3D</h3>${a.map((f, k) => `<label class="row"><input type="checkbox" data-open="drawer" data-n="${f.n}" ${i.slid?.includes(f.n) ? 'checked' : ''}>${name(k)}</label>`).join('')}</section>`;
+}
 /* A tray only comes out past a door that is out of its way */
 const CLEAR = 80;
 function setOpen(i, v) {
@@ -1357,6 +1392,13 @@ function openProps(i) {
 function openChange(k, t) {
   const i = sel();
   if (!i) return;
+  if (k === 'drawer') {
+    const n = +t.dataset.n,
+      rest = (i.slid || []).filter((q) => q !== n);
+    setSlid(i, t.checked ? [...rest, n] : rest);
+    commit();
+    return;
+  }
   const v = k === 'pull' ? parseLen(t.value) : parseFloat(t.value);
   if (!(v >= 0 && v <= (k === 'pull' ? 20 : MAXOPEN))) {
     toast(k === 'pull' ? 'Enter 0" to 20".' : `Enter an angle from 0 to ${MAXOPEN}.`);
@@ -2800,6 +2842,7 @@ const IC = {
   fbase: 'M3 3h14v7H3zM2 10h16v7H2z',
   scribe: 'M3 2v16M6 3h11v14H6zM6 3h2.5v14H6z',
   ocorner: 'M4 3h9v10H4zM16 6v10H7',
+  drawer: 'M3 3h14v5H3zM5 8l-2 6h14l-2-6M3 14v3h14v-3M8.5 5.5h3M8.5 15.5h3',
   dooropen: 'M3 3h14v14H3zM3 3l7 3v14l-7-3',
   doorshut: 'M3 3h14v14H3zM10 3v14M8 9v2M12 9v2',
   batten: 'M2 4h16v12H2zM8.5 4v12M11.5 4v12',
@@ -3049,7 +3092,15 @@ function ribbonHTML() {
         selItems().some(hasDoors) ? 'Doors of the selected cabinets' : 'Doors of all cabinets',
         `<label class="ui lim"><span>Open to</span><input data-angle aria-label="Open to angle" inputmode="decimal" value="${ui.angle}\u00b0"></label>` +
           tb('doors', 'Open doors', 'dooropen', { v: 'open', dis: !doorCabs().length }) +
-          tb('doors', 'Close doors', 'doorshut', { v: '', dis: !doorCabs().some((i) => i.open) }),
+          tb('doors', 'Close doors', 'doorshut', { v: '', dis: !doorCabs().some((i) => i.open) }) +
+          tb(
+            'drawers',
+            drawerCabs().some((i) => i.slid) ? 'Close drawers' : 'Open drawers',
+            'drawer',
+            {
+              dis: !drawerCabs().length,
+            },
+          ),
       ) +
       grp(
         'Photo',
@@ -3520,7 +3571,7 @@ function renderProps() {
   ${isCab(i) ? `<span>Door style</span>${doorSel(i, 'Same as kitchen')}` : ''}
   ${OPEN.has(i.type) || i.type === 'top' ? '' : `<span>${L('Özel fiyat $', 'Price override $')}</span><input data-iset="price" data-k="price" inputmode="decimal" placeholder="${isCab(i) ? L('katalogdan', 'from catalog') : '0'}" value="${i.price ?? ''}">`}
   ${isCab(i) ? `<span>${L('Not', 'Note')}</span><input data-iset="note" value="${esc(i.note)}">` : ''}</div><p class="mut" style="font-size:12.5px;margin:8px 0 0">Left and right are as you see it from the front. Type a gap to move it.</p>${doorRow(i)}
-  <div class="row" style="margin-top:14px">${centerBtn(i)}<button data-act="rot">${L('Döndür', 'Rotate')}</button><button data-act="dup">${L('Çoğalt', 'Duplicate')}</button><button class="dan" data-act="del">${L('Sil', 'Delete')}</button></div>${touchBtn(i)}</section>${viewProps(i, F)}${openProps(i)}${accProps(i)}${cabMolds(i)}${topProps(i)}`;
+  <div class="row" style="margin-top:14px">${centerBtn(i)}<button data-act="rot">${L('Döndür', 'Rotate')}</button><button data-act="dup">${L('Çoğalt', 'Duplicate')}</button><button class="dan" data-act="del">${L('Sil', 'Delete')}</button></div>${touchBtn(i)}</section>${viewProps(i, F)}${openProps(i)}${drawerProps(i)}${accProps(i)}${cabMolds(i)}${topProps(i)}`;
   } else if (!h) {
     const R = P.room;
     h = `${bad.size ? `<div class="warn">${L(`${bad.size} parça çakışıyor ya da odaya sığmıyor. Planda kırmızı görünüyorlar.`, `${bad.size} items overlap or do not fit. They are red on the plan.`)}</div>` : ''}${warnProps()}
@@ -4300,11 +4351,11 @@ function renderModal() {
     render();
   }
   const o = (ui.rnd = Object.assign(
-    { view: 'best', time: 'day', decor: true, q: 'good' },
+    { view: 'best', time: 'day', decor: true, plants: false, q: 'good' },
     store.get('render', {}),
   ));
   modal(
-    `<div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Render</h2><div class="row"><select data-rnd="view" style="width:auto" aria-label="View">${opt('best', 'Best angle', o.view)}${opt('wall', 'Straight on', o.view)}${opt('mine', 'My 3D view', o.view)}</select><select data-rnd="time" style="width:auto" aria-label="Light">${opt('day', 'Daylight', o.time)}${opt('night', 'Evening', o.time)}</select><select data-rnd="q" style="width:auto" aria-label="Quality">${opt('fast', 'Fast', o.q)}${opt('good', 'Good', o.q)}${opt('best', 'Best', o.q)}</select><label class="row" style="gap:6px"><input type="checkbox" data-rnd="decor" ${o.decor ? 'checked' : ''}>Decor</label><button class="pri" id="rnsave" data-act="rnsave" disabled>Save to quote</button><button data-act="ptsave">Download picture</button><button data-act="close">Close</button></div></div><div id="pt"></div><div style="margin-top:10px"><progress id="ptp" max="1" value="0"></progress><div class="mut" id="pts" style="font-size:13px"></div></div>`,
+    `<div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Render</h2><div class="row"><select data-rnd="view" style="width:auto" aria-label="View">${opt('best', 'Best angle', o.view)}${opt('wall', 'Straight on', o.view)}${opt('mine', 'My 3D view', o.view)}</select><select data-rnd="time" style="width:auto" aria-label="Light">${opt('day', 'Daylight', o.time)}${opt('night', 'Evening', o.time)}</select><select data-rnd="q" style="width:auto" aria-label="Quality">${opt('fast', 'Fast', o.q)}${opt('good', 'Good', o.q)}${opt('best', 'Best', o.q)}</select><label class="row" style="gap:6px"><input type="checkbox" data-rnd="decor" ${o.decor ? 'checked' : ''}>Decor</label><label class="row" style="gap:6px" title="A big plant in an empty corner"><input type="checkbox" data-rnd="plants" ${o.plants ? 'checked' : ''} ${o.decor ? '' : 'disabled'}>Floor plants</label><button class="pri" id="rnsave" data-act="rnsave" disabled>Save to quote</button><button data-act="ptsave">Download picture</button><button data-act="close">Close</button></div></div><div id="pt"></div><div style="margin-top:10px"><progress id="ptp" max="1" value="0"></progress><div class="mut" id="pts" style="font-size:13px"></div></div>`,
     true,
   );
   setTimeout(runRender, 60);
@@ -5194,6 +5245,13 @@ const ACT = {
     for (const q of row) setDoor(q, i.color);
     commit();
     toast(`${doorName(doorOf(i))} is now on ${row.length} cabinets.`);
+  },
+  drawers() {
+    const a = drawerCabs(),
+      shut = a.some((i) => i.slid);
+    for (const i of a) setSlid(i, shut ? [] : drawersOf(i).map((f) => f.n));
+    commit();
+    if (!shut && ui.view !== '3d') toast('The drawers are open in 3D and in photos.');
   },
   doors(b) {
     for (const i of doorCabs()) setOpen(i, b.dataset.v ? ui.angle : 0);
@@ -6095,7 +6153,8 @@ document.addEventListener('change', (e) => {
     return;
   }
   if (d.rnd) {
-    ui.rnd[d.rnd] = d.rnd === 'decor' ? t.checked : t.value;
+    ui.rnd[d.rnd] = t.type === 'checkbox' ? t.checked : t.value;
+    if (d.rnd === 'decor') document.querySelector('[data-rnd=plants]').disabled = !t.checked;
     store.set('render', ui.rnd);
     runRender();
     return;

@@ -6,7 +6,9 @@ import { isPicture } from '../materials.js';
 
 export const FORMAT = 1;
 const ITEM =
-  'id src type w h d x y z rot hinge cfg color cmat edge open pull show on side cut out'.split(' ');
+  'id src type w h d x y z rot hinge cfg color cmat edge open pull slid show on side cut out'.split(
+    ' ',
+  );
 const WALL = 'id ax ay bx by t h'.split(' ');
 const ROOM = 'w d h top pts free'.split(' ');
 const STYLE = 'door color counter handle floor paint splash'.split(' ');

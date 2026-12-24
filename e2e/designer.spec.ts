@@ -1593,6 +1593,49 @@ test('doors open to an angle, and roll-out trays come out', async ({ page }) => 
   await expect(page.locator('#gl canvas')).toBeVisible();
 });
 
+test('drawers open one by one or all at once, and only 3D shows it', async ({ page }) => {
+  await newProject(page);
+  await placeCabinet(page, 'DB18-3');
+  const props = page.locator('#props'),
+    slid = async () =>
+      (await saved(page))?.items.find(({ code }) => code === 'DB18-3') as { slid?: number[] };
+  const plan = await page.locator('#svg').innerHTML();
+  await props.getByRole('checkbox', { name: 'Bottom', exact: true }).check();
+  expect((await slid()).slid).toHaveLength(1);
+  expect(await page.locator('#svg').innerHTML()).toBe(plan);
+  await props.getByRole('checkbox', { name: 'Top', exact: true }).check();
+  expect((await slid()).slid).toHaveLength(2);
+
+  // All at once, for the whole kitchen, and back.
+  await page.getByRole('tab', { name: 'Presentation' }).click();
+  const ribbon = page.locator('#ribbon');
+  await ribbon.getByRole('button', { name: 'Close drawers' }).click();
+  expect(await slid()).not.toHaveProperty('slid');
+  await openView(page, '3D');
+  const canvas = page.locator('#gl canvas');
+  await expect(canvas).toBeVisible();
+  await ribbon.getByRole('button', { name: 'Open drawers' }).click();
+  expect((await slid()).slid).toHaveLength(3);
+  await expect(ribbon.getByRole('button', { name: 'Close drawers' })).toBeVisible();
+});
+
+test('photos have no big plant on the floor unless it is asked for', async ({ page }) => {
+  await fakeRenders(page);
+  await page.reload();
+  await makeRender(page);
+  const plants = page.getByRole('checkbox', { name: 'Floor plants' }),
+    kept = () =>
+      page.evaluate(
+        () =>
+          (JSON.parse(localStorage.getItem('kd.render') ?? '{}') as { plants?: boolean }).plants,
+      );
+  await expect(plants).not.toBeChecked();
+  await plants.check();
+  expect(await kept()).toBe(true);
+  await page.getByRole('checkbox', { name: 'Decor' }).uncheck();
+  await expect(plants).toBeDisabled();
+});
+
 test('a countertop gets another edge, in the whole kitchen or on one cabinet', async ({ page }) => {
   await page.getByRole('tab', { name: 'Surfaces' }).click();
   await page.locator('#ribbon').getByLabel('Countertop edge').selectOption('Ogee');
