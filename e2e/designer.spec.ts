@@ -1333,7 +1333,15 @@ test('a right-click on a molding lets its ends be dragged', async ({ page }) => 
   await page.keyboard.press('Control+y');
   await expect(length).toHaveValue('26"');
 
-  // The same in Elevations. Near the end of the cabinet it takes its whole length again.
+  // It goes past the end of the cabinet without sticking there, in steps of half an inch.
+  await dragBy(page, end('r'), 10.5 * inch, 0);
+  await expect(length).toHaveValue('36 1/2"');
+  await dragBy(page, end('r'), 6.5 * inch, 0);
+  await expect(length).toHaveValue('43"');
+  await dragBy(page, end('r'), -17 * inch, 0);
+  await expect(length).toHaveValue('26"');
+
+  // The same in Elevations.
   await openView(page, 'Elevations');
   await expect(end('r')).toHaveCount(1);
   const wall = await page
@@ -1341,8 +1349,8 @@ test('a right-click on a molding lets its ends be dragged', async ({ page }) => 
     .evaluate((svg) => (svg as unknown as SVGSVGElement).getScreenCTM()?.a ?? 0);
   await dragBy(page, end('l'), 6 * wall, 0);
   await expect(length).toHaveValue('20"');
-  await dragBy(page, end('l'), -6 * wall + 3, 0);
-  await expect(length).toHaveValue('26"');
+  await dragBy(page, end('l'), -7 * wall, 0);
+  await expect(length).toHaveValue('27"');
   await page.getByRole('button', { name: 'Fit to cabinets' }).click();
   await expect(length).toHaveValue('36"');
 

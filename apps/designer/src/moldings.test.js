@@ -206,13 +206,16 @@ describe('moldings along cabinets', () => {
     expect(pullEnd(full, cut, 'r', full.w / 2)).toBeUndefined();
     expect(cutTo(full, undefined)).toEqual(full);
   });
-  it('can be shorter around an end, but not longer than the cabinet', () => {
+  it('can be shorter or longer around an end than the cabinet', () => {
     const [r] = moldingRuns(edges([cab()])),
       full = alongRun('CM', r, { blocked: () => false }),
       cut = pullAround(full, undefined, 'l', 4);
     expect(cutTo(full, cut)).toMatchObject({ w: 30, rl: 4, rr: 12 });
     expect(cutTo(full, pullAround(full, undefined, 'l', -5)).rl).toBe(0);
-    expect(pullAround(full, cut, 'l', 50)).toBeUndefined();
+    expect(cutTo(full, pullAround(full, cut, 'l', 20))).toMatchObject({ rl: 20, rr: 12 });
+    expect(pullAround(full, cut, 'l', 12)).toBeUndefined();
+    /* nothing goes around an end where something else stands */
+    expect(cutTo({ ...full, rl: 0 }, { rl: 20 }).rl).toBe(0);
   });
   it('keep what was dragged when their cabinets move or change', () => {
     const a = cab(),

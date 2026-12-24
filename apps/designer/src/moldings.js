@@ -152,7 +152,7 @@ const LEAST = 3;
 /* The molding `at`, which runs along its whole row, with the ends that the user dragged. An end that was
    moved is cut straight: it no longer meets the next molding or goes around the cabinet. */
 export function cutTo(at, cut) {
-  const { l = 0, r = 0, rl = Infinity, rr = Infinity } = cut || {},
+  const { l = 0, r = 0, rl = at.rl, rr = at.rr } = cut || {},
     w = at.w + l + r;
   /* the row became too short for this cut; it counts again when the row is longer */
   if (!cut || w < LEAST - 1e-6) return { ...at, cut };
@@ -164,8 +164,9 @@ export function cutTo(at, cut) {
     y: at.y + (sind(at.rot) * (r - l)) / 2,
     tl: l ? 0 : at.tl,
     tr: r ? 0 : at.tr,
-    rl: l ? 0 : Math.min(at.rl || 0, rl),
-    rr: r ? 0 : Math.min(at.rr || 0, rr),
+    /* nothing goes around an end where something else stands */
+    rl: l || !at.rl ? 0 : rl,
+    rr: r || !at.rr ? 0 : rr,
   };
 }
 const same = (a, b) => Math.abs(a - b) < 0.01;
@@ -184,7 +185,7 @@ export function pullEnd(full, cut, end, x) {
 export function pullAround(full, cut, end, n) {
   const k = 'r' + end,
     c = { ...cut },
-    v = Math.max(0, Math.min(full[k], n));
+    v = Math.max(0, n);
   if (same(v, full[k])) delete c[k];
   else c[k] = v;
   return tidy(c);

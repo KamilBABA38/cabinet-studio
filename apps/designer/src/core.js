@@ -837,8 +837,8 @@ function wholeMold(i) {
   const r = i.on && moldRuns(M.MOLDS[i.code]?.slot).find((q) => q.keys.join() === i.on.join());
   return r ? alongRun(i.code, r) : null;
 }
-/* Where an end of molding i stops by itself, measured along it from its middle: the ends of cabinets,
-   and the walls it runs into (lo, hi) */
+/* The ends of cabinets along molding i, and the walls it runs into (lo, hi), measured along it from its
+   middle; back: how far it is to the wall behind it */
 function moldStops(i) {
   const u = [G.cosd(i.rot), G.sind(i.rot)],
     along = ([x, y]) => (x - i.x) * u[0] + (y - i.y) * u[1],
@@ -859,7 +859,7 @@ function moldStops(i) {
     if (n < 0 && s > i.w / 2 - 0.5) hi = Math.min(hi, s);
     if (n > 0 && s < 0.5 - i.w / 2) lo = Math.max(lo, s);
   }
-  return { at, lo, hi };
+  return { at, lo, hi, back: GAP.wallGaps(i, faces()).b ?? 120 };
 }
 const newMold = (c) => {
   const k = M.MOLDS[c.code],
@@ -3222,7 +3222,7 @@ function drawPlan() {
                 `${ui.placing.code}: click where you want it. Esc to cancel.`,
               )
             : gripped()
-              ? 'Drag an end of the molding to make it longer or shorter. It stops at cabinets and walls by itself. Esc: done.'
+              ? 'Drag an end of the molding to make it longer or shorter. Esc: done.'
               : ui.more.length
                 ? 'Drag one of them to move them all. Shift+click: add or take out one. Delete: remove all. Esc: done.'
                 : L(
@@ -6214,13 +6214,14 @@ function grabMold(e, p) {
   };
   return true;
 }
-/* The end follows the pointer in steps of half an inch, and stops at cabinets and walls */
+/* The end follows the pointer in steps of half an inch, also past the cabinets, up to a wall */
 function moveMold({ mz, i, i0, full, stops, elev }, dx, dy) {
   const c = G.cosd(i0.rot),
     s = G.sind(i0.rot),
     by = elev ? dx : dx * c + dy * s,
     out = dy * c - dx * s,
-    tol = 8 / $('#svg').getScreenCTM().a,
+    /* smaller than a step: an end never sticks to a cabinet, but it can be exactly even with it */
+    tol = 0.26,
     half = (v) => Math.round(v * 2) / 2,
     near = (v, list) => {
       const q = list.toSorted((a, b) => Math.abs(a - v) - Math.abs(b - v))[0];
@@ -6242,7 +6243,7 @@ function moveMold({ mz, i, i0, full, stops, elev }, dx, dy) {
   }
   if (mz === 'al' || mz === 'ar') {
     const k = 'r' + mz[1],
-      n = Math.max(0, i0[k] - out);
+      n = Math.max(0, Math.min(stops.back, i0[k] - out));
     if (full) {
       const cut = M.pullAround(full, i0.cut, mz[1], near(n, [full[k]]) ?? half(n));
       Object.assign(i, M.cutTo(full, cut));
