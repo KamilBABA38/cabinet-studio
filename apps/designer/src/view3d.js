@@ -93,6 +93,24 @@ function THREEv() {
           g.fillRect(i * pw, o, pw, 1.8);
         }
       }),
+    /* boards glued together from short strips, as in solid wood drawers: 14 x 28 inches */
+    staves: (b) =>
+      cv(1024, 2048, (g, w, h) => {
+        const n = 7,
+          pw = w / n;
+        for (let i = 0; i < n; i++) {
+          let y = -rand() * 700;
+          while (y < h) {
+            const l = 620 + rand() * 640;
+            grain(g, i * pw, y, pw, l, hex(b, (rand() - 0.5) * 0.055), 46, 0.12);
+            g.fillStyle = '#5a350f30';
+            g.fillRect(i * pw, y, pw, 1.6);
+            y += l;
+          }
+          g.fillStyle = '#5a350f28';
+          g.fillRect(i * pw, 0, 1.6, h);
+        }
+      }),
     marble: () =>
       cv(1024, 1024, (g, w, h) => {
         g.fillStyle = '#f1f0ed';
@@ -661,7 +679,7 @@ function THREEv() {
       /* the natural wood inside a cabinet whose doors are open */
       box: M(
         {
-          map: photo('oak_veneer_01', 'diff', { tint: '#dcc39c', amp: 0.24 }),
+          map: photo('oak_veneer_01', 'diff', { tint: '#d6b688', amp: 0.2 }),
           normalMap: photo('oak_veneer_01', 'nor_gl'),
           normalScale: ns(0.12),
           roughness: 0.42,
@@ -669,17 +687,17 @@ function THREEv() {
         [44, 44],
         0.03,
       ),
-      /* the end grain of the same wood is darker */
-      end: M(
-        {
-          map: photo('oak_veneer_01', 'diff', { tint: '#b08a5c', amp: 0.4 }),
-          roughness: 0.62,
-        },
-        [7, 7],
-        0,
+      /* the front edge of a shelf */
+      lip: M({ color: '#e2c79d', roughness: 0.5 }, 0, 0),
+      /* drawers are solid wood in a warmer colour; its end grain is darker */
+      drawer: M(
+        { map: memo('staves', () => TX.staves('#d6b07c')), roughness: 0.4 },
+        [14, 28],
+        0.04,
       ),
+      end: M({ map: memo('staves-end', () => TX.staves('#b3834e')), roughness: 0.6 }, [14, 28], 0),
       hole: M({ color: '#4a3a28', roughness: 1 }, 0, 0),
-      can: M({ color: '#4a4d50', roughness: 0.5 }, 0, 0.1),
+      can: M({ color: '#1b1c1e', roughness: 0.42 }, 0, 0.1),
       trim: M({ color: '#f3f2ee', roughness: 0.38 }, 0, 0.12),
       por: M({ color: '#f5f5f3', roughness: 0.05 }, 0, 0.3),
       iron: M({ color: '#17181a', roughness: 0.52 }, 0, 0.07),
@@ -749,15 +767,16 @@ function THREEv() {
       cyl(g, m, 0.15, 1.1, x + (h ? s * l * 0.36 : 0), y + (h ? 0 : s * l * 0.36), z + 0.6, 'z');
   }
   /* Ön kapak: g'nin yerel düzleminde, z=0 gövde yüzeyi, +z dışarı */
-  function front(g, f, C, open = 0, n = null, out = null, deep = 0) {
+  function front(g, f, C, open = 0, n = null, out = null, room = null) {
     if (CUSTOMER || out !== null) {
       const q = new T.Group();
       q.userData.front = n;
       g.add(q);
-      if (out !== null) slid(q, f, out, deep);
+      if (out !== null) slid(q, f, out, room);
       g = q;
     }
-    if (open && (f.k === 'door' || f.k === 'glass')) g = hinged(g, f, open, n !== null);
+    if (open && (f.k === 'door' || f.k === 'glass'))
+      g = hinged(g, f, open, n === null ? 0 : (f.lip ?? STILE));
     const e = 0.125,
       w = f.w - 2 * e,
       h = f.h - 2 * e,
@@ -828,50 +847,147 @@ function THREEv() {
      z: its front, from where it goes back by len */
   function drawerBox(g, w, h, len, x, y, z) {
     const t = Math.min(BOARD, w / 8),
-      m = mats.box;
+      m = mats.drawer;
     for (const at of [x - w / 2, x + w / 2 - t]) {
       boards(g, m, [side(len, h, t)], at, y, z, t);
       boards(g, mats.end, pins(len, h, t), at, y, z, t);
     }
     for (const at of [z - t / 2, z - len + t / 2]) bx(g, m, w - 2 * t, h, t, x, y + h / 2, at, 1);
-    bx(g, m, w - 2 * t, 0.25, len - 2 * t, x, y + 0.6, z - len / 2);
+    bx(g, mats.box, w - 2 * t, 0.25, len - 2 * t, x, y + 0.6, z - len / 2);
   }
-  /* A trash can, open at the top */
+  /* A trash can, open at the top, with round corners and narrower at the bottom */
   function can(g, w, h, d, x, y, z) {
-    const t = 0.18,
-      m = mats.can;
-    for (const s of [-1, 1]) {
-      bx(g, m, t, h, d, x + s * (w / 2 - t / 2), y + h / 2, z);
-      bx(g, m, w, h, t, x, y + h / 2, z + s * (d / 2 - t / 2));
-      bx(g, m, 0.5, 0.35, d + 0.5, x + s * (w / 2 + 0.05), y + h, z);
-      bx(g, m, w + 0.5, 0.35, 0.5, x, y + h, z + s * (d / 2 + 0.05));
-    }
-    bx(g, m, w, t, d, x, y + t / 2, z);
+    const N = 5,
+      ring = (out, up) => {
+        const a = w / 2 + out,
+          b = d / 2 + out,
+          r = Math.min(1.6, a * 0.45, b * 0.45);
+        return [
+          [1, 1],
+          [-1, 1],
+          [-1, -1],
+          [1, -1],
+        ].flatMap(([p, q], k) =>
+          Array.from({ length: N }, (_, n) => {
+            const s = ((k + n / (N - 1)) * Math.PI) / 2;
+            return [p * (a - r) + r * Math.cos(s), up, q * (b - r) + r * Math.sin(s)];
+          }),
+        );
+      },
+      V = [],
+      I = [],
+      band = (a, b) => {
+        const o = V.length / 3,
+          n = a.length;
+        V.push(...a.flat(), ...b.flat());
+        for (let k = 0; k < n; k++) {
+          const q = (k + 1) % n;
+          I.push(o + k, o + n + k, o + q, o + q, o + n + k, o + n + q);
+        }
+      },
+      low = -Math.min(w, d) * 0.07;
+    band(ring(low, 0), ring(0, h - 1.1));
+    band(ring(0, h - 1.1), ring(0.4, h - 1.1));
+    band(ring(0.4, h - 1.1), ring(0.4, h));
+    band(ring(0.4, h), ring(-0.15, h));
+    band(ring(-0.15, h), ring(low - 0.15, 0.2));
+    const floor = ring(low - 0.15, 0.2);
+    band(
+      floor,
+      floor.map(() => [0, 0.2, 0]),
+    );
+    const q = new T.BufferGeometry();
+    q.setAttribute('position', new T.Float32BufferAttribute(V, 3));
+    q.setAttribute('uv', new T.Float32BufferAttribute(new Float32Array((V.length / 3) * 2), 2));
+    q.setIndex(I);
+    q.computeVertexNormals();
+    const e = new T.Mesh(q, mats.can);
+    e.position.set(x, y, z);
+    e.castShadow = e.receiveShadow = true;
+    g.add(e);
   }
-  /* A drawer or pull-out that stands `far` inches out of a cabinet that is `deep` inside: the box
-     behind its front, on runners */
-  function slid(g, f, far, deep) {
-    const bin = f.k === 'pull',
-      w = f.w - 2.2,
-      h = bin ? 4 : Math.max(2.5, f.h - 2.6),
-      len = Math.min(21, deep - 1.2),
+  /* A box of low sides with trash cans standing in the board on top of it. Its front is at z. */
+  function cans(g, w, h, len, x, y, z, n, high) {
+    drawerBox(g, w, h, len, x, y, z);
+    bx(g, mats.box, w - 1.3, 0.5, len - 1.3, x, y + h - 1.1, z - len / 2);
+    const d = (len - 1.8) / n;
+    for (let k = 0; k < n; k++)
+      can(g, w - 2.6, high, d - 1.3, x, y + 0.75, z - 0.9 - d * (k + 0.5));
+  }
+  /* A narrow pull-out for spices: three trays between a front and a back board */
+  function spices(g, w, h, len, x, y, z) {
+    const t = 0.55,
+      m = mats.drawer;
+    for (const at of [z - t / 2, z - len + t / 2]) bx(g, m, w, h, t, x, y + h / 2, at);
+    for (const up of [0, h * 0.4, h - 4]) {
+      for (const s of [-1, 1])
+        bx(g, m, t, up ? 3.2 : 4, len - 2 * t, x + s * (w / 2 - t / 2), y + up + 2, z - len / 2);
+      bx(g, mats.box, w - 2 * t, 0.3, len - 2 * t, x, y + up + 0.6, z - len / 2);
+    }
+  }
+  /* A drawer or pull-out that stands `far` inches out: the box behind its front, on runners. `room` is
+     the cabinet: { deep, low, high }. The box fits through the opening of the front frame. */
+  function slid(g, f, far, room) {
+    const w = f.w - (f.w < 9 ? 3.1 : 3.6),
+      len = Math.min(21, room.deep - 1.9),
       x = f.x + f.w / 2,
-      y = f.y + 1.1;
+      dy = f.y < room.low + 1 ? 1.8 : 1.05,
+      y = f.y + dy,
+      h = Math.max(2.5, f.h - dy - (f.y + f.h > room.high - 1 ? 1.8 : 1.05));
     far = Math.min(far, len - 3);
     g.position.z = far;
-    drawerBox(g, w, h, len, x, y, -0.02);
     if (far > 0)
       for (const s of [-1, 1])
-        bx(g, mats.steel, 0.5, 0.45, far + 2, x + s * (w / 2 - 0.45), y - 0.26, -far / 2 - 1);
-    if (!bin) return;
-    const n = 2,
-      d = (len - 2.4) / n;
-    for (let k = 0; k < n; k++)
-      can(g, w - 2.4, Math.min(17, f.h - 4), d - 0.9, x, y + 0.75, -0.9 - d * (k + 0.5));
+        bx(g, mats.steel, 0.5, 0.45, far + 2, x + s * (w / 2 - 0.45), y - 0.2, -far / 2 - 1);
+    if (f.k !== 'pull') drawerBox(g, w, h, len, x, y, -0.02);
+    else if (f.w <= 12) spices(g, w, h, len, x, y, -0.02);
+    else cans(g, w, 7.5, len, x, y, -0.02, 2, Math.min(17.5, f.h - 4.5));
+  }
+  /* The painted frame on the front of a cabinet, in the plane of its doors. list: the fronts */
+  const STILE = 1.5;
+  function frame(g, m, w, y0, h, list) {
+    const z = -0.37,
+      t = 0.76;
+    for (const x of [STILE / 2, w - STILE / 2]) bx(g, m, STILE, h - y0, t, x, (y0 + h) / 2, z);
+    const rail = (x0, x1, y, q) => {
+      x0 = Math.max(x0, STILE);
+      x1 = Math.min(x1, w - STILE);
+      bx(g, m, x1 - x0, q, t - 0.02, (x0 + x1) / 2, y, z, 1);
+    };
+    rail(0, w, y0 + STILE / 2, STILE);
+    rail(0, w, h - STILE / 2, STILE);
+    for (const f of list) {
+      /* nothing stands between the two doors of a pair, and one rail goes over both */
+      const pair = list.some(
+        (q) =>
+          q.k === f.k &&
+          q.hinge === 'L' &&
+          f.hinge === 'R' &&
+          q.y === f.y &&
+          Math.abs(q.x + q.w - f.x) < 0.01,
+      );
+      if (pair) continue;
+      const wide =
+        f.k === 'door' &&
+        list.some(
+          (q) =>
+            q !== f &&
+            q.k === 'door' &&
+            q.y === f.y &&
+            f.hinge === 'L' &&
+            q.hinge === 'R' &&
+            Math.abs(f.x + f.w - q.x) < 0.01,
+        )
+          ? 2
+          : 1;
+      if (f.y > y0 + 1 && f.y < h - 1)
+        rail(f.x, f.x + f.w * wide, f.y, f.k === 'door' && f.y > 40 ? 3 : STILE);
+      if (f.x > 1) bx(g, m, STILE, f.h, t - 0.01, f.x, f.y + f.h / 2, z);
+    }
   }
   /* A group for a door that turns on its hinge side. It turns around its front corner, so that it stays
      clear of the door next to it. */
-  function hinged(g, f, open, plates = false) {
+  function hinged(g, f, open, lip = 0) {
     const p = new T.Group(),
       q = new T.Group(),
       left = f.hinge === 'L',
@@ -881,52 +997,49 @@ function THREEv() {
     q.position.set(-x, 0, -0.75);
     p.add(q);
     g.add(p);
-    if (!plates) return q;
-    /* concealed hinges: the cup and arm on the door, the plate on the side of the cabinet */
+    if (!lip) return q;
+    /* compact hinges: the cup with its two ears on the door, the body around the edge of the frame,
+       which is `lip` inches from the edge of the door */
     const s = left ? 1 : -1,
       edge = left ? f.x : f.x + f.w,
-      n = f.h > 44 ? 3 : 2;
+      n = f.h > 60 ? 4 : f.h > 33 ? 3 : 2,
+      at = edge + s * (lip - 0.05);
     for (let k = 0; k < n; k++) {
       const y = f.y + 3.4 + (k * (f.h - 6.8)) / (n - 1);
       cyl(q, mats.steel, 0.69, 0.07, edge + s * 0.95, y, -0.03, 'z');
-      bx(g, mats.steel, 0.3, 0.5, 2.6, edge + s * 0.9, y, -1.4);
-      /* the arm reaches from the plate to the cup, wherever the door is */
+      bx(q, mats.steel, 0.42, 2.1, 0.09, edge + s * 0.8, y, -0.05);
+      bx(g, mats.steel, 0.5, 0.85, 0.95, at + s * 0.28, y, -0.36);
+      /* the arm reaches from the body to the cup, wherever the door is */
       const [c, z, r] = [edge + s * 0.95 - x, -0.9, p.rotation.y],
-        X = x + c * Math.cos(r) + z * Math.sin(r) - (edge + s * 0.9),
-        Z = 0.75 - c * Math.sin(r) + z * Math.cos(r) + 0.2,
-        arm = bx(
-          g,
-          mats.steel,
-          Math.hypot(X, Z),
-          0.42,
-          0.2,
-          edge + s * 0.9 + X / 2,
-          y,
-          Z / 2 - 0.2,
-        );
-      arm.rotation.y = -Math.atan2(Z, X);
-      bx(g, mats.steel, 0.12, 1.7, 0.9, edge + s * 0.76, y, -1.7);
+        X = x + c * Math.cos(r) + z * Math.sin(r) - at,
+        Z = 0.75 - c * Math.sin(r) + z * Math.cos(r) - 0.05,
+        arm = bx(g, mats.steel, Math.hypot(X, Z), 0.62, 0.3, at + X / 2, y, 0.05 + Z / 2);
+      if (arm) arm.rotation.y = -Math.atan2(Z, X);
     }
     return q;
   }
   /* The box of a cabinet whose doors are open: its style outside, natural wood inside */
-  function openBox(g, C, w, h, d, y0, { top = true, shelves = [] } = {}) {
+  function openBox(g, C, w, h, d, y0, { top = true, shelves = [], lift = 1.5 } = {}) {
     const t = 0.7,
       s = 0.08,
       m = mats.box,
       y = y0 + h / 2;
+    /* the frame is in front of it, and its floor is level with the frame */
+    d -= 0.75;
+    const z = -0.375;
     for (const k of [-1, 1]) {
-      bx(g, C.cab, s, h, d, k * (w / 2 - s / 2), y, 0);
-      bx(g, m, t - s, h, d - 0.02, k * (w / 2 - s - (t - s) / 2), y, 0);
+      bx(g, C.cab, s, h, d, k * (w / 2 - s / 2), y, z);
+      bx(g, m, t - s, h, d - 0.02, k * (w / 2 - s - (t - s) / 2), y, z);
     }
-    bx(g, m, w - 2 * t, h, 0.4, 0, y, -d / 2 + 0.2);
-    bx(g, m, w - 2 * t, t, d, 0, y0 + t / 2, 0, 1);
-    if (top) bx(g, m, w - 2 * t, t, d, 0, y0 + h - t / 2, 0, 1);
+    bx(g, m, w - 2 * t, h, 0.4, 0, y, z - d / 2 + 0.2);
+    bx(g, m, w - 2 * t, t, d, 0, y0 + lift - t / 2, z, 1);
+    if (top) bx(g, m, w - 2 * t, t, d, 0, y0 + h - t / 2, z, 1);
     for (const v of shelves) {
-      bx(g, m, w - 2 * t, t, d - 1, 0, v, -0.4, 1);
+      bx(g, m, w - 2 * t, t, d - 0.7, 0, v, z - 0.35, 1);
+      bx(g, mats.lip, w - 2 * t, t, 0.06, 0, v, z + d / 2 - 0.67);
       for (const k of [-1, 1])
-        for (const z of [d / 2 - 2.2, -d / 2 + 2.6])
-          bx(g, mats.steel, 0.35, 0.18, 0.3, k * (w / 2 - t - 0.17), v - t / 2 - 0.09, z);
+        for (const q of [d / 2 - 2.2, -d / 2 + 2.6])
+          bx(g, mats.steel, 0.35, 0.18, 0.3, k * (w / 2 - t - 0.17), v - t / 2 - 0.09, z + q);
     }
     pegs(
       g,
@@ -971,11 +1084,35 @@ function THREEv() {
     bx(g, m, a - 0.02, h, t - s, -w / 2 + a / 2, y, d / 2 - s - (t - s) / 2);
     /* the boards stay between the two ends */
     const board = p.map(([x, z]) => [Math.min(x, w / 2 - t), Math.min(z, d / 2 - t)]);
-    for (const v of [y0 + t, y1, ...(shelf ? [y0 + h / 2] : [])]) poly(g, m, board, null, v, t);
+    for (const v of [y0 + STILE, y1, ...(shelf ? [y0 + h / 2] : [])]) poly(g, m, board, null, v, t);
   }
-  function hollow(g, C, w, h, d, y0, top = true, shelves = 0) {
+  /* The turning shelves of a lazy Susan: round, without the quarter in front of the doors. a: how deep
+     the two ends of the cabinet are */
+  function susan(g, w, a, y0, y1) {
+    const c = -1.5,
+      r = w / 2 - 3.2,
+      n0 = a - w / 2 - 1.2,
+      shape = (by) => {
+        const R = r - by,
+          n = n0 - by,
+          s = Math.asin((n - c) / R),
+          from = Math.PI / 2 - s;
+        return [
+          ...Array.from({ length: 49 }, (_, k) => {
+            const q = from + ((1.5 * Math.PI + 2 * s) * k) / 48;
+            return [c + R * Math.cos(q), c + R * Math.sin(q)];
+          }),
+          [n, n],
+        ];
+      };
+    for (const y of [y0 + 2.2, (y0 + y1) / 2 + 0.6]) {
+      poly(g, mats.box, shape(0.2), null, y + 0.5, 0.5);
+      poly(g, mats.drawer, shape(0), shape(0.4), y + 1.7, 1.7);
+    }
+    cyl(g, mats.steel, 0.45, y1 - y0 - 2, c, (y0 + y1) / 2, c);
+  }
+  function hollow(g, C, w, h, d, y0, top = true, shelves = 0, m = C.inn) {
     const t = 0.7,
-      m = C.inn,
       y = y0 + h / 2;
     bx(g, C.cab, t, h, d, -w / 2 + t / 2, y, 0);
     bx(g, C.cab, t, h, d, w / 2 - t / 2, y, 0);
@@ -1306,9 +1443,9 @@ function THREEv() {
           [
             [-w / 2, -d / 2],
             [w / 2, -d / 2],
-            [w / 2, -d / 2 + a],
-            [-w / 2 + a, -d / 2 + a],
-            [-w / 2 + a, d / 2],
+            [w / 2, -d / 2 + a - 0.8],
+            [-w / 2 + a - 0.8, -d / 2 + a - 0.8],
+            [-w / 2 + a - 0.8, d / 2],
             [-w / 2, d / 2],
           ],
           a,
@@ -1331,6 +1468,13 @@ function THREEv() {
       let f1 = face(-w / 2 + l, 0, -d / 2 + a),
         f2 = face(-w / 2 + a, 0, d / 2, Math.PI / 2);
       if (i.open) {
+        if (t === 'corner') susan(g, w, a, y0, h);
+        for (const y of [y0 + STILE / 2, h - STILE / 2]) {
+          bx(f1, C.cab, n + F, STILE, 0.76, (n - F) / 2, y, -0.37, 1);
+          bx(f2, C.cab, n + F, STILE, 0.75, (n + F) / 2, y, -0.37, 1);
+        }
+        bx(f1, C.cab, STILE, H, 0.77, n - STILE / 2, y0 + H / 2, -0.37);
+        bx(f2, C.cab, STILE, H, 0.77, STILE / 2, y0 + H / 2, -0.37);
         const q = hinged(f1, f0, i.open),
           fold = new T.Group(),
           k = new T.Group();
@@ -1360,7 +1504,7 @@ function THREEv() {
         ],
         snk = t === 'cornersink',
         bt = snk ? h - 10 : h;
-      if (i.open) openCorner(g, C, shape(k), k, w, d, y0, bt, !snk);
+      if (i.open) openCorner(g, C, shape(k - 1.2), k, w, d, y0, bt, !snk);
       else poly(g, t === 'wallcornerglass' ? C.inn : m, shape(k), null, bt, bt - y0);
       if (!up) poly(g, C.toe, shape(k - 3), null, toe, toe);
       if (snk) {
@@ -1443,7 +1587,7 @@ function THREEv() {
       const q = new T.Group();
       q.position.z = z;
       g.add(q);
-      hollow(q, C, w, h, D, 0, true, 2);
+      hollow(q, C, w, h, D, 0, true, 2, C.cab);
     } else if (inside) {
       const q = new T.Group(),
         list = K.fronts(i),
@@ -1457,42 +1601,28 @@ function THREEv() {
         trays = K.accBoxes(i).some((a) => a.kind !== 'rack'),
         high = Math.max(y0, ...doors.map((f) => f.y + f.h)),
         top = t === 'tall' ? (doors.at(-1)?.y ?? 0) : 0,
+        /* shelves about a foot apart */
+        rows = (a, b) => {
+          const n = Math.max(1, Math.round((b - a) / 11.5));
+          return Array.from({ length: n - 1 }, (_, k) => a + ((b - a) * (k + 1)) / n);
+        },
         shelves = (
           wet || !doors.length
             ? []
             : top
-              ? [
-                  ...(trays ? [] : [y0 + (top - y0) / 3, y0 + ((top - y0) * 2) / 3]),
-                  top,
-                  (top + h) / 2,
-                ]
+              ? [...(trays ? [] : rows(y0, top)), top + 1.15, ...rows(top, h)]
               : up || h - from > 60
-                ? [from + (h - from) / 3, from + ((h - from) * 2) / 3]
+                ? rows(from, h)
                 : trays || t === 'oven'
                   ? []
                   : [from + (high - from) / 2]
         ).filter((v) => !boxes.some((f) => v > f.y - 0.5 && v < f.y + f.h + 0.2));
       q.position.z = z;
       g.add(q);
-      if (h - from > 1) openBox(q, C, w, h - from, D, from, { top: !wet, shelves });
+      if (h - from > 1)
+        openBox(q, C, w, h - from, D, from, { top: !wet, shelves, lift: from > y0 ? 0.75 : 1.5 });
       if (low > y0) openBox(q, C, w, low - y0, D, y0);
-      if (from > low) bx(q, m, w, from - low, D, 0, (low + from) / 2, 0);
-      /* a rail between drawers and what is above or below them, a side between two next to each other */
-      for (const f of boxes) {
-        if (f.y > y0 + 1)
-          bx(
-            q,
-            mats.box,
-            Math.min(f.w, w - 1.4),
-            0.7,
-            3,
-            f.x + f.w / 2 - w / 2,
-            f.y,
-            D / 2 - 1.5,
-            1,
-          );
-        if (f.x > 1) bx(q, mats.box, 0.7, f.h, D - 1, f.x - w / 2, f.y + f.h / 2, 0.4);
-      }
+      if (from > low) bx(q, m, w, from - low, D - 0.8, 0, (low + from) / 2, -0.4);
       if (t === 'farmsink')
         for (const s of [-1, 1]) bx(q, m, 1.5, H, 1.2, s * (w / 2 - 0.75), y0 + H / 2, D / 2);
     } else if (['sink', 'farmsink', 'vanitycombo'].includes(t)) {
@@ -1512,20 +1642,23 @@ function THREEv() {
     } else bx(g, m, w, H, D, 0, y0 + H / 2, z);
     if (!up) bx(g, C.toe, w, toe, d - 3.5, 0, toe / 2, -1.75);
     if (i.show) return crown(g, i, C);
-    const f = face(-w / 2, 0, d / 2 - F);
-    K.fronts(i).forEach((q, n) =>
+    const f = face(-w / 2, 0, d / 2 - F),
+      list = K.fronts(i);
+    if (inside || (i.open && t === 'wallglass'))
+      frame(f, C.cab, w, y0, t === 'farmsink' ? list[0].y + list[0].h + STILE / 2 : h, list);
+    list.forEach((q, n) =>
       front(
         f,
-        q,
+        { ...q, lip: (q.hinge === 'R' ? q.x + q.w > w - 1 : q.x < 1) ? STILE : STILE / 2 },
         C,
         i.open,
         n,
         inside && (q.k === 'drawer' || q.k === 'pull')
           ? i.slid?.includes(n)
-            ? reach(K.fronts(i), i.slid, n)
+            ? reach(list, i.slid, n)
             : 0
           : null,
-        D,
+        { deep: D, low: y0, high: h },
       ),
     );
     return crown(g, i, C);
@@ -1617,7 +1750,6 @@ function THREEv() {
   function accessories(g, i) {
     const C = doorMats(K.doorOf(i));
     for (const a of K.accBoxes(i)) {
-      const z = i.d / 2 - 1.2 - a.d / 2 + (a.kind === 'rack' ? 0 : i.pull || 0);
       if (a.kind === 'rack') {
         const n = Math.max(3, Math.round(a.w / 4.5));
         for (let k = 0; k <= n; k++) {
@@ -1626,34 +1758,36 @@ function THREEv() {
           bx(g, C.cab, k % n ? 1.6 : 1.2, 0.35, a.d - 0.5, x, a.y + 0.18, 0);
         }
       } else if (i.show || i.open) {
-        /* the runners on the sides of the cabinet */
-        const gap = (i.w - 1.4 - a.w) / 2;
+        /* it comes out through the frame; the runners reach to the sides of the cabinet */
+        const w = Math.min(a.w, i.w - 3.6),
+          y = Math.max(a.y, 6.3),
+          gap = (i.w - 1.4 - w) / 2,
+          deep = Math.min(a.d, i.d - 2.6);
         for (const s of [-1, 1])
           bx(
             g,
             mats.steel,
             gap,
-            1.1,
-            a.d,
-            s * (a.w / 2 + gap / 2),
-            a.y + 1,
-            i.d / 2 - 1.2 - a.d / 2,
+            0.9,
+            deep,
+            s * (w / 2 + gap / 2),
+            y + 0.9,
+            i.d / 2 - 1.6 - deep / 2,
           );
-        drawerBox(g, a.w, a.kind === 'tray' ? a.h : a.h * 0.45, a.d, 0, a.y, z + a.d / 2);
-        if (a.kind === 'bin') {
-          const n = /-2$/.test(a.code) ? 2 : 1,
-            deep = (a.d - 1.6) / n;
-          for (let k = 0; k < n; k++)
-            can(
-              g,
-              a.w - 2.4,
-              Math.min(17, i.h - a.y - 2),
-              deep - 0.9,
-              0,
-              a.y + 0.75,
-              z + (k - (n - 1) / 2) * deep,
-            );
-        }
+        const front = i.d / 2 - 1.5 + (i.pull || 0);
+        if (a.kind === 'bin')
+          cans(
+            g,
+            w,
+            7.5,
+            deep,
+            0,
+            y,
+            front,
+            /-2$/.test(a.code) ? 2 : 1,
+            Math.min(17.5, i.h - y - 8),
+          );
+        else drawerBox(g, w, a.h, deep, 0, y, front);
       }
     }
     return g;
