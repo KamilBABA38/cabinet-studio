@@ -1,4 +1,5 @@
 import * as B from './backsplash.js';
+import { addProjects, isBackup, losesWork, makeBackup } from './backup.js';
 import * as C from './clearance.js';
 import * as G from './geometry.js';
 import * as GR from './group.js';
@@ -524,6 +525,7 @@ function blank(name) {
       tax: 0,
       counter: 0,
       splash: 0,
+      disc: 0,
       delivery: 0,
       install: 0,
     },
@@ -1514,7 +1516,8 @@ function calc() {
   const apps = P.items.filter((i) => i.src === 'app'),
     appT = apps.reduce((a, i) => a + (i.price || 0), 0),
     goods = cab + counter + tile + appT,
-    tax = (goods * pr.tax) / 100;
+    disc = (goods * Math.min(100, Math.max(0, pr.disc || 0))) / 100,
+    tax = ((goods - disc) * pr.tax) / 100;
   return {
     rows,
     /* everything that is not a cabinet: accessories, moldings, extras */
@@ -1532,8 +1535,9 @@ function calc() {
     apps,
     appT,
     goods,
+    disc,
     tax,
-    total: goods + tax + pr.delivery + pr.install,
+    total: goods - disc + tax + pr.delivery + pr.install,
     styles: D.stylesIn(rows, kitchen),
   };
 }
@@ -3322,8 +3326,9 @@ function rowsHTML(c, pub) {
    )
    .join('')}</tbody></table>`;
 }
+const discText = () => `Discount ${Math.min(100, P.price.disc)}%`;
 const totHTML = (c) =>
-  `<table class="tot"><tr><td>${L('Ürünler', 'Products')}</td><td class="num">${usd(c.goods)}</td></tr>${P.price.tax ? `<tr><td>${L('Vergi', 'Tax')} %${P.price.tax}</td><td class="num">${usd(c.tax)}</td></tr>` : ''}${P.price.delivery ? `<tr><td>${L('Teslimat', 'Delivery')}</td><td class="num">${usd(P.price.delivery)}</td></tr>` : ''}${P.price.install ? `<tr><td>${L('Montaj', 'Installation')}</td><td class="num">${usd(P.price.install)}</td></tr>` : ''}<tr class="g"><td>${L('Toplam', 'Total')}</td><td class="num">${usd(c.total)}</td></tr></table>`;
+  `<table class="tot"><tr><td>${L('Ürünler', 'Products')}</td><td class="num">${usd(c.goods)}</td></tr>${c.disc ? `<tr><td>${discText()}</td><td class="num">−${usd(c.disc)}</td></tr>` : ''}${P.price.tax ? `<tr><td>${L('Vergi', 'Tax')} ${P.price.tax}%</td><td class="num">${usd(c.tax)}</td></tr>` : ''}${P.price.delivery ? `<tr><td>${L('Teslimat', 'Delivery')}</td><td class="num">${usd(P.price.delivery)}</td></tr>` : ''}${P.price.install ? `<tr><td>${L('Montaj', 'Installation')}</td><td class="num">${usd(P.price.install)}</td></tr>` : ''}<tr class="g"><td>${L('Toplam', 'Total')}</td><td class="num">${usd(c.total)}</td></tr></table>`;
 function listHTML() {
   const c = calc(),
     p = P.price,
@@ -3332,9 +3337,9 @@ function listHTML() {
  <p style="margin:0 0 12px">Door style: <b>${esc(doorNames(c))}</b>${cat.items.some((i) => i.asm) ? `, <b>${P.opts.asm ? 'assembled' : 'flat pack'}</b>` : ''}</p>
  ${!hasPrices(cat) ? `<div class="note" style="margin-bottom:14px">No prices loaded yet, so this list shows codes, sizes and quantities only. LineCraft shows prices to partners after login. Paste your price list on the Catalog tab and it fills in here.</div>` : c.missing ? `<div class="warn">${c.missing} items have no price for ${esc(doorNames(c))}. The total is incomplete.</div>` : ''}
  <div class="sheet">${rowsHTML(c)}</div><div class="two"><div class="sheet"><h3>${L('Müşteri ve firma', 'Customer and company')}</h3><div class="f"><span>${L('Müşteri', 'Customer')}</span><input data-set="customer" value="${esc(P.customer)}"><span>${L('Adres', 'Address')}</span><input data-set="address" value="${esc(P.address)}"><span>${L('Firma adın', 'Your company')}</span><input data-sset="company" value="${esc(S.company)}"><span>${L('Telefonun', 'Your phone')}</span><input data-sset="phone" value="${esc(S.phone)}"></div>
- <h3 style="margin-top:20px">${L('Fiyat ayarları', 'Pricing')}</h3>${cat.items.some((i) => i.asm) ? `<label class="row" style="margin-bottom:10px"><input type="checkbox" data-set="opts.asm" data-k="bool" ${P.opts.asm ? 'checked' : ''}>Order cabinets assembled (adds $25 or $50 each)</label>` : ''}<div class="f">${numf(L('Alış çarpanı', 'Cost multiplier'), 'price.mult', p.mult)}${numf('Style upcharge %', 'price.styleUp', p.styleUp)}${numf(L('Kâr %', 'Markup %'), 'price.markup', p.markup)}${numf(L('Vergi %', 'Tax %'), 'price.tax', p.tax)}${numf(L('Tezgâh $/sq ft', 'Counter $/sq ft'), 'price.counter', p.counter)}${numf('Backsplash tile $/sq ft', 'price.splash', p.splash || 0)}${numf(L('Teslimat $', 'Delivery $'), 'price.delivery', p.delivery)}${numf(L('Montaj $', 'Installation $'), 'price.install', p.install)}</div>
+ <h3 style="margin-top:20px">${L('Fiyat ayarları', 'Pricing')}</h3>${cat.items.some((i) => i.asm) ? `<label class="row" style="margin-bottom:10px"><input type="checkbox" data-set="opts.asm" data-k="bool" ${P.opts.asm ? 'checked' : ''}>Order cabinets assembled (adds $25 or $50 each)</label>` : ''}<div class="f">${numf(L('Alış çarpanı', 'Cost multiplier'), 'price.mult', p.mult)}${numf('Style upcharge %', 'price.styleUp', p.styleUp)}${numf(L('Kâr %', 'Markup %'), 'price.markup', p.markup)}${numf('Discount %', 'price.disc', p.disc || 0)}${numf(L('Vergi %', 'Tax %'), 'price.tax', p.tax)}${numf(L('Tezgâh $/sq ft', 'Counter $/sq ft'), 'price.counter', p.counter)}${numf('Backsplash tile $/sq ft', 'price.splash', p.splash || 0)}${numf(L('Teslimat $', 'Delivery $'), 'price.delivery', p.delivery)}${numf(L('Montaj $', 'Installation $'), 'price.install', p.install)}</div>
  <p class="mut" style="font-size:12.5px;margin:10px 0 0">${L('Alış çarpanı: liste fiyatının yüzde kaçını ödediğin. Yarı fiyata alıyorsan 0.5 yaz. Vergi, teslimat ve montaja uygulanmaz.', 'Cost multiplier: what you pay relative to list. At half price, enter 0.5. Tax is not applied to delivery or installation.')}${cat.id === 'linecraft' ? ' LineCraft prices here are already your partner prices, so keep it at 1.' : ''}</p></div>
- <div class="sheet">${totHTML(c)}<div style="border-top:1px solid var(--line);margin-top:12px;padding-top:10px" class="mut"><small>${L('Sadece sen görürsün, teklifte çıkmaz', 'Only you see this; not on the quote')}</small><table class="tot"><tr><td>${L('Kabinet alış maliyeti', 'Cabinet cost')}</td><td class="num">${usd(c.cost)}</td></tr><tr><td>${L('Kabinet kârı', 'Cabinet profit')}</td><td class="num">${usd(c.cab - c.cost)}</td></tr></table></div></div></div>${c.rows.length ? `<div class="two">${compareHTML()}${orderHTML()}</div>` : ''}</div>`;
+ <div class="sheet">${totHTML(c)}<div style="border-top:1px solid var(--line);margin-top:12px;padding-top:10px" class="mut"><small>${L('Sadece sen görürsün, teklifte çıkmaz', 'Only you see this; not on the quote')}</small><table class="tot"><tr><td>${L('Kabinet alış maliyeti', 'Cabinet cost')}</td><td class="num">${usd(c.cost)}</td></tr><tr><td>${L('Kabinet kârı', 'Cabinet profit')}</td><td class="num">${usd(c.cab - c.cost)}</td></tr>${c.disc ? `<tr><td>Discount you give</td><td class="num">−${usd(c.disc)}</td></tr>` : ''}</table></div></div></div>${c.rows.length ? `<div class="two">${compareHTML()}${orderHTML()}</div>` : ''}</div>`;
 }
 /* The same kitchen in every door style: what the quote says after switching. No cost here. */
 function compareHTML() {
@@ -3388,9 +3393,9 @@ function closeModal() {
 }
 function projectsModal() {
   const a = Object.values(store.get('projects', {})).sort((x, y) => y.updated - x.updated);
-  modal(`<h2>${L('Projeler', 'Projects')}</h2><div class="row" style="margin-bottom:12px"><button class="pri" data-act="newp">${L('Boş proje aç', 'New blank project')}</button><button data-act="demo">${L('Örnek mutfağı aç', 'Open sample kitchen')}</button><button data-act="savefile">${L('Bu projeyi dosyaya kaydet', 'Save this project to a file')}</button><button data-act="openfile">${L('Dosyadan aç', 'Open from file')}</button></div>
+  modal(`<h2>${L('Projeler', 'Projects')}</h2><div class="row" style="margin-bottom:12px"><button class="pri" data-act="newp">${L('Boş proje aç', 'New blank project')}</button><button data-act="demo">${L('Örnek mutfağı aç', 'Open sample kitchen')}</button><button data-act="savefile">${L('Bu projeyi dosyaya kaydet', 'Save this project to a file')}</button><button data-act="openfile">${L('Dosyadan aç', 'Open from file')}</button><button data-act="backup">Back up all projects</button></div>
  <table>${a.map((p) => `<tr><td><b>${esc(p.name)}</b>${p.id === P.id ? ` <span class="mut">${L('(açık)', '(open)')}</span>` : ''}<br><small class="mut">${esc(p.customer || '')} ${new Date(p.updated).toLocaleString(S.lang === 'tr' ? 'tr-TR' : 'en-US')}</small></td><td class="num">${p.items.length} ${L('parça', 'items')}</td><td class="num"><button data-act="openp" data-v="${p.id}">${L('Aç', 'Open')}</button> <button data-act="copyp" data-v="${p.id}">${L('Kopyala', 'Copy')}</button> ${p.id === P.id ? '' : `<button class="dan" data-act="delp" data-v="${p.id}">${L('Sil', 'Delete')}</button>`}</td></tr>`).join('')}</table>
- <p class="mut" style="font-size:13px">${L('Projeler bu bilgisayarda, bu tarayıcıda saklanır. Tarayıcı verisini silersen gider; önemli işleri dosyaya da kaydet.', 'Projects are kept in this browser on this computer. Clearing browser data removes them, so save important work to a file too.')}</p><div class="row" style="justify-content:flex-end"><button data-act="close">${L('Kapat', 'Close')}</button></div>`);
+ <p class="mut" style="font-size:13px">${L('Projeler bu bilgisayarda, bu tarayıcıda saklanır. Tarayıcı verisini silersen gider; önemli işleri dosyaya da kaydet.', 'Projects are kept in this browser on this computer. Clearing browser data removes them, so save important work to a file too.')} <b>Back up all projects</b> puts everything into one file, and <b>Open from file</b> brings it back, here or in Cabinet Studio on another computer. The file has your prices and customers in it, so keep it to yourself.</p><div class="row" style="justify-content:flex-end"><button data-act="close">${L('Kapat', 'Close')}</button></div>`);
 }
 let imp = null;
 function parseTable(t) {
@@ -3590,6 +3595,59 @@ function download(name, data, type) {
   a.download = name;
   a.click();
   if (!data.startsWith?.('data:')) setTimeout(() => URL.revokeObjectURL(u), 4000);
+}
+const count = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
+/* A project from a file, with everything that an older or shorter file does not have */
+function readProject(o) {
+  const b = blank(),
+    p = {
+      ...b,
+      ...o,
+      room: { ...b.room, ...o.room },
+      style: { ...b.style, ...o.style },
+      opts: { ...b.opts, ...o.opts },
+      price: { ...b.price, ...o.price },
+    };
+  if (p.views) p.views = readViews(p.views);
+  if (p.renders) p.renders = readRenders(p.renders);
+  if (!p.renders?.length) delete p.renders;
+  return p;
+}
+/* What comes with projects from a file. Returns false when there is no room for the pictures. */
+async function takeParts(catalogs, materials, renders) {
+  const list = (a) => (Array.isArray(a) ? a : []);
+  for (const c of list(catalogs))
+    if (c?.items && !CATALOGS.some((q) => q.id === c.id)) {
+      CATALOGS.push(c);
+      saveCats();
+    }
+  for (const m of list(materials)) if (isMaterial(m) && !MATS.has(m.id)) await saveMaterial(m);
+  K.matRev++;
+  const pictures = list(renders).filter(isRenderPicture),
+    kept = await savePictures(pictures).then(
+      () => true,
+      () => false,
+    );
+  for (const { id, thumb } of kept ? pictures : []) thumbs.set(id, thumb);
+  return kept;
+}
+async function openBackup(o) {
+  const r = addProjects(
+      store.get('projects', {}),
+      o.projects.filter((p) => Array.isArray(p?.items)),
+      uid,
+    ),
+    here = store.get('projects', {});
+  for (const [id, p] of Object.entries(r.projects))
+    if (!Object.hasOwn(here, id)) r.projects[id] = readProject(p);
+  /* without room nothing has changed, and store.set has said so */
+  if (!store.set('projects', r.projects)) return;
+  const kept = await takeParts(o.catalogs, o.materials, o.renders);
+  render();
+  projectsModal();
+  toast(
+    `${count(r.added + r.copies, 'project')} added.${r.same ? ` ${r.same} ${r.same === 1 ? 'was' : 'were'} already here.` : ''}${kept ? '' : ' There was no room for the saved renders, so keep the file.'}`,
+  );
 }
 const fileName = (s) => (s || 'proje').replace(/[\\/:*?"<>|]/g, '-').slice(0, 60);
 function runRender() {
@@ -4799,6 +4857,9 @@ const ACT = {
           .filter((a) => a.price)
           .map((a) => ['', a.code, nm(a), ...door(''), a.w, a.h, a.d, 1, a.price, a.price, '']),
         [],
+        ...(c.disc
+          ? [['', discText(), ...door(''), '', '', '', '', '', '', (-c.disc).toFixed(2)]]
+          : []),
         ['', L('Vergi', 'Tax'), ...door(''), '', '', '', '', '', '', c.tax.toFixed(2)],
         ['', L('Teslimat', 'Delivery'), ...door(''), '', '', '', '', '', '', P.price.delivery],
         ['', L('Montaj', 'Installation'), ...door(''), '', '', '', '', '', '', P.price.install],
@@ -4856,37 +4917,48 @@ const ACT = {
       'application/json',
     );
   },
+  async backup() {
+    const projects = Object.values(store.get('projects', {})),
+      text = JSON.stringify(projects),
+      ids = [...new Set(projects.flatMap((p) => (p.renders || []).map((r) => r.id)))],
+      renders = (await loadPictures(ids).catch(() => [])).filter((p) => p);
+    download(
+      `Cabinet Studio backup ${new Date().toLocaleDateString('sv-SE')}.json`,
+      JSON.stringify(
+        makeBackup({
+          made: Date.now(),
+          projects,
+          catalogs: CATALOGS,
+          materials: [...MATS.values()].filter((m) => text.includes('"u:' + m.id + '"')),
+          renders,
+        }),
+      ),
+      'application/json',
+    );
+    toast(
+      `${count(projects.length, 'project')} saved in one file.${renders.length < ids.length ? ' Some saved renders are not on this computer, so the file does not have them.' : ''}`,
+    );
+  },
   openfile() {
     pickFile('.json', async (t) => {
       try {
         const o = JSON.parse(t);
-        if (!o.kabinet || !Array.isArray(o.project?.items)) throw 0;
-        const b = blank(),
-          p = {
-            ...b,
-            ...o.project,
-            room: { ...b.room, ...o.project.room },
-            style: { ...b.style, ...o.project.style },
-            opts: { ...b.opts, ...o.project.opts },
-            price: { ...b.price, ...o.project.price },
-          };
-        if (o.catalog?.items && !CATALOGS.some((c) => c.id === o.catalog.id)) {
-          CATALOGS.push(o.catalog);
-          saveCats();
+        if (isBackup(o)) {
+          await openBackup(o);
+          return;
         }
-        if (p.views) p.views = readViews(p.views);
-        if (p.renders) p.renders = readRenders(p.renders);
-        if (!p.renders?.length) delete p.renders;
-        const pictures = (Array.isArray(o.renders) ? o.renders : []).filter(isRenderPicture);
-        for (const m of Array.isArray(o.materials) ? o.materials : [])
-          if (isMaterial(m) && !MATS.has(m.id)) await saveMaterial(m);
-        K.matRev++;
-        /* without room for the pictures the project still opens */
-        const kept = await savePictures(pictures).then(
-          () => true,
-          () => false,
-        );
-        for (const { id, thumb } of kept ? pictures : []) thumbs.set(id, thumb);
+        if (!o.kabinet || !Array.isArray(o.project?.items)) throw 0;
+        const p = readProject(o.project),
+          mine = store.get('projects', {})[p.id];
+        /* the same project with later work here: replace it, or keep both */
+        if (
+          losesWork(mine, o.project) &&
+          !confirm(
+            `"${mine.name}" is already here with newer changes (${new Date(mine.updated).toLocaleString('en-US')}).\n\nOK: open the older one from the file in its place.\nCancel: keep both.`,
+          )
+        )
+          Object.assign(p, { id: uid(), name: p.name + ' (from file)' });
+        const kept = await takeParts([o.catalog], o.materials, o.renders);
         closeModal();
         openProject(p);
         if (!kept)
@@ -5072,7 +5144,11 @@ document.addEventListener('change', (e) => {
     else setPath(ui, d.ui, v);
     renderRibbon.h = '';
     if (ui.placing && d.k !== 'num') {
-      const k = { win: 'window', door: ui.placing.type, top: 'top' }[d.ui.split('.')[0]];
+      const k = {
+        win: 'window',
+        door: ui.placing.type === 'opening' ? 'opening' : 'door',
+        top: 'top',
+      }[d.ui.split('.')[0]];
       if (k === 'top') ACT.addtop();
       else ACT.addopen({ dataset: { v: k } });
       return;

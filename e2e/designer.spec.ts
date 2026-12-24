@@ -759,6 +759,132 @@ test('backsplash tile is measured on the walls and priced by the square foot', a
   await expect(total).toHaveText('$2,293.67');
 });
 
+test('a door size typed while a cabinet is being placed starts a door', async ({ page }) => {
+  await newProject(page);
+  await page.getByPlaceholder('Search code').fill('B24');
+  await page.locator('.card[data-code="B24"]').click();
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await page.getByPlaceholder('Search code').fill('B24');
+  await page.locator('.card[data-code="B24"]').click();
+  const width = page.locator('#ribbon input[data-ui="door.w"]');
+  await width.fill('30');
+  await width.press('Enter');
+  await expect(page.locator('#hint')).toContainText('DOOR30: click where you want it');
+});
+
+test('a discount lowers the total before tax and is on the quote', async ({ page }) => {
+  await removeCabinetPrices(page);
+  await openView(page, 'Price list');
+  const total = page.locator('#main .tot tr.g .num').first();
+  await expect(page.getByLabel('Discount %')).toHaveValue('0');
+  await expect(page.locator('#main .tot').first()).not.toContainText('Discount');
+  for (const [label, value] of [
+    ['Counter $/sq ft', '50'],
+    ['Tax %', '10'],
+    ['Delivery $', '100'],
+  ] as const) {
+    await page.getByLabel(label).fill(value);
+    await page.getByLabel(label).press('Enter');
+  }
+  // 2,085.16 for the countertop, 208.52 tax, 100 delivery.
+  await expect(total).toHaveText('$2,393.67');
+  await page.getByLabel('Discount %').fill('20');
+  await page.getByLabel('Discount %').press('Enter');
+  await expect(page.locator('#main .tot').first()).toContainText('Discount 20%');
+  await expect(page.locator('#main .tot').first()).toContainText('−$417.03');
+  await expect(page.locator('#main .tot').first()).toContainText('Tax 10%');
+  // 1,668.13 plus 166.81 tax, plus delivery without a discount.
+  await expect(total).toHaveText('$1,934.94');
+
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download for Excel' }).click();
+  expect(await readFile(await (await download).path(), 'utf8')).toMatch(/Discount 20%.*-417\.03/);
+
+  await page.evaluate(() => {
+    window.print = () => undefined;
+  });
+  page.on('dialog', (dialog) => void dialog.accept());
+  await page.getByRole('button', { name: 'Print quote / PDF' }).click();
+  await expect(page.locator('#print')).toContainText('Discount 20%');
+  await expect(page.locator('#print')).toContainText('$1,934.94');
+});
+
+test('all projects go into one file and come back in another browser', async ({
+  page,
+  browser,
+}) => {
+  await page.getByLabel('Project name').fill('First kitchen');
+  await page.getByLabel('Project name').press('Enter');
+  await newProject(page);
+  await page.getByLabel('Project name').fill('Second kitchen');
+  await page.getByLabel('Project name').press('Enter');
+  await placeCabinet(page, 'B24');
+  await page.getByRole('button', { name: 'Projects' }).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Back up all projects' }).click();
+  const file = await (await download).path();
+
+  const other = await browser.newContext();
+  const there = await other.newPage();
+  await servePhotos(there);
+  await there.addInitScript(() => {
+    if (localStorage.getItem('kd.projects') === null) localStorage.setItem('kd.projects', '{}');
+  });
+  await there.goto(page.url());
+  const open = async () => {
+    await there.getByRole('button', { name: 'Projects' }).click();
+    const chooser = there.waitForEvent('filechooser');
+    await there.getByRole('button', { name: 'Open from file' }).click();
+    await (await chooser).setFiles(file);
+  };
+  await open();
+  await expect(there.locator('#toast')).toContainText('2 projects added');
+  const rows = there.locator('#modal tbody tr');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.filter({ hasText: 'First kitchen' })).toContainText('20 items');
+  await rows.filter({ hasText: 'Second kitchen' }).getByRole('button', { name: 'Open' }).click();
+  await expect(planItems(there)).toHaveCount(1);
+
+  // The version that was changed here stays, and the one from the backup is added beside it.
+  await there.getByLabel('Project name').fill('Second kitchen, changed');
+  await there.getByLabel('Project name').press('Enter');
+  await open();
+  await expect(there.locator('#toast')).toContainText('1 was already here');
+  await expect(rows.filter({ hasText: 'Second kitchen, changed' })).toHaveCount(1);
+  await expect(rows.filter({ hasText: 'Second kitchen (from backup)' })).toHaveCount(1);
+  await other.close();
+});
+
+test('opening an older file asks before it replaces later work', async ({ page }) => {
+  await newProject(page);
+  await placeCabinet(page, 'B24');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save file' }).click();
+  const file = await (await download).path();
+  await placeCabinet(page, 'B30');
+  const drawn = await planItems(page).count();
+  expect(drawn).toBe(2);
+  const open = async (yes: boolean) => {
+    page.once('dialog', (dialog) => {
+      expect(dialog.message()).toContain('newer changes');
+      void (yes ? dialog.accept() : dialog.dismiss());
+    });
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Open file' }).click();
+    await (await chooser).setFiles(file);
+  };
+  await open(false);
+  await expect(page.getByLabel('Project name')).toHaveValue('New project (from file)');
+  await expect(planItems(page)).toHaveCount(1);
+  await page.getByRole('button', { name: 'Projects' }).click();
+  const mine = page.locator('#modal tbody tr').filter({ hasText: '2 items' });
+  await mine.getByRole('button', { name: 'Open' }).click();
+  await expect(planItems(page)).toHaveCount(2);
+  await open(true);
+  await expect(page.getByLabel('Project name')).toHaveValue('New project');
+  await expect(planItems(page)).toHaveCount(1);
+});
+
 test('a 4" backsplash is part of the countertop', async ({ page }) => {
   const splash = page.getByLabel('Backsplash', { exact: true }),
     row = (code: string) =>
