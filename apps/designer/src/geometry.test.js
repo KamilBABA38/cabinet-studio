@@ -1,3 +1,4 @@
+import * as G from './geometry.js';
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
@@ -541,5 +542,28 @@ describe('floors of walls outside the room', () => {
       items: [cab({ x: 350, y: -14, rot: 180 })],
     };
     expect(wallFloors(P)[0].some((q) => q.y < -100)).toBe(true);
+  });
+});
+
+describe('the room that walls make by themselves', () => {
+  const w = (id, ax, ay, bx, by) => ({ id, ax, ay, bx, by, t: 4.5, h: null }),
+    box = (x, y, a, b, k = '') => [
+      w(k + 1, x, y, x + a, y),
+      w(k + 2, x + a, y, x + a, y + b),
+      w(k + 3, x + a, y + b, x, y + b),
+      w(k + 4, x, y + b, x, y),
+    ],
+    P = (walls, items = []) => ({ room: { w: 144, d: 120, h: 96 }, walls, items });
+  it('is the largest one, wherever the old room was', () => {
+    const q = G.roomOfWalls(P([...box(10, 10, 100, 90), ...box(300, 0, 200, 100, 'b')]));
+    expect(q.every((v) => v.open)).toBe(true);
+    expect(G.floorArea({ pts: q })).toBeCloseTo(20000, 6);
+    /* also when it stands inside the old room */
+    expect(G.floorArea({ pts: G.roomOfWalls(P(box(10, 10, 100, 90))) })).toBeCloseTo(9000, 6);
+  });
+  it('is not there without walls, or when it would leave a cabinet outside', () => {
+    expect(G.roomOfWalls(P([]))).toBeNull();
+    const i = { x: 500, y: 500, w: 24, d: 24, rot: 0 };
+    expect(G.roomOfWalls(P(box(0, 0, 100, 90), [i]))).toBeNull();
   });
 });

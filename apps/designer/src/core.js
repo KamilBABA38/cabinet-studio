@@ -684,7 +684,17 @@ function followMolds() {
       (m) => ({ ...m, id: uid() }),
     );
 }
+/* The outside walls were deleted: the room is the floor between the walls that were drawn */
+const freeRoom = () => !!P.room.free && !!P.room.pts?.every((q) => q.open);
+function followWalls() {
+  if (!freeRoom()) return;
+  const p = G.roomOfWalls(P, isOpening);
+  if (!p) return;
+  P.room.pts = p;
+  tidyRoom();
+}
 function commit() {
+  followWalls();
   followMolds();
   pickLeft();
   const s = JSON.stringify(P);
@@ -1864,7 +1874,7 @@ const wallName = (f, F = faces()) => {
     const name = 'Wall ' + String.fromCharCode(65 + P.walls.findIndex((w) => w.id === f.wall)),
       p = G.at(f, f.len / 2, 6),
       /* a wall outside the room has a floor on one side */
-      own = G.wallFloors(P),
+      own = G.wallFloors(P).concat(freeRoom() ? [P.room.pts] : []),
       on = (x, y) => own.some((q) => G.inside(q, x, y)),
       front = on(...p),
       back = on(...G.at(f, f.len / 2, -f.t - 6));
@@ -1929,7 +1939,7 @@ function wallsSVG(print, F) {
   if (ui.tool?.cur?.room && !print) return s + '</g>';
   if (ui.tab === 'room' && !print)
     for (const f of F) {
-      if (f.key.endsWith(':b')) continue;
+      if (f.key.endsWith(':b') || (!f.wall && freeRoom() && P.walls.length)) continue;
       const [a, b] = [0, f.len].map((q) => G.at(f, q, -f.t / 2));
       s += `<path class="wh ${ui.wsel === f.key ? 'on' : ''}" data-w="${f.key}" d="M${poly([a, b])}" stroke-width="${f.t + 2}"/>`;
     }
@@ -2056,7 +2066,9 @@ function overSVG() {
     s += `<rect class="mq" x="${Math.min(a[0], b[0])}" y="${Math.min(a[1], b[1])}" width="${Math.abs(a[0] - b[0])}" height="${Math.abs(a[1] - b[1])}"/>`;
   }
   if (ui.tab === 'room' && !ui.tool && !ui.placing) {
-    G.outline(P.room).forEach((q, k) => {
+    /* without outside walls the drawn walls have the handles */
+    const own = freeRoom() && P.walls.length ? [] : G.outline(P.room);
+    own.forEach((q, k) => {
       s += `<circle class="vx" data-vx="${k}" cx="${q.x}" cy="${q.y}" r="${r}"/>`;
     });
     for (const w of P.walls)
@@ -2382,6 +2394,12 @@ function planSVG(print) {
       continue;
     }
     if (f.open) {
+      /* the wall that stands here has its own size */
+      if (
+        freeRoom() &&
+        P.walls.some((w) => G.segDist({ x: w.ax, y: w.ay }, { x: w.bx, y: w.by }, ...f.c) < w.t)
+      )
+        continue;
       s += dimsOn(f, [[0, f.len]], 5);
       continue;
     }
@@ -2697,7 +2715,7 @@ function ribbonHTML() {
   const i = sel(),
     many = ui.more.length > 0,
     k = ui.tool?.k,
-    any = i || ui.nsel || ui.tsel || (ui.wsel && !/^s\d/.test(ui.wsel)),
+    any = i || ui.nsel || ui.tsel || ui.wsel,
     mat = (q) =>
       styles(q)
         .map((x) => opt(x[0], pair(x[1]), styleOf(q)[0]))
@@ -2711,7 +2729,9 @@ function ribbonHTML() {
       grp(
         'File',
         tb('openfile', 'Open file', 'open') +
-          tb('savefile', 'Save file', 'save') +
+          tb('saveas', 'Save file', 'save', {
+            tip: 'The design, the quote or the layout. Ctrl+S',
+          }) +
           tb('fromplan', 'New from a plan', 'fromplan'),
       ) +
       grp(
@@ -3307,7 +3327,7 @@ function renderProps() {
   } else if (!h) {
     const R = P.room;
     h = `${bad.size ? `<div class="warn">${L(`${bad.size} parça çakışıyor ya da odaya sığmıyor. Planda kırmızı görünüyorlar.`, `${bad.size} items overlap or do not fit. They are red on the plan.`)}</div>` : ''}${warnProps()}
-  <section><h3>${L('Oda', 'Room')}</h3><div class="f">${R.pts ? `<span>Walls</span><div>${solid().filter((f) => !f.wall).length}</div>` : len(L('Genişlik', 'Width'), 'room.w', R.w) + len(L('Derinlik', 'Depth'), 'room.d', R.d)}${len(L('Tavan', 'Ceiling'), 'room.h', R.h)}<span>Cabinet top</span><select data-set="room.top" data-k="num" aria-label="Cabinet top line">${[84, 90, 96].map((v) => opt(v, v + '"', R.top)).join('')}</select></div><p class="mut" style="font-size:12.5px;margin:8px 0 0">${L(`12'6" ya da 34 1/2 gibi yazabilirsin.`, `You can type 12'6" or 34 1/2.`)}</p>${R.pts && ui.tab === 'room' ? '<div class="row" style="margin-top:12px"><button data-act="rectroom" title="Four square walls around the room">Back to a rectangle</button></div>' : ''}</section>
+  <section><h3>${L('Oda', 'Room')}</h3><div class="f">${R.pts ? `<span>Walls</span><div>${freeRoom() ? P.walls.length : solid().filter((f) => !f.wall).length}</div>` : len(L('Genişlik', 'Width'), 'room.w', R.w) + len(L('Derinlik', 'Depth'), 'room.d', R.d)}${len(L('Tavan', 'Ceiling'), 'room.h', R.h)}<span>Cabinet top</span><select data-set="room.top" data-k="num" aria-label="Cabinet top line">${[84, 90, 96].map((v) => opt(v, v + '"', R.top)).join('')}</select></div><p class="mut" style="font-size:12.5px;margin:8px 0 0">${L(`12'6" ya da 34 1/2 gibi yazabilirsin.`, `You can type 12'6" or 34 1/2.`)}</p>${ui.tab === 'room' ? `<div class="row" style="margin-top:12px">${R.pts ? '<button data-act="rectroom" title="Four square walls around the room">Back to a rectangle</button>' : ''}${delRoomBtn()}</div>` : ''}</section>
   <section><h3>${L('Görünüm', 'Finishes')}</h3><div style="display:grid;gap:11px">${Object.entries(
     STYLE,
   )
@@ -3617,6 +3637,10 @@ function noteProps() {
           .join('')}</select></div>`
   }<div class="row" style="margin-top:14px"><button class="dan" data-act="del">Delete</button></div></section>`;
 }
+const delRoomBtn = () =>
+  freeRoom()
+    ? ''
+    : '<button class="dan" data-act="delroom" title="Takes the outside walls away. Other walls you drew stay and become the room.">Delete this room</button>';
 function wallProps() {
   const F = faces(),
     f = ui.wsel && F.find((q) => q.key === ui.wsel);
@@ -3643,7 +3667,7 @@ function wallProps() {
               `<button data-act="showwall" data-v="${q.key}">Elevation${wallName(q, F).replace(/^[^,]*/, '')}</button>`,
           )
           .join('')}<button class="dan" data-act="del">Delete</button></div>`
-      : `<p class="mut" style="font-size:12.5px;margin:8px 0 0">Seen from inside the room. 90° is a square corner.</p><label class="row" style="margin-top:10px"><input type="checkbox" data-wset="open" ${f.open ? 'checked' : ''}>No wall here, open side</label><div class="row" style="margin-top:12px">${f.open ? '' : `<button data-act="showwall" data-v="${f.key}">Elevation</button>`}<button data-act="wsplit">Add a corner</button>${n > 3 ? '<button data-act="wjoin">Remove left corner</button>' : ''}</div>`
+      : `<p class="mut" style="font-size:12.5px;margin:8px 0 0">Seen from inside the room. 90° is a square corner.</p><label class="row" style="margin-top:10px"><input type="checkbox" data-wset="open" ${f.open ? 'checked' : ''}>No wall here, open side</label><div class="row" style="margin-top:12px">${f.open ? '' : `<button data-act="showwall" data-v="${f.key}">Elevation</button>`}<button data-act="wsplit">Add a corner</button>${n > 3 ? '<button data-act="wjoin">Remove left corner</button>' : ''}${f.open ? '' : '<button class="dan" data-act="del">Delete this wall</button>'}${delRoomBtn()}</div>`
   }</section>`;
 }
 /* The door styles in the price list, by name */
@@ -3746,10 +3770,16 @@ function closeModal() {
   $('#modal').innerHTML = '';
   imp = ph = null;
 }
+function saveModal() {
+  const b = (v, name, text) =>
+    `<button data-act="savepart" data-v="${v}"><b>${name}</b><br><span class="mut">${text}</span></button>`;
+  modal(`<h2>Save</h2><div class="saves">${b('file', 'Design file', 'To open and change later, here or on another computer.')}${b('quote', 'Quote only', 'The item list with prices and your pictures. No plan.')}${b('layout', 'Layout', 'The plan and the walls with sizes. No prices.')}${b('all', 'Quote and layout', 'Everything together.')}</div>
+ <p class="mut" style="font-size:13px">For a quote or a layout the print window opens. Choose <b>Save as PDF</b> there to get a file, or your printer.</p><div class="row" style="justify-content:flex-end"><button data-act="close">Close</button></div>`);
+}
 function projectsModal() {
   const a = Object.values(store.get('projects', {})).sort((x, y) => y.updated - x.updated);
   modal(`<h2>${L('Projeler', 'Projects')}</h2><div class="row" style="margin-bottom:12px"><button class="pri" data-act="newp">${L('Boş proje aç', 'New blank project')}</button><button data-act="fromplan">New from a plan</button><button data-act="demo">${L('Örnek mutfağı aç', 'Open sample kitchen')}</button><button data-act="savefile">${L('Bu projeyi dosyaya kaydet', 'Save this project to a file')}</button><button data-act="openfile">${L('Dosyadan aç', 'Open from file')}</button><button data-act="backup">Back up all projects</button></div>
- <table>${a.map((p) => `<tr><td><b>${esc(p.name)}</b>${p.id === P.id ? ` <span class="mut">${L('(açık)', '(open)')}</span>` : ''}<br><small class="mut">${esc(p.customer || '')} ${new Date(p.updated).toLocaleString(S.lang === 'tr' ? 'tr-TR' : 'en-US')}</small></td><td class="num">${p.items.length} ${L('parça', 'items')}</td><td class="num"><button data-act="openp" data-v="${p.id}">${L('Aç', 'Open')}</button> <button data-act="copyp" data-v="${p.id}">${L('Kopyala', 'Copy')}</button> ${p.id === P.id ? '' : `<button class="dan" data-act="delp" data-v="${p.id}">${L('Sil', 'Delete')}</button>`}</td></tr>`).join('')}</table>
+ <table>${a.map((p) => `<tr><td><b>${esc(p.name)}</b>${p.id === P.id ? ` <span class="mut">${L('(açık)', '(open)')}</span>` : ''}<br><small class="mut">${esc(p.customer || '')} ${new Date(p.updated).toLocaleString(S.lang === 'tr' ? 'tr-TR' : 'en-US')}</small></td><td class="num">${p.items.length} ${L('parça', 'items')}</td><td class="num"><button data-act="openp" data-v="${p.id}">${L('Aç', 'Open')}</button> <button data-act="copyp" data-v="${p.id}">${L('Kopyala', 'Copy')}</button> <button class="dan" data-act="delp" data-v="${p.id}">${L('Sil', 'Delete')}</button></td></tr>`).join('')}</table>
  <p class="mut" style="font-size:13px">${L('Projeler bu bilgisayarda, bu tarayıcıda saklanır. Tarayıcı verisini silersen gider; önemli işleri dosyaya da kaydet.', 'Projects are kept in this browser on this computer. Clearing browser data removes them, so save important work to a file too.')} <b>Back up all projects</b> puts everything into one file, and <b>Open from file</b> brings it back, here or in Cabinet Studio on another computer. The file has your prices and customers in it, so keep it to yourself.</p><div class="row" style="justify-content:flex-end"><button data-act="close">${L('Kapat', 'Close')}</button></div>`);
 }
 /* New from a plan: planwindow.js does the work, this lends it the rules of the app. The new kitchen
@@ -4288,8 +4318,10 @@ function buildTopPrint() {
     }<tr><td></td><td><b>Total</b></td><td></td><td></td><td></td><td></td><td class="num"><b>${feet(c.sqft)}</b></td></tr></tbody></table><p>The cabinet numbers are the ones on the plan. These sizes come from the design: measure on site before cutting.</p><div class="nb"><h2>Plan</h2>${planPrint()}</div>`;
   return true;
 }
-function buildPrint(pictures = []) {
+/* The plan and every wall with something on it. full: the plan gets most of a page */
+function buildPrint(pictures = [], part = 'all') {
   const c = calc(),
+    full = part === 'layout',
     v = planBox(true),
     F = solid(),
     walls = F.filter((f) =>
@@ -4297,9 +4329,14 @@ function buildPrint(pictures = []) {
     );
   const { sel, more } = ui;
   ui.sel = null;
-  $('#print').innerHTML = `${printHead(L('Teklif', 'Quote'))}
- ${quotePicturesHTML(pictures)}<h2>${L('Ürün listesi', 'Item list')}: ${esc(doorNames(c))}</h2>${rowsHTML(c, true)}<div class="nb" style="margin:14px 0 0 auto;width:300px">${totHTML(c)}</div>${S.terms?.trim() ? `<div class="terms">${esc(S.terms.trim())}</div>` : ''}
- <div class="pb"><h2>${L('Plan', 'Floor plan')}</h2><svg class="dw" viewBox="${v.x} ${v.y} ${v.w} ${v.h}">${planSVG(true)}</svg></div>${walls.map((r) => `<div class="nb"><h2>${wallName(r, F)}${r.plain ? ' wall' : ''}</h2><svg class="dw" viewBox="-22 -20 ${r.len + 34} ${r.h + 46}">${elevSVG(r)}</svg></div>`).join('')}`;
+  const list = () =>
+      `${quotePicturesHTML(pictures)}<h2>${L('Ürün listesi', 'Item list')}: ${esc(doorNames(c))}</h2>${rowsHTML(c, true)}<div class="nb" style="margin:14px 0 0 auto;width:300px">${totHTML(c)}</div>${S.terms?.trim() ? `<div class="terms">${esc(S.terms.trim())}</div>` : ''}`,
+    drawings = () =>
+      `<div class="${full ? 'nb' : 'pb'}"><h2>${L('Plan', 'Floor plan')}</h2><svg class="dw${full ? ' full' : ''}" viewBox="${v.x} ${v.y} ${v.w} ${v.h}">${planSVG(true)}</svg></div>${walls.map((r) => `<div class="nb"><h2>${wallName(r, F)}${r.plain ? ' wall' : ''}</h2><svg class="dw" viewBox="-22 -20 ${r.len + 34} ${r.h + 46}">${elevSVG(r)}</svg></div>`).join('')}`;
+  $('#print').innerHTML =
+    printHead(full ? 'Layout' : L('Teklif', 'Quote')) +
+    (full ? '' : list()) +
+    (part === 'quote' ? '' : drawings());
   ui.sel = sel;
   ui.more = more;
 }
@@ -4474,6 +4511,7 @@ function takesRoom(b) {
     o = G.outline(R),
     first = blank().room;
   if (P.items.some((i) => G.inside(o, i.x, i.y) || G.edgeDist(o, i.x, i.y) < 12)) return false;
+  if (freeRoom() && !P.walls.length) return true;
   return (
     (!R.pts &&
       R.w === first.w &&
@@ -5223,11 +5261,52 @@ const ACT = {
       commit();
       return;
     }
+    if (!ui.sel && /^s\d+$/.test(w || '')) {
+      const F = faces(),
+        f = F.find((q) => q.key === w);
+      if (!f || f.open) return;
+      P.items = P.items.filter((i) => !(isOpening(i) && G.hostOf(i, F) === f));
+      P.room.pts = G.outline(P.room).map((q, k) =>
+        k === f.side ? { ...q, open: true } : { ...q },
+      );
+      if (P.room.pts.every((q) => q.open)) P.room.free = true;
+      ui.wsel = null;
+      commit();
+      return;
+    }
     if (ui.sel) {
       P.items = P.items.filter((i) => !isSel(i.id));
       ui.sel = null;
       commit();
     }
+  },
+  /* Takes the outside walls away. Two or more connected walls that were drawn become the room. */
+  delroom() {
+    const F = faces(),
+      old = G.outline(P.room),
+      floors = G.floorsOfWalls(P),
+      isNew = floors.some((p) => p.filter((q) => q.open).length < 3),
+      onOld = (i) => /^s\d+$/.test(G.hostOf(i, F)?.key || ''),
+      out = (x, y) => isNew && !floors.some((p) => G.inside(p, x, y)),
+      /* its windows and doors go with the walls; the rest only when there is another room */
+      items = P.items.filter((i) => (isOpening(i) ? !onOld(i) : !out(i.x, i.y))),
+      notes = P.notes.filter((n) => !(out(n.x, n.y) && G.inside(old, n.x, n.y))),
+      n = P.items.length - items.length + P.notes.length - notes.length;
+    if (n && !confirm(`Delete this room and ${count(n, 'thing')} in it? Undo brings it back.`))
+      return;
+    P.items = items;
+    P.notes = notes;
+    P.room.pts = old.map(({ x, y }) => ({ x, y, open: true }));
+    P.room.free = true;
+    ui.sel = ui.wsel = ui.nsel = ui.tsel = null;
+    ui.more = [];
+    ui.vb = null;
+    commit();
+    toast(
+      isNew
+        ? 'The old room is gone. The walls you drew are the room now.'
+        : 'The walls are gone. Draw new ones, or place an L, U or box.',
+    );
   },
   dup() {
     const i = sel();
@@ -5272,10 +5351,19 @@ const ACT = {
     P.extras = P.extras.filter((e) => e.code !== b.dataset.v);
     commit();
   },
-  async print() {
+  saveas() {
+    saveModal();
+  },
+  savepart(b) {
+    closeModal();
+    return b.dataset.v === 'file' ? ACT.savefile() : ACT.print(b, b.dataset.v);
+  },
+  /* part: 'quote' or 'layout' alone; without it the two together */
+  async print(_b, part = 'all') {
     if (ACT.print.busy) return;
     const c = calc();
     if (
+      part !== 'layout' &&
       c.missing &&
       !confirm(
         `${c.missing} items have no price, so the quote will not have a complete total. Print anyway?`,
@@ -5284,13 +5372,20 @@ const ACT = {
       return;
     ACT.print.busy = true;
     try {
-      const views = await quotePictures(),
-        renders = views && (await quoteRenders());
+      const views = part === 'layout' ? [] : await quotePictures(),
+        renders = part === 'layout' ? [] : views && (await quoteRenders());
       if (!renders) return;
-      buildPrint([...renders, ...views]);
+      buildPrint([...renders, ...views], part);
       /* paper does not wait for a picture that is still being read */
       await Promise.allSettled([...document.querySelectorAll('#print img')].map((i) => i.decode()));
-      window.print();
+      /* a PDF gets the title of the page as its name */
+      const title = document.title;
+      document.title = `${fileName(P.name)} - ${part === 'layout' ? 'Layout' : 'Quote'}`;
+      try {
+        window.print();
+      } finally {
+        document.title = title;
+      }
     } finally {
       ACT.print.busy = false;
     }
@@ -5474,6 +5569,9 @@ const ACT = {
     ) {
       delete a[p.id];
       store.set('projects', a);
+      /* the open one makes room for the last one that was worked on, or for an empty one */
+      if (p.id === P.id)
+        openProject(Object.values(a).sort((x, y) => y.updated - x.updated)[0] || blank());
       tidyPictures();
       tidyOutside();
       projectsModal();
@@ -6426,6 +6524,7 @@ function moveGrabbed(e) {
     P.room.pts = q;
   }
   G.reattach(P, d.list);
+  if (freeRoom()) P.room.pts = G.roomOfWalls(P, isOpening) ?? P.room.pts;
 }
 document.addEventListener('pointermove', (e) => {
   if (ui.tool && ui.view === 'plan' && !drag && overPlan(e)) {
@@ -6640,6 +6739,9 @@ document.addEventListener('keydown', (e) => {
   } else if (c && k === 'y') {
     e.preventDefault();
     ACT.redo();
+  } else if (c && k === 's') {
+    e.preventDefault();
+    ACT.saveas();
   } else if (c && k === 'd') {
     e.preventDefault();
     ACT.dup();

@@ -254,6 +254,20 @@ export function wallFloors(P) {
   }
   return out;
 }
+/* The floors that the walls make by themselves, as if there were no room yet */
+const FAR = [1e7, 1e7 + 1, 1e7 + 2].map((x, k) => ({ x, y: 1e7 + (k % 2) }));
+export const floorsOfWalls = (P) => wallFloors({ ...P, room: { pts: FAR } });
+/* The largest of them as an outline without walls of its own. null: there is none, or an item would
+   stand outside. */
+export function roomOfWalls(P, inWall = () => false) {
+  const all = floorsOfWalls(P);
+  if (!all.length || P.items.some((i) => !inWall(i) && !all.some((p) => inside(p, i.x, i.y))))
+    return null;
+  const size = (p) => Math.abs(area2(p));
+  return all
+    .reduce((a, b) => (size(b) > size(a) + 1 ? b : a))
+    .map(({ x, y }) => ({ x, y, open: true }));
+}
 /* Ends of the outside walls where an open side starts */
 export const openEnds = (p) =>
   p.flatMap((q, k) => {

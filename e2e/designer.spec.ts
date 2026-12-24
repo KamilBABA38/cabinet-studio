@@ -1186,11 +1186,151 @@ test('all projects go into one file and come back in another browser', async ({
   await other.close();
 });
 
+test('the open project can be deleted, also when it is the only one', async ({ page }) => {
+  await newProject(page);
+  await page.getByLabel('Project name').fill('Old layout');
+  await page.getByLabel('Project name').press('Enter');
+  const rows = page.locator('#modal tr');
+  await page.getByRole('button', { name: 'Projects' }).click();
+  await expect(rows).toHaveCount(2);
+
+  // No is no.
+  page.once('dialog', (dialog) => void dialog.dismiss());
+  await rows.filter({ hasText: 'Old layout' }).getByRole('button', { name: 'Delete' }).click();
+  await expect(rows).toHaveCount(2);
+
+  // Another project opens in its place.
+  page.on('dialog', (dialog) => void dialog.accept());
+  await rows.filter({ hasText: 'Old layout' }).getByRole('button', { name: 'Delete' }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(page.getByLabel('Project name')).toHaveValue('Sample kitchen');
+
+  // After the last one there is an empty one, and nothing comes back.
+  await rows.getByRole('button', { name: 'Delete' }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(page.getByLabel('Project name')).toHaveValue('New project');
+  await page.reload();
+  await expect(page.getByLabel('Project name')).toHaveValue('New project');
+  await expect(planItems(page)).toHaveCount(0);
+});
+
+test('the old room can be deleted, and the new walls become the room', async ({ page }) => {
+  const room = () =>
+    page.evaluate(() => {
+      const all = JSON.parse(localStorage.getItem('kd.projects') ?? '{}') as Record<
+        string,
+        {
+          room: { w: number; d: number; pts?: { open?: boolean }[] };
+          walls: unknown[];
+          items: unknown[];
+        }
+      >;
+      const p = all[JSON.parse(localStorage.getItem('kd.last') ?? '""') as string];
+      return {
+        size: [p?.room.w, p?.room.d],
+        solid: p?.room.pts ? p.room.pts.filter((q) => !q.open).length : 4,
+        walls: p?.walls.length,
+        items: p?.items.length,
+      };
+    });
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await page.locator('#svg').hover();
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 200);
+  // The room has a kitchen in it, so a new box stands beside it.
+  await pickShape(page, 'Box', '150', '125');
+  await clickPlan(page, 300, 70);
+  await expect.poll(room).toMatchObject({ size: [156, 150], solid: 4, walls: 4 });
+
+  // One outside wall goes with Delete, like any other wall.
+  await clickPlan(page, 60, 152);
+  await page.keyboard.press('Delete');
+  await expect.poll(room).toMatchObject({ solid: 3 });
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(room).toMatchObject({ solid: 4 });
+
+  // The whole room: it asks first, because the kitchen goes too.
+  await page.keyboard.press('Escape');
+  const remove = page.getByRole('button', { name: 'Delete this room' });
+  page.once('dialog', (dialog) => void dialog.dismiss());
+  await remove.click();
+  await expect.poll(room).toMatchObject({ size: [156, 150], solid: 4 });
+  page.once('dialog', (dialog) => {
+    expect(dialog.message()).toContain('in it');
+    void dialog.accept();
+  });
+  await remove.click();
+  await expect.poll(room).toMatchObject({ solid: 0, walls: 4, items: 0 });
+  const [w = 0, d = 0] = (await room()).size;
+  expect(Math.abs(w - 150)).toBeLessThan(6);
+  expect(Math.abs(d - 125)).toBeLessThan(6);
+  await expect(remove).toHaveCount(0);
+
+  // A corner still moves its walls, and the floor goes along.
+  const corner = (await roomOf(page)).walls[1];
+  if (!corner) throw new Error('The new room has no walls.');
+  await dragPlan(page, [corner.bx, corner.by], [corner.bx + 20, corner.by + 10]);
+  // Dragging goes in whole inches.
+  await expect.poll(async () => Math.abs(((await room()).size[0] ?? 0) - w - 20)).toBeLessThan(1);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(async () => (await room()).size[0]).toBeCloseTo(w, 3);
+
+  // A cabinet stands in the new room without a problem, and 3D and Elevations know its walls.
+  await placeCabinet(page, 'B24');
+  await expect(page.locator('#svg .it.bad')).toHaveCount(0);
+  await openView(page, 'Elevations');
+  await expect(
+    page.locator('#main').getByRole('button', { name: 'Wall A', exact: true }),
+  ).toHaveCount(1);
+  await openView(page, 'Plan');
+  for (let n = 0; n < 2; n++) await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(room).toMatchObject({ size: [156, 150], solid: 4 });
+});
+
+test('Save file saves the design, the quote or the layout by itself', async ({ page }) => {
+  await page.evaluate(() => {
+    const names: string[] = [];
+    Object.assign(window, { names });
+    window.print = () => void names.push(document.title);
+    window.confirm = () => true;
+  });
+  const names = () => page.evaluate(() => (window as unknown as { names: string[] }).names);
+  const paper = page.locator('#print');
+  const save = async (what: string) => {
+    await page.getByRole('button', { name: 'Save file' }).click();
+    await page
+      .locator('#modal')
+      .getByRole('button', { name: new RegExp('^' + what + ' [TE]') })
+      .click();
+    await expect(page.locator('#modal .box')).toHaveCount(0);
+  };
+  const download = page.waitForEvent('download');
+  await save('Design file');
+  expect((await download).suggestedFilename()).toBe('Sample kitchen.cabinet.json');
+
+  await save('Layout');
+  await expect.poll(names).toEqual(['Sample kitchen - Layout']);
+  await expect(paper.locator('svg.dw')).toHaveCount(3);
+  await expect(paper).not.toContainText('$');
+  await expect(paper).not.toContainText('Item list');
+
+  await save('Quote only');
+  await expect.poll(names).toHaveLength(2);
+  expect((await names())[1]).toBe('Sample kitchen - Quote');
+  await expect(paper).toContainText('Item list');
+  await expect(paper.locator('svg.dw')).toHaveCount(0);
+
+  await save('Quote and layout');
+  await expect.poll(names).toHaveLength(3);
+  await expect(paper).toContainText('Item list');
+  await expect(paper.locator('svg.dw')).toHaveCount(3);
+});
+
 test('opening an older file asks before it replaces later work', async ({ page }) => {
   await newProject(page);
   await placeCabinet(page, 'B24');
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Save file' }).click();
+  await page.getByRole('button', { name: 'Design file' }).click();
   const file = await (await download).path();
   await placeCabinet(page, 'B30');
   const drawn = await planItems(page).count();
@@ -1404,6 +1544,7 @@ test('a countertop made from a photo survives a reload and a saved file', async 
   await page.getByRole('tab', { name: 'Home' }).click();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Save file' }).click();
+  await page.getByRole('button', { name: 'Design file' }).click();
   const file = JSON.parse(await readFile(await (await download).path(), 'utf8')) as {
     materials: { name: string }[];
   };
@@ -1715,6 +1856,7 @@ test('a picture of the user stands outside the window, also from a file', async 
   await page.getByRole('tab', { name: 'Home' }).click();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Save file' }).click();
+  await page.getByRole('button', { name: 'Design file' }).click();
   const file = await (await download).path();
   const saved = JSON.parse(await readFile(file, 'utf8')) as {
     materials: { name: string }[];
@@ -2588,6 +2730,7 @@ test('saved renders travel in the file and are deleted when nobody uses them', a
   await page.getByRole('tab', { name: 'Home' }).click();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Save file' }).click();
+  await page.getByRole('button', { name: 'Design file' }).click();
   const file = await readFile(await (await download).path());
 
   // A copy shares the picture. It stays until the last project that uses it is deleted.
@@ -2599,12 +2742,12 @@ test('saved renders travel in the file and are deleted when nobody uses them', a
     window.confirm = () => true;
   });
   await page.getByRole('button', { name: 'Projects' }).click();
-  await page.locator('#modal').getByRole('button', { name: 'Delete' }).click();
-  await expect(page.locator('#modal').getByRole('button', { name: 'Delete' })).toHaveCount(0);
+  await page.locator('#modal').getByRole('button', { name: 'Delete' }).last().click();
+  await expect(page.locator('#modal').getByRole('button', { name: 'Delete' })).toHaveCount(1);
   expect(await keptPictures(page)).toBe(1);
   await page.locator('#modal').getByRole('button', { name: 'New blank project' }).click();
   await page.getByRole('button', { name: 'Projects' }).click();
-  await page.locator('#modal').getByRole('button', { name: 'Delete' }).click();
+  await page.locator('#modal').getByRole('button', { name: 'Delete' }).last().click();
   await expect.poll(() => keptPictures(page)).toBe(0);
 
   // The file brings the picture to a computer that never had it.

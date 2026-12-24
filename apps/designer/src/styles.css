@@ -1196,6 +1196,18 @@ progress {
 #toast.on {
   opacity: 1;
 }
+/* What to save */
+.saves {
+  display: grid;
+  gap: 8px;
+}
+.saves button {
+  height: auto;
+  padding: 11px 14px;
+  text-align: left;
+  line-height: 1.45;
+  white-space: normal;
+}
 #print {
   display: none;
 }
@@ -1315,6 +1327,9 @@ progress {
   #print .dw {
     width: 100%;
     max-height: 100mm;
+  }
+  #print .dw.full {
+    max-height: 185mm;
   }
   #print .pb {
     break-before: page;
