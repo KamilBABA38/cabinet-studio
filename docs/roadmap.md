@@ -60,7 +60,8 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 - [x] Dimensions, notes and arrows placed by hand
 - [ ] Symbols and a numbered legend
 - [ ] Sheets with a title block, company logo and several views, printed to scale (PDF)
-- [ ] Clearance and planning checks, written in our own words
+- [x] Clearance warnings: narrow walkways, drawers and doors that hit something, with own limits
+- [ ] More planning checks, written in our own words
 - [ ] Separate elevation window for a second monitor
 - [ ] DXF export
 
