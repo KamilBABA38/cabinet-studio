@@ -2904,7 +2904,6 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
               L.show(pt.target.texture, ev);
             }
             if (gone()) return;
-            K.shot = r.domElement.toDataURL('image/jpeg', 0.9);
             my.done = true;
             next.stop();
             cb('done', 1);

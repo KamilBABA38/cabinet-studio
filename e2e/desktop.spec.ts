@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
-import { expect, servePhotos, test } from './fixtures';
+import { expect, fakeRenders, finishRender, servePhotos, test } from './fixtures';
 
 /** The rules the Windows app sends with its page, so a blocked feature fails here first. */
 async function contentSecurityPolicy(): Promise<string> {
@@ -55,6 +55,30 @@ test('the page works under the rules of the Windows app', async ({ page }) => {
   await page.getByRole('tab', { name: 'Presentation' }).click();
   await page.getByRole('button', { name: 'Print quote' }).click();
   await expect(page.locator('body')).toHaveAttribute('data-printed', '1600', { timeout: 20_000 });
+});
+
+test('a saved render reaches the paper under the rules of the Windows app', async ({ page }) => {
+  await fakeRenders(page);
+  await openApp(page);
+  await page.getByRole('navigation').getByRole('button', { name: '3D' }).click();
+  await expect(page.locator('#gl canvas')).toBeVisible({ timeout: 20_000 });
+  await page.getByRole('button', { name: 'Render', exact: true }).click();
+  await expect(page.locator('#pt canvas')).toBeVisible();
+  await finishRender(page);
+  await page.getByRole('button', { name: 'Save to quote' }).click();
+  await expect(page.getByRole('button', { name: 'Saved to quote' })).toBeVisible();
+  await page.locator('#modal').getByRole('button', { name: 'Close' }).click();
+  await expect(page.locator('.vp img[src^="data:"]')).toHaveCount(1);
+  await page.evaluate(() => {
+    window.confirm = () => true;
+    window.print = () => {
+      const picture = document.querySelector<HTMLImageElement>('#print figure img');
+      document.body.dataset.printed = String(picture?.complete ? picture.naturalWidth : 0);
+    };
+  });
+  await page.getByRole('tab', { name: 'Presentation' }).click();
+  await page.getByRole('button', { name: 'Print quote' }).click();
+  await expect(page.locator('body')).toHaveAttribute('data-printed', '1600');
 });
 
 test('private files are taken over, also after the first start', async ({ page }) => {

@@ -77,7 +77,7 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 ## 6. Presentation
 
 - [ ] 360° panoramas, with a viewer for phone and VR headset
-- [x] Saved 3D views, shown with their names in the printed quote
+- [x] Photo renders and 3D views saved with the project, shown with their names in the printed quote
 - [ ] Line and sketch views, open doors and drawers
 - [ ] Placeable lights, own textures, a larger decor library, 3D model import
 - [ ] Presentation document that combines renders, drawings and quote

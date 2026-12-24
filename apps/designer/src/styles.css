@@ -666,6 +666,25 @@ section + section {
 .vp img:not([src]) {
   visibility: hidden;
 }
+/* A note on a saved render, only in the app */
+.vp {
+  position: relative;
+}
+.vp span {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 2px 4px;
+  font-size: 11.5px;
+  background: var(--warn-s);
+  color: var(--warn);
+}
+.rn {
+  display: block;
+  max-width: 100%;
+  max-height: calc(92vh - 110px);
+  margin: 0 auto;
+  border-radius: 8px;
+}
 .offline {
   position: absolute;
   inset: 0;
@@ -1212,6 +1231,15 @@ progress {
   }
   #print .big {
     grid-column: 1 / -1;
+  }
+  /* the heading of the item list goes with its table to the next page */
+  #print .vs + h2 {
+    break-after: avoid;
+  }
+  /* two large pictures and the heading fit on the first Letter page */
+  #print .tight {
+    width: 94%;
+    margin-inline: auto;
   }
   #print figure img {
     display: block;

@@ -14,8 +14,8 @@ function read(storage, key, fallback) {
   }
 }
 
-/* Tells one version of a file from the next. Not for security. */
-function fingerprint(text) {
+/* Tells one version of a text from the next. Not for security. */
+export function fingerprint(text) {
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
   return `${text.length}-${(hash >>> 0).toString(36)}`;

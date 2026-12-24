@@ -6,7 +6,17 @@ import * as D from './doorstyles.js';
 import { LC_DATE, LC_REV, lineCraftItems } from './linecraft.js';
 import * as M from './moldings.js';
 import { accessoryText, orderList } from './orderlist.js';
-import { largePicture, moveViews, nextName, readViews } from './views.js';
+import {
+  dropUnused,
+  isFull,
+  isRenderPicture,
+  loadPictures,
+  lookOf,
+  quoteLayout,
+  readRenders,
+  savePictures,
+} from './renders.js';
+import { moveViews, nextName, readViews } from './views.js';
 import {
   MATS,
   cutPhoto,
@@ -634,8 +644,9 @@ function save() {
   P.updated = Date.now();
   const a = store.get('projects', {});
   a[P.id] = P;
-  store.set('projects', a);
+  const ok = store.set('projects', a);
   store.set('last', P.id);
+  return ok;
 }
 function followMolds() {
   if (P.items.some((i) => M.isMold(i) && i.on))
@@ -655,9 +666,10 @@ function commit() {
     if (undoS.length > 80) undoS.shift();
     redoS.length = 0;
   }
-  save();
+  const ok = save();
   snap0 = JSON.stringify(P);
   render();
+  return ok;
 }
 function travel(a, b) {
   if (!a.length) return;
@@ -678,7 +690,6 @@ function openProject(p) {
   undoS.length = redoS.length = 0;
   save();
   snap0 = JSON.stringify(P);
-  K.shot = null;
   K.view?.reset();
   render();
 }
@@ -2200,7 +2211,6 @@ export const K = {
   ext,
   L,
   toast,
-  shot: null,
   view: null,
   failed: false,
   /* a promise that ends when the 3D engine is loaded, or failed to load */
@@ -2456,7 +2466,11 @@ function ribbonHTML() {
           tb('cam3', 'From above', 'down', { v: 'top' }) +
           tb('viewadd', 'Save this view', 'keep', { dis: ui.view !== '3d' }),
       ) +
-      grp('Photo', tb('render', 'Realistic photo', 'render')) +
+      grp(
+        'Photo',
+        tb('render', 'Realistic photo', 'render') +
+          (P.renders && ui.view !== '3d' ? tb('rnshow', 'Saved renders', 'photo') : ''),
+      ) +
       grp('Customer', tb('print', 'Print quote', 'quote')) +
       grp(
         'Order and installer list, no prices',
@@ -2565,9 +2579,11 @@ function renderMain() {
   else m.innerHTML = catalogHTML();
 }
 /* ========== Saved 3D views ========== */
-/* The project keeps only the cameras (views.js). Small pictures are made when the strip is shown. */
+/* The project keeps only the cameras (views.js). Small pictures are made when the strip is shown.
+   Saved photo renders (renders.js) stand before them in the same strip. */
 const viewPics = { key: '', src: {}, timer: 0 };
 const viewsHTML = () =>
+  rendersHTML() +
   (P.views || [])
     .map(
       (v) =>
@@ -2580,19 +2596,20 @@ function renderViews() {
   /* leave it alone when nothing changed, so that typing is not interrupted */
   if (e.h !== h) e.innerHTML = e.h = h;
   showViewPics();
+  loadThumbs();
   const key = JSON.stringify([
     P.id,
     (P.views || []).map((v) => [v.id, v.pos, v.target, v.fov, v.asp]),
     [P.items, P.room, P.walls, P.style, P.opts, K.matRev, S.theme],
   ]);
-  if (!K.view || !h || key === viewPics.key) return;
+  if (!K.view || !P.views || key === viewPics.key) return;
   viewPics.key = key;
   clearTimeout(viewPics.timer);
   viewPics.timer = setTimeout(makeViewPics, 150, key);
 }
 function showViewPics() {
   for (const e of document.querySelectorAll('#views .vw')) {
-    const src = viewPics.src[e.dataset.id];
+    const src = viewPics.src[e.dataset.id] ?? thumbs.get(e.dataset.id);
     if (src) e.querySelector('img').src = src;
   }
 }
@@ -2607,7 +2624,8 @@ async function makeViewPics(key) {
     if (!K.view.loading) return;
   }
 }
-const viewOf = (e) => P.views?.find((v) => v.id === e.closest('.vw').dataset.id);
+const viewOf = (e) =>
+  [...(P.renders || []), ...(P.views || [])].find((v) => v.id === e.closest('.vw').dataset.id);
 function viewChange(k, t) {
   const v = viewOf(t);
   if (!v) return;
@@ -2641,11 +2659,124 @@ async function quotePictures() {
   }
 }
 function quotePicturesHTML(a) {
-  const big = largePicture(a.length, !!K.shot);
+  const n = a.filter((q) => q.render).length,
+    { big, tight } = quoteLayout(n, a.length - n);
   return a.length
-    ? `<div class="vs">${a.map((q, n) => `<figure${n === big ? ' class="big"' : ''}><img src="${q.src}" alt=""><figcaption>${esc(q.name)}</figcaption></figure>`).join('')}</div>`
+    ? `<div class="vs${tight ? ' tight' : ''}">${a.map((q, n) => `<figure${big[n] ? ' class="big"' : ''}><img src="${q.src}" alt=""><figcaption>${esc(q.name)}</figcaption></figure>`).join('')}</div>`
     : '';
 }
+/* ========== Photo renders saved in the quote ========== */
+/* The render in the Render window. look: the design when it was started; picture: gives the finished
+   picture, null until it is ready; state: '', 'saving' or 'saved' */
+let shot = null;
+/* Small pictures by id; null: the picture is not on this computer */
+const thumbs = new Map();
+const lookNow = () => lookOf(P, usedMaterials());
+const rendersHTML = () => {
+  if (!P.renders) return '';
+  const now = lookNow();
+  return P.renders
+    .map((r) => {
+      const mark =
+        thumbs.get(r.id) === null
+          ? [
+              'Picture not found',
+              'This picture is not on this computer, so the quote cannot show it.',
+            ]
+          : r.look !== now
+            ? [
+                'Older than the design',
+                'The design changed after this render was made. This is not shown on the quote.',
+              ]
+            : null;
+      return `<div class="vw" data-id="${esc(r.id)}"><button class="vp" data-act="rnopen" aria-label="Show this render" title="Show this render"><img alt="">${mark ? `<span title="${mark[1]}">${mark[0]}</span>` : ''}</button><div><input data-vset="name" aria-label="Name of the render" maxlength="60" value="${esc(r.name)}"><label class="row"><input type="checkbox" data-vset="quote" ${r.quote ? 'checked' : ''}>Show in quote</label><div class="row"><button class="dan" data-act="rndel">Delete</button></div></div></div>`;
+    })
+    .join('');
+};
+async function loadThumbs() {
+  const ids = (P.renders || []).map((r) => r.id).filter((id) => !thumbs.has(id));
+  if (!ids.length) return;
+  try {
+    const a = await loadPictures(ids);
+    ids.forEach((id, n) => thumbs.set(id, a[n]?.thumb ?? null));
+  } catch (e) {
+    console.error(e);
+    return;
+  }
+  /* again, because a missing picture changes the strip */
+  if ($('#views')) renderViews();
+}
+const NO_ROOM =
+  'This computer has no room left for the picture, so it was not saved. Your project is safe. Free some space, then try again.';
+/* Puts the finished render into the quote */
+async function saveRender() {
+  const my = shot,
+    project = P.id;
+  if (!my?.picture || my.state) return;
+  my.state = 'saving';
+  showSaved();
+  try {
+    const id = uid(),
+      { src, thumb } = cutPhoto(
+        await loadImage(my.picture()),
+        { x: 0, y: 0, w: 1, h: 1 },
+        1920,
+        320,
+      );
+    await savePictures([{ id, src, thumb }]);
+    if (P.id !== project) return;
+    thumbs.set(id, thumb);
+    const all = P.renders || [],
+      r = { id, name: nextName(all, 'Render'), quote: true, look: my.look };
+    P.renders = [...all, r];
+    if (!commit()) {
+      ACT.undo();
+      throw new DOMException('', 'QuotaExceededError');
+    }
+    my.state = 'saved';
+    showSaved();
+    toast(`${r.name} is saved in the quote.`);
+  } catch (e) {
+    my.state = '';
+    showSaved();
+    toast(isFull(e) ? NO_ROOM : 'The picture could not be saved. Your project is safe.');
+  }
+}
+function showSaved() {
+  const b = $('#rnsave');
+  if (!b) return;
+  const { picture, state } = shot;
+  b.disabled = !picture || state !== '';
+  b.textContent =
+    { saving: 'Saving\u2026', saved: 'Saved to quote \u2713' }[state] || 'Save to quote';
+  if (picture)
+    $('#pts').textContent =
+      state === 'saved'
+        ? 'Done. This picture is in the quote.'
+        : 'Done. Press "Save to quote" to show this picture in the quote.';
+}
+/* The ticked renders for the printed quote. null: do not print. */
+async function quoteRenders() {
+  const all = (P.renders || []).filter((r) => r.quote),
+    id = P.id,
+    a = await loadPictures(all.map((r) => r.id)).catch(() => []),
+    found = all.flatMap(({ name }, n) => (a[n] ? [{ render: true, name, src: a[n].src }] : []));
+  if (P.id !== id) return null;
+  return found.length === all.length ||
+    confirm(
+      'Some saved renders are not on this computer, so they will be missing in the quote. Print anyway?',
+    )
+    ? found
+    : null;
+}
+/* Pictures that no project uses any more. Undo can still bring back those of this session. */
+const tidyPictures = () =>
+  dropUnused([
+    JSON.stringify(store.get('projects', {})),
+    JSON.stringify(P),
+    ...undoS,
+    ...redoS,
+  ]).catch(() => {});
 function drawPlan() {
   const s = $('#svg[data-k=plan]');
   if (!s) return;
@@ -3241,7 +3372,7 @@ function renderModal() {
     store.get('render', {}),
   ));
   modal(
-    `<div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Render</h2><div class="row"><select data-rnd="view" style="width:auto" aria-label="View">${opt('best', 'Best angle', o.view)}${opt('wall', 'Straight on', o.view)}${opt('mine', 'My 3D view', o.view)}</select><select data-rnd="time" style="width:auto" aria-label="Light">${opt('day', 'Daylight', o.time)}${opt('night', 'Evening', o.time)}</select><select data-rnd="q" style="width:auto" aria-label="Quality">${opt('fast', 'Fast', o.q)}${opt('good', 'Good', o.q)}${opt('best', 'Best', o.q)}</select><label class="row" style="gap:6px"><input type="checkbox" data-rnd="decor" ${o.decor ? 'checked' : ''}>Decor</label><button class="pri" data-act="ptsave">Save image</button><button data-act="close">Close</button></div></div><div id="pt"></div><div style="margin-top:10px"><progress id="ptp" max="1" value="0"></progress><div class="mut" id="pts" style="font-size:13px"></div></div>`,
+    `<div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Render</h2><div class="row"><select data-rnd="view" style="width:auto" aria-label="View">${opt('best', 'Best angle', o.view)}${opt('wall', 'Straight on', o.view)}${opt('mine', 'My 3D view', o.view)}</select><select data-rnd="time" style="width:auto" aria-label="Light">${opt('day', 'Daylight', o.time)}${opt('night', 'Evening', o.time)}</select><select data-rnd="q" style="width:auto" aria-label="Quality">${opt('fast', 'Fast', o.q)}${opt('good', 'Good', o.q)}${opt('best', 'Best', o.q)}</select><label class="row" style="gap:6px"><input type="checkbox" data-rnd="decor" ${o.decor ? 'checked' : ''}>Decor</label><button class="pri" id="rnsave" data-act="rnsave" disabled>Save to quote</button><button data-act="ptsave">Download picture</button><button data-act="close">Close</button></div></div><div id="pt"></div><div style="margin-top:10px"><progress id="ptp" max="1" value="0"></progress><div class="mut" id="pts" style="font-size:13px"></div></div>`,
     true,
   );
   setTimeout(runRender, 60);
@@ -3257,12 +3388,19 @@ function download(name, data, type) {
 const fileName = (s) => (s || 'proje').replace(/[\\/:*?"<>|]/g, '-').slice(0, 60);
 function runRender() {
   if (!$('#pt')) return;
-  const o = ui.rnd;
+  const o = ui.rnd,
+    my = (shot = { look: lookNow(), picture: null, state: '' });
+  showSaved();
   $('#ptp').value = 0;
   K.view.startRender($('#pt'), o, (s, n, e) => {
     const t = $('#pts');
-    if (!t) return;
+    if (!t || shot !== my) return;
     $('#ptp').value = n;
+    if (s === 'done') {
+      my.picture = () => K.view.renderImage();
+      showSaved();
+      return;
+    }
     t.textContent =
       s === 'load'
         ? 'Loading real materials and objects. The first time takes longer.'
@@ -3272,9 +3410,7 @@ function runRender() {
             : 'Setting up the lights. The first render on a computer takes about a minute to start. After that it starts in seconds.'
           : s === 'clean'
             ? 'Cleaning up the photo.'
-            : s === 'done'
-              ? 'Done. This photo is also added to the quote.'
-              : 'Could not render: ' + e;
+            : 'Could not render: ' + e;
   });
 }
 const csv = (R) =>
@@ -3417,7 +3553,7 @@ function buildPrint(pictures = []) {
   const { sel, more } = ui;
   ui.sel = null;
   $('#print').innerHTML = `${printHead(L('Teklif', 'Quote'))}
- ${K.shot ? `<img src="${K.shot}" alt="">` : ''}${quotePicturesHTML(pictures)}<h2>${L('Ürün listesi', 'Item list')}: ${esc(doorNames(c))}</h2>${rowsHTML(c, true)}<div class="nb" style="margin:14px 0 0 auto;width:300px">${totHTML(c)}</div>
+ ${quotePicturesHTML(pictures)}<h2>${L('Ürün listesi', 'Item list')}: ${esc(doorNames(c))}</h2>${rowsHTML(c, true)}<div class="nb" style="margin:14px 0 0 auto;width:300px">${totHTML(c)}</div>
  <div class="pb"><h2>${L('Plan', 'Floor plan')}</h2><svg class="dw" viewBox="${v.x} ${v.y} ${v.w} ${v.h}">${planSVG(true)}</svg></div>${walls.map((r) => `<div class="nb"><h2>${wallName(r, F)}${r.plain ? ' wall' : ''}</h2><svg class="dw" viewBox="-22 -20 ${r.len + 34} ${r.h + 46}">${elevSVG(r)}</svg></div>`).join('')}`;
   ui.sel = sel;
   ui.more = more;
@@ -4165,16 +4301,35 @@ const ACT = {
   },
   shot() {
     if (!K.view) return;
-    const d = K.view.snapshot();
-    K.shot = d;
-    download(fileName(P.name) + '-3d.jpg', d);
+    download(fileName(P.name) + '-3d.jpg', K.view.snapshot());
   },
   ptsave() {
     const d = K.view?.renderImage();
-    if (d) {
-      K.shot = K.view.renderImage('image/jpeg');
-      download(fileName(P.name) + '-render.png', d);
-    }
+    if (d) download(fileName(P.name) + '-render.png', d);
+  },
+  rnsave: saveRender,
+  /* the strip with the saved renders is under the 3D view */
+  rnshow() {
+    ui.view = '3d';
+    render();
+  },
+  async rnopen(b) {
+    const { id, name } = viewOf(b),
+      [p] = await loadPictures([id]).catch(() => []);
+    if (p)
+      modal(
+        `<div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">${esc(name)}</h2><button data-act="close">Close</button></div><img class="rn" src="${p.src}" alt="${esc(name)}">`,
+        true,
+      );
+    else toast('This picture is not on this computer.');
+  },
+  rndel(b) {
+    const r = viewOf(b);
+    if (!r) return;
+    P.renders = P.renders.filter((q) => q !== r);
+    if (!P.renders.length) delete P.renders;
+    commit();
+    toast(`${r.name} is deleted. Undo brings it back.`);
   },
   rot() {
     if (ui.more.length) {
@@ -4257,9 +4412,10 @@ const ACT = {
       return;
     ACT.print.busy = true;
     try {
-      const pictures = await quotePictures();
-      if (!pictures) return;
-      buildPrint(pictures);
+      const views = await quotePictures(),
+        renders = views && (await quoteRenders());
+      if (!renders) return;
+      buildPrint([...renders, ...views]);
       /* paper does not wait for a picture that is still being read */
       await Promise.allSettled([...document.querySelectorAll('#print img')].map((i) => i.decode()));
       window.print();
@@ -4413,17 +4569,22 @@ const ACT = {
     ) {
       delete a[p.id];
       store.set('projects', a);
+      tidyPictures();
       projectsModal();
     }
   },
-  savefile() {
+  async savefile() {
+    const project = structuredClone(P),
+      ids = (P.renders || []).map((r) => r.id),
+      file = { kabinet: 1, project, catalog: activeCat(), materials: usedMaterials() };
+    if (ids.length) {
+      file.renders = (await loadPictures(ids).catch(() => [])).filter((p) => p);
+      if (file.renders.length < ids.length)
+        toast('Some saved renders are not on this computer, so the file does not have them.');
+    }
     download(
-      fileName(P.name) + '.cabinet.json',
-      JSON.stringify(
-        { kabinet: 1, project: P, catalog: activeCat(), materials: usedMaterials() },
-        null,
-        1,
-      ),
+      fileName(project.name) + '.cabinet.json',
+      JSON.stringify(file, null, 1),
       'application/json',
     );
   },
@@ -4446,11 +4607,24 @@ const ACT = {
           saveCats();
         }
         if (p.views) p.views = readViews(p.views);
+        if (p.renders) p.renders = readRenders(p.renders);
+        if (!p.renders?.length) delete p.renders;
+        const pictures = (Array.isArray(o.renders) ? o.renders : []).filter(isRenderPicture);
         for (const m of Array.isArray(o.materials) ? o.materials : [])
           if (isMaterial(m) && !MATS.has(m.id)) await saveMaterial(m);
         K.matRev++;
+        /* without room for the pictures the project still opens */
+        const kept = await savePictures(pictures).then(
+          () => true,
+          () => false,
+        );
+        for (const { id, thumb } of kept ? pictures : []) thumbs.set(id, thumb);
         closeModal();
         openProject(p);
+        if (!kept)
+          toast(
+            'The project is open, but this computer has no room for its saved renders. Keep the file.',
+          );
       } catch {
         toast(L('Bu dosya bir kabinet projesi değil.', 'This file is not a cabinet project.'));
       }
@@ -5401,6 +5575,7 @@ document.addEventListener('keydown', (e) => {
 });
 save();
 render();
+tidyPictures();
 loadMaterials()
   .then(() => {
     if (!MATS.size) return;
