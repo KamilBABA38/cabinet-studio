@@ -1962,6 +1962,81 @@ async function pink(page: Page, png: Buffer) {
   );
 }
 
+test('walls that the user drew do not hide the kitchen in the overview', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await page.locator('#svg').hover();
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 200);
+  await pickShape(page, 'Box', '150', '125');
+  await clickPlan(page, 300, 70);
+  await expect.poll(async () => (await roomOf(page)).walls.length).toBe(4);
+  await page.keyboard.press('Escape');
+  page.once('dialog', (dialog) => void dialog.accept());
+  await page.getByRole('button', { name: 'Delete this room' }).click();
+  const [back] = (await roomOf(page)).walls.toSorted((a, b) => a.ay + a.by - b.ay - b.by);
+  if (!back) throw new Error('The new room has no walls.');
+  await placeAt(page, 'B24', (back.ax + back.bx) / 2, back.ay + 15);
+  await page.keyboard.press('Escape');
+  await openView(page, '3D');
+  await expect(page.locator('#gl canvas')).toBeVisible();
+  // The middle of the picture is the kitchen: a click there or near it finds the cabinet.
+  const box = await page.locator('#gl canvas').boundingBox();
+  if (!box) throw new Error('No 3D view');
+  const found = page.locator('#props').getByText('B24').first();
+  for (let k = 0; k < 60 && !(await found.isVisible()); k++)
+    await page.mouse.click(
+      box.x + box.width * (0.3 + (k % 10) * 0.045),
+      box.y + box.height * (0.3 + Math.floor(k / 10) * 0.07),
+    );
+  await expect(found).toBeVisible();
+});
+
+test('a window in walls that the user drew also gets a picture outside', async ({ page }) => {
+  await smallPhotos(page, 'mine');
+  await page.reload();
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await page.locator('#svg').hover();
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 200);
+  await pickShape(page, 'Box', '150', '125');
+  await clickPlan(page, 300, 70);
+  await expect.poll(async () => (await roomOf(page)).walls.length).toBe(4);
+  await page.keyboard.press('Escape');
+  page.once('dialog', (dialog) => void dialog.accept());
+  await page.getByRole('button', { name: 'Delete this room' }).click();
+  const [back] = (await roomOf(page)).walls.toSorted((a, b) => a.ay + a.by - b.ay - b.by);
+  if (!back) throw new Error('The new room has no walls.');
+  await page.getByRole('button', { name: 'Add window' }).click();
+  await clickPlan(page, (back.ax + back.bx) / 2, (back.ay + back.by) / 2 + 3);
+  await page.keyboard.press('Escape');
+
+  // The button at the top finds the window by itself.
+  const picture = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = [600, 400];
+    const g = canvas.getContext('2d');
+    if (!g) throw new Error('no canvas');
+    g.fillStyle = '#e020e0';
+    g.fillRect(0, 0, 600, 400);
+    return canvas.toDataURL('image/png').split(',')[1] ?? '';
+  });
+  const chooser = page.waitForEvent('filechooser');
+  await page.locator('#ribbon').getByRole('button', { name: 'Picture outside' }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: 'my garden.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(picture, 'base64'),
+  });
+  await expect(page.getByRole('img', { name: 'my garden' })).toBeVisible();
+  await expect(page.locator('#props').getByRole('button', { name: 'Replace' })).toBeVisible();
+  await placeAt(page, 'B24', (back.ax + back.bx) / 2 + 40, back.ay + 15);
+  await openView(page, '3D');
+  await page.getByRole('button', { name: 'Inside' }).click();
+  await expect
+    .poll(async () => pink(page, await page.locator('#gl canvas').screenshot()))
+    .toBeGreaterThan(200);
+});
+
 test('a picture of the user stands outside the window, also from a file', async ({
   page,
   browser,

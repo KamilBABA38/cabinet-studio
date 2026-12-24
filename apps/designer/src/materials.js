@@ -29,7 +29,7 @@ export const database = (name, store) => (mode, work) =>
       };
     };
   });
-const run = database('cabinet-studio', 'materials');
+const run = /* @__PURE__ */ database('cabinet-studio', 'materials');
 export const isPicture = (src) =>
   typeof src === 'string' && /^data:image\/(jpeg|png|webp);base64,[\w+/=]+$/.test(src);
 export const isMaterial = (m) =>

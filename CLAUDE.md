@@ -52,6 +52,12 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
   room) and `planbuild.js` (makes the kitchen) are pure and unit-tested; `planlocal.js` is the only
   file that talks to the AI, which runs free on the user's own computer (Ollama). Never hide a guess,
   and never add a paid or online reader without the owner's yes.
+- `src/links/` and `src/viewer/`: the 3D link for a customer
+  ([decision 9](docs/decisions/0009-customer-links.md)). `share.js` names every field that leaves this
+  computer: never add prices, names, notes or codes. `node links/publish.mjs` puts the page on the
+  internet: only when the owner asks.
+- The owner never uses the built-in room, only walls they draw. Build and test every feature with drawn
+  walls (`f.wall`, `P.room.free`); `roomSide` in `geometry.js` tells which of them are outside walls.
 - Colours in `styles.css` and in drawings are CSS variables with a light and a dark value; print is
   always light.
 - Saved projects use `v: 5`. A format change needs a step in `migrate()` and a test with an old project.

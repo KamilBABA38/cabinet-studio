@@ -397,6 +397,22 @@ export function hostOf(i, F) {
   }
   return best;
 }
+/* Which side of the wall of face f, at s inches along it, is in a room when the other side is outside.
+   null: it is between two rooms, or in none. A wall that the user drew is an outside wall where only
+   one of its sides has a floor. */
+export function roomSide(P, f, F = faces(P), s = f.len / 2) {
+  if (!f.wall) return f;
+  const floors = [outline(P.room), ...wallFloors(P)],
+    has = (q, s) => floors.some((p) => inside(p, ...at(q, s, 3))),
+    back = F.find((q) => q.key === f.twin),
+    here = has(f, s);
+  return here === has(back, back.len * (1 - s / f.len)) ? null : here ? f : back;
+}
+/* The side of its wall from which window i looks out of the room, or null when it is between two rooms */
+export function outsideFace(P, i, F = faces(P)) {
+  const f = hostOf(i, F);
+  return f ? roomSide(P, f, F, along(f, i.x, i.y)) : null;
+}
 /* Footprint of a free-standing wall: start and end on its left side, then end and start on its right.
    Where walls meet at a corner, each side stops exactly where it runs into the side of the next wall. */
 export function wallQuad(w, all = []) {

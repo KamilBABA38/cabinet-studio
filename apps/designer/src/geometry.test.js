@@ -3,6 +3,7 @@ import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
   aim,
+  at,
   attach,
   box,
   clockwise,
@@ -18,6 +19,8 @@ import {
   openEnds,
   openRoom,
   outline,
+  outsideFace,
+  roomSide,
   outOfRoom,
   overlap,
   pushSide,
@@ -475,6 +478,53 @@ describe('floors of walls outside the room', () => {
     expect(F[0].filter((q) => q.open)).toHaveLength(1);
     const L = wallFloors(withWalls(W[0], W[2]));
     expect(floorArea({ pts: L[0] })).toBe(130 * 100);
+  });
+  it('knows the outside walls of a room that the user drew', () => {
+    const P = withWalls(
+        inner('a', 300, 0, 400, 0),
+        inner('b', 400, 0, 400, 90),
+        inner('c', 400, 90, 300, 90),
+        inner('d', 300, 90, 300, 0),
+        inner('m', 350, 0, 350, 45),
+      ),
+      F = faces(P);
+    for (const f of F.filter((q) => 'abcd'.includes(q.wall))) {
+      const side = roomSide(P, f, F);
+      expect([f.key, f.twin]).toContain(side.key);
+      expect(wallFloors(P).some((p) => inside(p, ...at(side, side.len / 2, 3)))).toBe(true);
+    }
+    /* a wall inside the room never hides */
+    for (const f of F.filter((q) => q.wall === 'm')) expect(roomSide(P, f, F)).toBeNull();
+    expect(roomSide(P, F[0], F)).toBe(F[0]);
+  });
+  it('knows which windows look outside, from either side of a wall', () => {
+    const W = [
+        inner('a', 300, 0, 400, 0),
+        inner('b', 400, 0, 400, 90),
+        inner('c', 400, 90, 300, 90),
+        inner('d', 300, 90, 300, 0),
+      ],
+      P = withWalls(...W),
+      F = faces(P),
+      side = (id, inwards) =>
+        F.filter((f) => f.wall === id).find(
+          (f) => inside(wallFloors(P)[0], ...at(f, 40, 3)) === inwards,
+        ),
+      window = (f) => {
+        const [x, y] = at(f, 40, -2.25);
+        return { type: 'window', x, y, w: 30, d: 4.5, rot: f.rot };
+      },
+      seen = side('a', true);
+    expect(outsideFace(P, window(seen))).toMatchObject({ key: seen.key });
+    /* one that was put in from the outside looks out of the same room */
+    expect(outsideFace(P, window(side('a', false)))).toMatchObject({ key: seen.key });
+    /* a wall in the middle of a room has a floor on both sides */
+    const Q = withWalls(inner('m', 50, 50, 120, 50)),
+      m = faces(Q).find((f) => f.wall);
+    expect(outsideFace(Q, window(m))).toBeNull();
+    /* the walls of the room itself */
+    const s = faces(Q)[0];
+    expect(outsideFace(Q, window(s))).toMatchObject({ key: s.key });
   });
   it('closes a second room', () => {
     const F = wallFloors(

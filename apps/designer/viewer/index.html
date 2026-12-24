@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="robots" content="noindex,nofollow" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://dl.polyhaven.org; connect-src 'self' https://dl.polyhaven.org; base-uri 'none'; form-action 'none'"
+    />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>Your kitchen in 3D</title>
+    <link rel="stylesheet" href="../src/viewer/viewer.css" />
+  </head>
+  <body>
+    <main id="gl" aria-label="Your kitchen in 3D"></main>
+    <div id="wait" role="status"><b>Loading your kitchen&hellip;</b></div>
+    <div id="bar" hidden>
+      <p id="help"></p>
+      <div>
+        <button id="over" type="button">Overview</button>
+        <button id="walk" type="button">Walk inside</button>
+        <button id="doors" type="button">Open all</button>
+      </div>
+    </div>
+    <div id="pad">
+      <button type="button" data-go="ahead" aria-label="Walk forward">&#9650;</button>
+      <button type="button" data-go="left" aria-label="Turn left">&#9664;</button>
+      <button type="button" data-go="back" aria-label="Walk back">&#9660;</button>
+      <button type="button" data-go="right" aria-label="Turn right">&#9654;</button>
+    </div>
+    <script type="module" src="../src/viewer/main.js"></script>
+  </body>
+</html>

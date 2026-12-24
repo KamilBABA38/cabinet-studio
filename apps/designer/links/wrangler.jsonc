@@ -1,0 +1,17 @@
+// The address of the customer links on Cloudflare. See docs/decisions/0009-customer-links.md
+{
+  "name": "kitchen",
+  "main": "../src/links/worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "../dist/viewer",
+    "binding": "ASSETS",
+    // /k/<id> gets the page, which then asks /api/links/<id> for the kitchen
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"],
+  },
+  // Cloudflare makes the storage at the first upload
+  "kv_namespaces": [{ "binding": "KITCHENS" }],
+}

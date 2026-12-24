@@ -5,7 +5,7 @@
 import { database, isPicture } from './materials.js';
 import { fingerprint } from './take-over-files.js';
 
-const run = database('cabinet-studio-renders', 'pictures');
+const run = /* @__PURE__ */ database('cabinet-studio-renders', 'pictures');
 
 const isId = (id) => typeof id === 'string' && /^\w{1,40}$/.test(id);
 

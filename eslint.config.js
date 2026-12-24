@@ -29,7 +29,11 @@ export default defineConfig(
     languageOptions: { globals: globals.browser },
   },
   {
-    files: ['apps/desktop/src/**/*.js', 'apps/designer/vite.config.js'],
+    files: [
+      'apps/desktop/src/**/*.js',
+      'apps/designer/vite.config.js',
+      'apps/designer/links/**/*.mjs',
+    ],
     languageOptions: { globals: globals.node },
   },
   {

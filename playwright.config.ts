@@ -13,6 +13,8 @@ const apps = [
     port: firstPort + 2,
     build: '--mode desktop --outDir dist/desktop',
   },
+  // The page that customers open, at an address like the real one. See apps/designer/links.
+  { name: 'viewer', package: '@studio/designer', port: firstPort + 3, build: '--mode viewer' },
 ];
 const urlOf = (port: number) => `http://localhost:${String(port)}`;
 
@@ -38,8 +40,12 @@ export default defineConfig({
     testMatch: `${name}.spec.ts`,
     use: { baseURL: urlOf(port) },
   })),
-  webServer: apps.map(({ package: pkg, port, build }) => ({
-    command: `pnpm --filter ${pkg} exec vite build ${build} && pnpm --filter ${pkg} exec vite preview ${build} --port ${String(port)} --strictPort --host localhost`,
+  webServer: apps.map(({ name, package: pkg, port, build }) => ({
+    command: `pnpm --filter ${pkg} exec vite build ${build} && pnpm --filter ${pkg} exec ${
+      name === 'viewer'
+        ? `node links/serve.mjs ${String(port)}`
+        : `vite preview ${build} --port ${String(port)} --strictPort --host localhost`
+    }`,
     url: urlOf(port),
     timeout: 60_000,
   })),

@@ -34,7 +34,7 @@
         "worker-src": "'self' blob:",
         "style-src": "'self' 'unsafe-inline'",
         "img-src": "'self' data: blob: https://dl.polyhaven.org",
-        "connect-src": "'self' data: blob: https://dl.polyhaven.org https://cdn.jsdelivr.net/gh/pissang/oidn-web@0.7.1/ https://reader.localhost/chat",
+        "connect-src": "'self' data: blob: https://dl.polyhaven.org https://cdn.jsdelivr.net/gh/pissang/oidn-web@0.7.1/ https://reader.localhost/chat https://*.workers.dev/api/links https://*.workers.dev/api/links/",
         "base-uri": "'none'",
         "form-action": "'none'",
         "frame-ancestors": "'none'"

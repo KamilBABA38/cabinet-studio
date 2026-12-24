@@ -16,6 +16,8 @@ import { QUALITY } from './photo/plan.js';
 import { collect } from './photo/scene.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+/* The page of a customer: only to look at, without photos (viewer/main.js) */
+const CUSTOMER = import.meta.env.MODE === 'viewer';
 const V = THREEv();
 K.view = V;
 if (K.ui.view === '3d') window.dispatchEvent(new Event('kd3d'));
@@ -726,7 +728,14 @@ function THREEv() {
       cyl(g, m, 0.15, 1.1, x + (h ? s * l * 0.36 : 0), y + (h ? 0 : s * l * 0.36), z + 0.6, 'z');
   }
   /* Ön kapak: g'nin yerel düzleminde, z=0 gövde yüzeyi, +z dışarı */
-  function front(g, f, C, open = 0) {
+  function front(g, f, C, open = 0, n = null, out = false) {
+    if (CUSTOMER) {
+      const q = new T.Group();
+      q.userData.front = n;
+      g.add(q);
+      g = q;
+      if (out) slid(g, f);
+    }
     if (open && (f.k === 'door' || f.k === 'glass')) g = hinged(g, f, open);
     const e = 0.125,
       w = f.w - 2 * e,
@@ -774,6 +783,20 @@ function THREEv() {
       t,
       l,
     );
+  }
+  /* A drawer or pull-out that a customer pulled out: its front and the box behind it */
+  function slid(g, f) {
+    const far = 13,
+      w = f.w - 2.2,
+      h = f.k === 'pull' ? f.h * 0.3 : Math.max(2.5, f.h - 3),
+      x = f.x + f.w / 2,
+      y = f.y + 1,
+      m = mats.box;
+    g.position.z = far;
+    for (const s of [-1, 1]) bx(g, m, 0.6, h, far, x + s * (w / 2 - 0.3), y + h / 2, -far / 2);
+    bx(g, m, w - 1.2, 0.4, far, x, y + 0.2, -far / 2);
+    if (f.k === 'pull')
+      bx(g, mats.dark, w - 3, f.h * 0.72, far - 3, x, y + f.h * 0.36 + 0.4, -far / 2);
   }
   /* A group for a door that turns on its hinge side. It turns around its front corner, so that it stays
      clear of the door next to it. */
@@ -1342,7 +1365,7 @@ function THREEv() {
     if (!up) bx(g, C.toe, w, toe, d - 3.5, 0, toe / 2, -1.75);
     if (i.show) return crown(g, i, C);
     const f = face(-w / 2, 0, d / 2 - F);
-    for (const q of K.fronts(i)) front(f, q, C, i.open);
+    K.fronts(i).forEach((q, n) => front(f, q, C, i.open, n, i.slid?.includes(n)));
     return crown(g, i, C);
   }
   /* A molding: its profile drawn out along the cabinets and around exposed ends */
@@ -1794,7 +1817,7 @@ function THREEv() {
       bx(g, m, k, h + k, 0.8, o.a - k / 2, yc + k / 2, 0.4);
       bx(g, m, k, h + k, 0.8, o.b + k / 2, yc + k / 2, 0.4);
       bx(g, m, w, k, 0.8, o.u, o.y1 + k / 2, 0.4);
-      if (o.i.type === 'window' && body && !f.wall) view(g, f, o, ops);
+      if (o.i.type === 'window' && GEO.outsideFace(K.P, o.i, F)?.key === f.key) view(g, f, o, ops);
       if (o.i.type === 'opening') {
         /* lining of the opening */
         if (body)
@@ -1880,7 +1903,11 @@ function THREEv() {
     }
     g.userData.n = f.n;
     g.userData.c = c;
-    g.userData.inner = !!f.wall;
+    /* an outside wall is left out when it stands between the camera and the room. Drawn walls are
+       outside walls too, and both of their sides go together. */
+    const room = GEO.roomSide(K.P, f, F);
+    g.userData.inner = !room;
+    if (room) Object.assign(g.userData, { n: room.n, c: room.c });
     walls.push(g);
     root.add(g);
   }
@@ -1934,7 +1961,7 @@ function THREEv() {
     ctl.addEventListener('change', draw);
     sun = new T.DirectionalLight('#fff6ea', 1.6);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(4096, 4096);
+    sun.shadow.mapSize.setScalar(CUSTOMER ? 2048 : 4096);
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.25;
     sun.shadow.radius = 5;
@@ -1942,7 +1969,9 @@ function THREEv() {
     let dn;
     rnd.domElement.addEventListener('pointerdown', (e) => (dn = [e.clientX, e.clientY]));
     rnd.domElement.addEventListener('pointerup', (e) => {
-      if (!dn || Math.hypot(e.clientX - dn[0], e.clientY - dn[1]) > 4) return;
+      /* a finger is never quite still */
+      const still = e.pointerType === 'touch' ? 10 : 4;
+      if (!dn || Math.hypot(e.clientX - dn[0], e.clientY - dn[1]) > still) return;
       const b = rnd.domElement.getBoundingClientRect(),
         rc = new T.Raycaster();
       rc.setFromCamera(
@@ -1956,10 +1985,17 @@ function THREEv() {
         for (let o = h.object; o; o = o.parent) if (!o.visible) return false;
         return true;
       });
-      let o = h?.object;
-      while (o && !o.userData.id) o = o.parent;
-      K.ui.sel = o ? o.userData.id : null;
-      window.dispatchEvent(new Event('kdsel'));
+      let o = h?.object,
+        front;
+      while (o && !o.userData.id) {
+        front ??= o.userData.front;
+        o = o.parent;
+      }
+      const id = o ? o.userData.id : null;
+      K.ui.sel = id;
+      window.dispatchEvent(
+        new CustomEvent('kdsel', { detail: { id, front, point: h?.point.toArray() } }),
+      );
     });
   }
   /* A flat shape in the outline of the room */
@@ -2125,7 +2161,8 @@ function THREEv() {
   function sync(c0 = cam) {
     const p = c0.position,
       R = K.P.room;
-    const within = R.pts && GEO.inRoom(R, p.x, p.z);
+    const within =
+      (R.pts && GEO.inRoom(R, p.x, p.z)) || floors.some((q) => GEO.inside(q, p.x, p.z));
     for (const w of walls) {
       const { n, c, inner } = w.userData;
       w.visible = inner || within || (p.x - c[0]) * n[0] + (p.z - c[1]) * n[1] > -0.5;
@@ -2529,8 +2566,20 @@ function THREEv() {
   /* ----- Lights: sun and sky through the windows, ceiling cans, strips under the wall cabinets, pendants ----- */
   /* Middle of a window, on the room side of the wall */
   const pane = (w) => [w.x - (GEO.sind(w.rot) * w.d) / 2, w.y + (GEO.cosd(w.rot) * w.d) / 2];
-  /* Windows that let daylight in: those in the outside walls */
-  const outer = (i) => i.type === 'window' && !GEO.hostOf(i, F)?.wall;
+  /* Windows that let daylight in: those in the outside walls. One that was put into a drawn wall from
+     the outside is turned, so that its light goes into the room. */
+  const daylight = () =>
+    K.P.items
+      .filter((i) => i.type === 'window')
+      .flatMap((i) => {
+        const h = GEO.hostOf(i, F);
+        if (!h?.wall) return [i];
+        const f = GEO.outsideFace(K.P, i, F);
+        if (!f) return [];
+        if (f === h) return [i];
+        const [x, y] = GEO.at(f, GEO.along(f, i.x, i.y), -i.d / 2);
+        return [{ ...i, x, y, rot: f.rot }];
+      });
   /* Try several sun positions and keep the one whose light falls where the camera sees it */
   function sunny(wins, dir, c) {
     const ms = [];
@@ -2580,7 +2629,7 @@ function THREEv() {
     const g = new T.Group(),
       lights = [],
       R = K.P.room,
-      wins = K.P.items.filter(outer),
+      wins = daylight(),
       glow = (l, n = 0) => {
         const m = new T.MeshStandardMaterial({ color: '#000', emissive: '#fff' });
         m.emissive.setRGB(...l.color);
@@ -3490,7 +3539,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
         cam.aspect = (el.clientWidth || 800) / (el.clientHeight || 600);
         cam.updateProjectionMatrix();
       }
-      if (first) {
+      if (first && !CUSTOMER) {
         const idle = globalThis.requestIdleCallback ?? ((f) => setTimeout(f, 1500));
         idle(() => prepare(false), { timeout: 4000 });
         /* the mouse reaches the Render button a moment before the click */
@@ -3512,6 +3561,9 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
       this.fresh = true;
     },
     camera: setCam,
+    get controls() {
+      return ctl;
+    },
     getView,
     setView,
     /* photos of wood, stone and tile are still on their way */
@@ -3538,7 +3590,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
       draw();
       return rnd.domElement.toDataURL('image/jpeg', 0.92);
     },
-    startRender,
+    startRender: CUSTOMER ? null : startRender,
     stopRender,
     renderImage: (t = 'image/png') => (job?.canvas ?? job?.r?.domElement)?.toDataURL(t, 0.88),
     get job() {

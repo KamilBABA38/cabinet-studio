@@ -30,6 +30,8 @@ import { amount, readCosts, splitCosts } from './costs.js';
 import { wheelClicks } from './wheelclick.js';
 import { localReader } from './planlocal.js';
 import { planWindow } from './planwindow.js';
+import { linkWindow } from './links/window.js';
+import { shareable } from './links/share.js';
 import {
   MATS,
   cutPhoto,
@@ -2692,6 +2694,10 @@ export const K = {
   get P() {
     return P;
   },
+  /* only for the page of a customer, which has no projects of its own (viewer/main.js) */
+  open(p) {
+    P = p;
+  },
   get ui() {
     return ui;
   },
@@ -2761,6 +2767,7 @@ function renderTop() {
  <button class="pri" data-act="render">${L('Render al', 'Render')}</button><button class="theme" data-act="theme" aria-label="${S.theme === 'dark' ? 'Light mode' : 'Dark mode'}" title="${S.theme === 'dark' ? 'Light mode' : 'Dark mode'}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="${S.theme === 'dark' ? 'M10 6.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM10 1.5v2M10 16.5v2M1.5 10h2M16.5 10h2M4 4l1.4 1.4M14.6 14.6L16 16M16 4l-1.4 1.4M5.4 14.6L4 16' : 'M16.5 12A7 7 0 0 1 8 3.5a7 7 0 1 0 8.5 8.5z'}"/></svg></button>`;
 }
 const IC = {
+  link: 'M8.5 11.5a3.5 3.5 0 0 0 5 0l3-3a3.5 3.5 0 0 0-5-5L10 5M11.5 8.5a3.5 3.5 0 0 0-5 0l-3 3a3.5 3.5 0 0 0 5 5L10 15',
   open: 'M3 16V5h5l2 2h7v2M3 16l2.5-7H19l-2.5 7z',
   save: 'M4 3h10l3 3v11H4zM7 3v5h6V3M7 17v-5h7v5',
   fromplan: 'M10 17H3V3h9l3 3v3M6 7h4M6 10h3M12 17l.5-2.5L17 10l2 2-4.5 4.5z',
@@ -2926,7 +2933,11 @@ function ribbonHTML() {
         uin('Width', 'win.w', ui.win.w) +
           uin('Height', 'win.h', ui.win.h) +
           uin('From floor', 'win.z', ui.win.z) +
-          tb('addopen', 'Add window', 'window', { v: 'window', on: ui.placing?.type === 'window' }),
+          tb('addopen', 'Add window', 'window', {
+            v: 'window',
+            on: ui.placing?.type === 'window',
+          }) +
+          tb('winpic', 'Picture outside', 'photo', { tip: 'Your own photo behind the windows' }),
       ) +
       grp(
         'Door',
@@ -3045,7 +3056,11 @@ function ribbonHTML() {
         tb('render', 'Realistic photo', 'render') +
           (P.renders && ui.view !== '3d' ? tb('rnshow', 'Saved renders', 'photo') : ''),
       ) +
-      grp('Customer', tb('print', 'Print quote', 'quote')) +
+      grp(
+        'Customer',
+        tb('link3d', '3D link', 'link', { tip: 'Your customer walks around in this kitchen' }) +
+          tb('print', 'Print quote', 'quote'),
+      ) +
       grp(
         'Order and installer list, no prices',
         tb('orderprint', 'Print list', 'list') + tb('ordercsv', 'List for Excel', 'sheet'),
@@ -3482,9 +3497,6 @@ function renderProps() {
   else if (i && M.isMold(i)) h = moldProps(i);
   else if (i) {
     const F = faces(),
-      on = OPEN.has(i.type)
-        ? G.hostOf(i, F)
-        : F.find((f) => sameRot(f.rot, i.rot) && touches(i, f)),
       same = isCab(i)
         ? activeCat().items.filter((c) => c.type === i.type)
         : (i.src === 'app' ? APPL : OPENS).filter((c) => c.type === i.type);
@@ -3508,7 +3520,7 @@ function renderProps() {
   ${isCab(i) ? `<span>Door style</span>${doorSel(i, 'Same as kitchen')}` : ''}
   ${OPEN.has(i.type) || i.type === 'top' ? '' : `<span>${L('Özel fiyat $', 'Price override $')}</span><input data-iset="price" data-k="price" inputmode="decimal" placeholder="${isCab(i) ? L('katalogdan', 'from catalog') : '0'}" value="${i.price ?? ''}">`}
   ${isCab(i) ? `<span>${L('Not', 'Note')}</span><input data-iset="note" value="${esc(i.note)}">` : ''}</div><p class="mut" style="font-size:12.5px;margin:8px 0 0">Left and right are as you see it from the front. Type a gap to move it.</p>${doorRow(i)}
-  <div class="row" style="margin-top:14px">${centerBtn(i)}<button data-act="rot">${L('Döndür', 'Rotate')}</button><button data-act="dup">${L('Çoğalt', 'Duplicate')}</button><button class="dan" data-act="del">${L('Sil', 'Delete')}</button></div>${touchBtn(i)}</section>${viewProps(i, on, F)}${openProps(i)}${accProps(i)}${cabMolds(i)}${topProps(i)}`;
+  <div class="row" style="margin-top:14px">${centerBtn(i)}<button data-act="rot">${L('Döndür', 'Rotate')}</button><button data-act="dup">${L('Çoğalt', 'Duplicate')}</button><button class="dan" data-act="del">${L('Sil', 'Delete')}</button></div>${touchBtn(i)}</section>${viewProps(i, F)}${openProps(i)}${accProps(i)}${cabMolds(i)}${topProps(i)}`;
   } else if (!h) {
     const R = P.room;
     h = `${bad.size ? `<div class="warn">${L(`${bad.size} parça çakışıyor ya da odaya sığmıyor. Planda kırmızı görünüyorlar.`, `${bad.size} items overlap or do not fit. They are red on the plan.`)}</div>` : ''}${warnProps()}
@@ -3703,8 +3715,9 @@ function moldProps(i) {
 }
 /* What is inside or under the selected cabinet */
 /* The user's own picture outside the selected window */
-function viewProps(i, f, F) {
-  if (i.type !== 'window' || !f || f.wall) return '';
+function viewProps(i, F) {
+  const f = i.type === 'window' && G.outsideFace(P, i, F);
+  if (!f) return '';
   const set = O.outsideOf(i, P.opts),
     m = set && MATS.get(set.pic.slice(2)),
     title = '<h3>Picture outside the window</h3>';
@@ -4048,7 +4061,16 @@ function fromPlan(b, work) {
     P = was;
   }
 }
-const planWin = planWindow({
+const linkWin = /* @__PURE__ */ linkWindow({
+  modal,
+  toast,
+  esc,
+  get: (k) => store.get(k, null),
+  set: (k, v) => store.set(k, v),
+  project: () => P.id,
+  kitchen: () => shareable(P, MATS.values(), accBoxes),
+});
+const planWin = /* @__PURE__ */ planWindow({
   reader: localReader,
   show(h, cls) {
     modal(h);
@@ -5018,6 +5040,13 @@ function reseat(old) {
   }
 }
 const ACT = {
+  link3d(b) {
+    if (!P.items.some((i) => isCab(i) || i.src === 'app') && !b.dataset.v) {
+      toast('Put cabinets in the kitchen first.');
+      return;
+    }
+    linkWin(b.dataset.v);
+  },
   view(b) {
     ui.view = b.dataset.v;
     ui.placing = ui.ghost = ui.tool = ui.wsel = ui.nsel = null;
@@ -5373,6 +5402,20 @@ const ACT = {
       ph = { ...m, old: true, img, crop: { x: 0, y: 0, w: 1, h: 1 } };
       photoModal();
     });
+  },
+  /* The same as Choose picture on the right, also when no window is selected */
+  winpic() {
+    const F = faces(),
+      ok = (i) => i?.type === 'window' && G.outsideFace(P, i, F),
+      w = ok(sel()) ? sel() : P.items.find(ok);
+    if (!w) {
+      toast('Add a window in an outside wall first.');
+      return;
+    }
+    ui.placing = ui.ghost = ui.tool = ui.wsel = ui.nsel = null;
+    ui.sel = w.id;
+    render();
+    ACT.outpick();
   },
   outpick() {
     const w = sel(),
