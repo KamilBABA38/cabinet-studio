@@ -48,7 +48,32 @@ Blender or another program beside the app (hundreds of megabytes).
 
 ## Measured
 
-TIMES
+On 2026-12-23, Windows 11 Pro, Intel Core i7-9700K, 16 GB RAM, NVIDIA RTX 2070 SUPER 8 GB (driver
+610.88), Edge 159, nothing else using the graphics card. Seconds from the click on Render, with the 3D view not
+opened before (opening it is about 2 seconds of each time). Three runs each; shaders and downloads
+were already kept by the browser, except in the run marked *.
+
+| Quality, sample kitchen | Before (0.2.0)        | Now                | Faster |
+| ----------------------- | --------------------- | ------------------ | ------ |
+| Fast, 1600 x 900        | 67.9* / 52.2 / 52.8   | 6.7 / 6.6 / 6.6    | 8 x    |
+| Good, 1920 x 1080       | 103.7 / 103.6 / 105.1 | 10.5 / 10.5 / 10.4 | 10 x   |
+| Best, 2560 x 1440       | 479.0 / 484.0 / 487.2 | 32.6 / 31.1 / 30.7 | 16 x   |
+
+| Quality, only now | Two-tone kitchen with island | Bathroom           |
+| ----------------- | ---------------------------- | ------------------ |
+| Fast              | 7.6 / 7.4 / 7.3              | 4.7 / 4.8 / 4.8    |
+| Good              | 12.6 / 12.3 / 12.5           | 7.3 / 7.7 / 7.2    |
+| Best              | 40.3 / 39.4 / 38.9           | 20.8 / 22.8 / 20.7 |
+
+- The first clean preview is there after 3 to 6 seconds; before, after 22 to 47.
+- A second photo of the same kitchen, for example with evening light, starts in 0.3 seconds, because the
+  scene is still on the graphics card.
+- The window stands still for at most 2 seconds, while the 3D view is opened (before: 2.5), and not
+  at all for a second photo.
+- Limits for `good` and `best` were chosen by comparing with a photo of several times as many rays:
+  on average less than 1 step of 255 apart.
+- Not measured: a weak computer, and graphics built into the processor. There the time limit in `plan.js`
+  stops the photo after 25, 75 or 300 seconds, and the noise filter cleans what is there.
 
 ## Files from outside
 

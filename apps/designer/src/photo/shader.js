@@ -373,7 +373,7 @@ fn follow(px: vec2u) -> Pixel {
     if (!found) {
       var c: vec3f;
       if (pdf < 0.0 && F.back.w > 0.0) { c = F.back.rgb / F.ev.rgb; } // a plain colour stays that colour
-      else if (pdf < 0.0) { c = sky(d) * F.ahead.w; } else { c = daylight(d); }
+      else if (pdf < 0.0) { c = sky(d) * (F.ahead.w * 4.6 / F.ev.g); } else { c = daylight(d); }
       if (pdf >= 0.0 && inside) {
         for (var i = 0u; i < u32(F.lens.w); i++) {
           let l = lights[i];

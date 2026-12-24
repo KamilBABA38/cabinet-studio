@@ -22,9 +22,9 @@ export function meter(light, color, key, step = 4, white = 1, noisy = false) {
   /* a room that is half in the sun: darker, so that the sunny part keeps its detail */
   const e = Math.min(
       key / v[(v.length * 0.6) | 0],
-      noisy ? Infinity : (key * 2.6) / v[(v.length * 0.93) | 0],
+      noisy ? Infinity : (key * 3.2) / v[(v.length * 0.93) | 0],
     ),
     w = m.map((x) => x / v.length);
   return w.map((x) => e * Math.pow(Math.max(x, 1e-3), key < 0.6 ? -0.55 : -0.8));
 }
-export const KEY = { day: 0.7, night: 0.58 };
+export const KEY = { day: 0.77, night: 0.58 };

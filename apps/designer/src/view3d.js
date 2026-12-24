@@ -2365,8 +2365,10 @@ function THREEv() {
       );
     }
     const sun = wins.length && !night ? sunlight(sunny(wins, dir, c), '#ffe6c8', 6) : null;
-    const nx = Math.max(1, Math.round(R.w / 68)),
-      ny = Math.max(1, Math.round(R.d / 68)),
+    /* a lamp every 68 inches; fewer in a whole floor, because the engine knows 64 lights */
+    const step = Math.max(68, Math.sqrt((R.w * R.d) / 32)),
+      nx = Math.max(1, Math.round(R.w / step)),
+      ny = Math.max(1, Math.round(R.d / step)),
       rim = new T.MeshStandardMaterial({ color: '#f6f6f4', roughness: 0.5 });
     for (let i = 0; i < nx; i++)
       for (let j = 0; j < ny; j++) {
