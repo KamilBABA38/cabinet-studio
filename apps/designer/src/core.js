@@ -6,6 +6,7 @@ import * as D from './doorstyles.js';
 import { LC_DATE, LC_REV, lineCraftItems } from './linecraft.js';
 import * as M from './moldings.js';
 import { accessoryText, orderList } from './orderlist.js';
+import * as SH from './shapes.js';
 import { largePicture, moveViews, nextName, readViews } from './views.js';
 import {
   MATS,
@@ -622,6 +623,7 @@ const ui = {
   crown: 'CM',
   px: 0.2,
   step: 15,
+  shape: { w: 144, d: 120 },
   win: { w: 36, h: 42, z: 38 },
   door: { w: 32, h: 80 },
   top: { w: 48, d: 25.5 },
@@ -1767,8 +1769,8 @@ function wallsSVG(print, F) {
   const R = P.room,
     T = G.WALL;
   let s = print ? '' : gridSVG();
-  /* the old room steps back while a new one is drawn */
-  if (ui.tool?.k === 'room') s += '<g opacity=".3">';
+  /* the old room steps back while a new one takes its place */
+  if (ui.tool?.cur?.room && !print) s += '<g opacity=".3">';
   if (!R.pts)
     s += `<path d="M${-T} ${-T}H${R.w + T}V${R.d + T}H${-T}ZM0 0V${R.d}H${R.w}V0Z" fill="var(--wall)" fill-rule="evenodd"/>${print ? `<rect width="${R.w}" height="${R.d}" fill="var(--paper)"/>` : ''}`;
   else {
@@ -1805,7 +1807,7 @@ function wallsSVG(print, F) {
       const [x, y] = G.at(f, Math.min(9, f.len / 2), -f.t / 2);
       s += `<text x="${x}" y="${y + 1.3}" text-anchor="middle" style="font-size:3.8px;font-weight:700;fill:var(--paper)">${wallName(f, F).replace(/^Wall |,.*/g, '')}</text>`;
     }
-  if (ui.tool?.k === 'room') return s + '</g>';
+  if (ui.tool?.cur?.room && !print) return s + '</g>';
   if (ui.tab === 'room' && !print)
     for (const f of F) {
       if (f.key.endsWith(':b')) continue;
@@ -1840,10 +1842,10 @@ function overSVG() {
   else if (T) s += edges(T.i, T.x0, T.x1, T.y0, T.y1, 'tz', T.wall ? 'lrf' : 'lrbf');
   const t = ui.tool;
   if (!t) return s;
+  if (SH.isShape(t.k)) return s + shapeSVG(t);
   const pts = [...t.pts, ...(t.cur ? [t.cur] : [])];
-  if (t.k === 'room' || t.k === 'wall') {
-    if (pts.length > 1)
-      s += `<path class="dr" d="M${poly(pts)}" stroke-width="${t.k === 'room' ? 2 * p + 1.5 : G.WALL}"/>`;
+  if (t.k === 'wall') {
+    if (pts.length > 1) s += `<path class="dr" d="M${poly(pts)}" stroke-width="${G.WALL}"/>`;
     for (let j = 1; j < pts.length; j++) {
       const a = pts[j - 1],
         b = pts[j],
@@ -1852,12 +1854,21 @@ function overSVG() {
       s += label((a.x + b.x) / 2, (a.y + b.y) / 2, fmt(l), j === pts.length - 1);
     }
     t.pts.forEach((q, j) => {
-      s += `<circle class="vx ${t.k === 'room' && !j && t.pts.length > 2 ? 'end' : ''}" cx="${q.x}" cy="${q.y}" r="${j ? r * 0.7 : r * 1.2}" style="pointer-events:none"/>`;
+      s += `<circle class="vx" cx="${q.x}" cy="${q.y}" r="${j ? r * 0.7 : r * 1.2}" style="pointer-events:none"/>`;
     });
   } else if (pts.length > 1) s += noteSVG(draft(t), true);
   if (t.cur?.snap) s += `<circle class="jn" cx="${t.cur.x}" cy="${t.cur.y}" r="${r * 1.7}"/>`;
   if (t.cur) s += `<circle class="cu" cx="${t.cur.x}" cy="${t.cur.y}" r="${3 * p}"/>`;
   return s;
+}
+/* An L, U or box before it is placed: its floor, the walls it will get and its sizes */
+function shapeSVG(t) {
+  const b = t.cur;
+  if (!b) return '';
+  const W = b.walls.map((w, j) => ({ id: j, t: G.WALL, ...w })),
+    m = G.WALL + 14 * ui.px,
+    ink = `stroke-width="${1.5 * ui.px}"`;
+  return `<g class="sh"><rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.d}" ${ink} stroke-dasharray="${6 * ui.px} ${4 * ui.px}"/>${W.map((w) => `<path d="M${poly(G.wallQuad(w, W))}Z"/>`).join('')}</g>${label(b.x + b.w / 2, b.y - m, fmt(b.w), true)}${label(b.x - G.WALL - 26 * ui.px, b.y + b.d / 2, fmt(b.d), true)}`;
 }
 /* Outline of a selected countertop with its size. Every side can be dragged. */
 function edges(i, x0, x1, y0, y1, k, sides) {
@@ -2009,6 +2020,8 @@ function planSVG(print) {
   }
   const up = ui.layer === 'upper' && !print;
   for (const f of F) {
+    /* only the sizes of the shape that takes the place of this room */
+    if (ui.tool?.cur?.room && !print) break;
     const r = runs(f, up),
       t = f.t,
       shown = sel(),
@@ -2244,9 +2257,10 @@ const IC = {
   quote: 'M5 2.5h7l3 3v12H5zM8 9h4M8 12h4M8 15h2',
   list: 'M3 4h2v2H3zM3 9h2v2H3zM3 14h2v2H3zM8 5h9M8 10h9M8 15h9',
   sheet: 'M3 3h14v14H3zM3 8h14M3 12.5h14M8 3v14',
-  room: 'M3 3h14v8h-6v6H3z',
-  wall: 'M2.5 15L9 6l3 4 5.5-6',
-  rect: 'M3 4.5h14v11H3z',
+  wall: 'M2 8h16v4H2z',
+  wallL: 'M3 3h14v4H7v10H3z',
+  wallU: 'M3 3h14v14h-4V7H7v10H3z',
+  wallBox: 'M3 3h14v14H3zM7 7h6v6H7z',
   window: 'M3 3h14v14H3zM10 3v14M3 10h14',
   door: 'M5 17V3h10v14M2 17h16M12.3 10v1',
   opening: 'M4 17V4h12v13M1.5 17H4M16 17h2.5',
@@ -2334,20 +2348,18 @@ function ribbonHTML() {
     room: () =>
       grp(
         'Walls',
-        tb('tool', 'Draw room', 'room', {
-          v: 'room',
-          on: k === 'room',
-          tip: 'Click each corner of the room',
+        tb('tool', 'Straight wall', 'wall', {
+          v: 'wall',
+          on: k === 'wall',
+          tip: 'A wall inside the room, or outside it with its own floor',
         }) +
-          tb('tool', 'Draw wall', 'wall', {
-            v: 'wall',
-            on: k === 'wall',
-            tip: 'A wall inside the room, or outside it with its own floor',
-          }) +
-          tb('rectroom', 'Rectangle', 'rect', {
-            dis: !P.room.pts,
-            tip: 'Back to a plain rectangular room',
-          }) +
+          [
+            ['l', 'L shape', 'wallL', 'Two walls that meet in a corner'],
+            ['u', 'U shape', 'wallU', 'Three walls, open on one side'],
+            ['box', 'Box', 'wallBox', 'A closed room with four walls'],
+          ]
+            .map(([v, text, icon, tip]) => tb('tool', text, icon, { v, on: k === v, tip }))
+            .join('') +
           usel(
             'Angles',
             'data-ui="step" data-k="num"',
@@ -2659,12 +2671,9 @@ function drawPlan() {
   const T = ui.tool;
   $('#hint').textContent = T
     ? {
-        room:
-          T.pts.length > 2
-            ? 'Click the first corner to close the room. Or press Finish to leave the last side open.'
-            : T.pts.length > 1
-              ? 'Click the next corner, or press Finish: a room can have only one or two walls.'
-              : 'Click each corner of the room. Type a number for an exact length. Shift: any angle.',
+        l: 'Click to place it at this size, or press and drag from corner to corner. R: turn. Esc to cancel.',
+        u: 'Click to place it at this size, or press and drag from corner to corner. R: turn. Esc to cancel.',
+        box: 'Click to place it at this size, or press and drag from corner to corner. Esc to cancel.',
         wall: 'Click where the wall starts and ends. Start or end on another wall to connect them. Enter finishes. Shift: any angle.',
         note: 'Click where the text goes.',
         arrow: 'Click what the arrow points at, then where the text goes.',
@@ -2703,7 +2712,12 @@ function renderDraw() {
   if (!d) return;
   d.style.display = t ? '' : 'none';
   if (!t) return;
-  const w = t.k === 'room' || t.k === 'wall';
+  if (SH.isShape(t.k)) {
+    d.innerHTML = `<label class="ui"><span>Width</span><input id="dw" data-shape="w" autocomplete="off"></label><label class="ui"><span>Depth</span><input id="dd" data-shape="d" autocomplete="off"></label>${t.k === 'box' ? '' : '<button data-act="toolturn">Turn (R)</button>'}<button data-act="toolstop">Cancel</button>`;
+    liveDraw();
+    return;
+  }
+  const w = t.k === 'wall';
   d.innerHTML = `${w && t.pts.length ? `<label class="ui"><span>Length</span><input id="dl" autocomplete="off"></label>${t.pts.length > 1 ? '<label class="ui"><span>Corner angle</span><input id="da" autocomplete="off"></label>' : ''}<button data-act="tooladd">Add wall</button>` : ''}${t.pts.length ? '<button data-act="toolback">Undo corner</button>' : ''}${w && t.pts.length > 1 ? '<button class="pri" data-act="toolend">Finish</button>' : ''}<button data-act="toolstop">Cancel</button>`;
   liveDraw();
 }
@@ -2714,6 +2728,10 @@ function liveDraw() {
       const e = $(id);
       if (e && document.activeElement !== e) e.value = v;
     };
+  if (t && SH.isShape(t.k)) {
+    put('#dw', fmt((t.cur || ui.shape).w));
+    put('#dd', fmt((t.cur || ui.shape).d));
+  }
   if (!a || !t.cur) return;
   put('#dl', fmt(Math.hypot(t.cur.x - a.x, t.cur.y - a.y)));
   const z = t.pts.at(-2);
@@ -2765,7 +2783,7 @@ function renderProps() {
   } else if (!h) {
     const R = P.room;
     h = `${bad.size ? `<div class="warn">${L(`${bad.size} parça çakışıyor ya da odaya sığmıyor. Planda kırmızı görünüyorlar.`, `${bad.size} items overlap or do not fit. They are red on the plan.`)}</div>` : ''}${warnProps()}
-  <section><h3>${L('Oda', 'Room')}</h3><div class="f">${R.pts ? `<span>Walls</span><div>${solid().filter((f) => !f.wall).length}</div>` : len(L('Genişlik', 'Width'), 'room.w', R.w) + len(L('Derinlik', 'Depth'), 'room.d', R.d)}${len(L('Tavan', 'Ceiling'), 'room.h', R.h)}<span>Cabinet top</span><select data-set="room.top" data-k="num" aria-label="Cabinet top line">${[84, 90, 96].map((v) => opt(v, v + '"', R.top)).join('')}</select></div><p class="mut" style="font-size:12.5px;margin:8px 0 0">${L(`12'6" ya da 34 1/2 gibi yazabilirsin.`, `You can type 12'6" or 34 1/2.`)}</p></section>
+  <section><h3>${L('Oda', 'Room')}</h3><div class="f">${R.pts ? `<span>Walls</span><div>${solid().filter((f) => !f.wall).length}</div>` : len(L('Genişlik', 'Width'), 'room.w', R.w) + len(L('Derinlik', 'Depth'), 'room.d', R.d)}${len(L('Tavan', 'Ceiling'), 'room.h', R.h)}<span>Cabinet top</span><select data-set="room.top" data-k="num" aria-label="Cabinet top line">${[84, 90, 96].map((v) => opt(v, v + '"', R.top)).join('')}</select></div><p class="mut" style="font-size:12.5px;margin:8px 0 0">${L(`12'6" ya da 34 1/2 gibi yazabilirsin.`, `You can type 12'6" or 34 1/2.`)}</p>${R.pts && ui.tab === 'room' ? '<div class="row" style="margin-top:12px"><button data-act="rectroom" title="Four square walls around the room">Back to a rectangle</button></div>' : ''}</section>
   <section><h3>${L('Görünüm', 'Finishes')}</h3><div style="display:grid;gap:11px">${Object.entries(
     STYLE,
   )
@@ -3581,9 +3599,108 @@ function startTool(k) {
   ui.placing = ui.ghost = ui.sel = ui.wsel = ui.nsel = null;
   ui.tool = ui.tool?.k === k ? null : { k, pts: [], cur: null };
   render();
+  if (!ui.tool || !SH.isShape(k)) return;
+  const v = (ui.vb ??= planBox());
+  showShape([v.x + v.w / 2, v.y + v.h / 2]);
+}
+/* ----- L, U and box ----- */
+/* The new walls become the room of the project while that is still the empty one it began with, or
+   when they go all around an empty room. Otherwise they are added, and nothing disappears. */
+function takesRoom(b) {
+  const R = P.room,
+    o = G.outline(R),
+    first = blank().room;
+  if (P.items.some((i) => G.inside(o, i.x, i.y) || G.edgeDist(o, i.x, i.y) < 12)) return false;
+  return (
+    (!R.pts &&
+      R.w === first.w &&
+      R.d === first.d &&
+      !P.items.length &&
+      !P.walls.length &&
+      !P.notes.length) ||
+    SH.covers(b, o)
+  );
+}
+/* The shape for the pointer at `at`: dragged there from the corner `from`, or in its typed size */
+function shapeAt(at, from) {
+  const t = ui.tool,
+    solidOn = SH.solidSides(t.k, t.turn),
+    fit = (F) => {
+      const o = { solid: solidOn, F, tol: 12 * ui.px };
+      return from ? SH.dragShape(from, at, o) : SH.moveShape(ui.shape, ...at, o);
+    };
+  let b = fit(solid());
+  const room = takesRoom(b);
+  if (room) b = fit([]);
+  t.at = at;
+  t.from = from;
+  return { ...b, room, walls: SH.shapeWalls(b, solidOn, room ? [] : solid()) };
+}
+function showShape(at = ui.tool.at, from = ui.tool.from) {
+  ui.tool.cur = shapeAt(at, from);
+  liveDraw();
+  drawPlan();
+}
+function placeShape() {
+  const t = ui.tool,
+    b = t.cur;
+  if (b.room) {
+    P.room.pts = SH.shapeRoom(b, SH.solidSides(t.k, t.turn));
+    ui.tool = null;
+    tidyRoom();
+    ui.vb = null;
+    commit();
+    return;
+  }
+  if (!b.walls.length) {
+    toast('There are walls here already. Place it somewhere else.');
+    showShape(t.at, null);
+    return;
+  }
+  const add = b.walls.map((w) => ({ id: uid(), ...w, t: G.WALL, h: null }));
+  P.walls.push(...add);
+  G.joinWalls(
+    P.walls,
+    add.map((w) => w.id),
+  );
+  ui.tool = null;
+  commit();
+}
+/* The pointer was released: a click places the shape, a drag has given it its size */
+function dropShape(d) {
+  if (!ui.tool?.cur) return;
+  const { w, d: depth } = ui.tool.cur;
+  if (d.mv && Math.min(w, depth) < SH.LEAST) {
+    showShape(ui.tool.at, null);
+    if (Math.max(w, depth) >= SH.LEAST) {
+      toast('Drag from one corner to the opposite corner.');
+      return;
+    }
+  }
+  placeShape();
+}
+/* A typed width or depth. The preview follows while typing. */
+function sizeShape(t, done) {
+  const v = parseLen(t.value),
+    k = t.dataset.shape;
+  if (!(v >= SH.LEAST && v <= 2400)) {
+    if (done) {
+      toast(`Enter a size from ${SH.LEAST}" to 200'.`);
+      t.value = fmt(ui.shape[k]);
+    }
+    return;
+  }
+  ui.shape[k] = v;
+  if (done) t.value = fmt(v);
+  /* a large shape needs a wider view */
+  const z = Math.max((ui.shape.w * 1.3) / ui.vb.w, (ui.shape.d * 1.3) / ui.vb.h),
+    { x, y, w, h } = ui.vb;
+  if (z > 1) ui.vb = { x: x - (w * (z - 1)) / 2, y: y - (h * (z - 1)) / 2, w: w * z, h: h * z };
+  showShape(z > 1 ? [x + w / 2, y + h / 2] : ui.tool.at, null);
 }
 /* Where a click would land, with snapping */
 function toolPoint(e) {
+  if (SH.isShape(ui.tool.k)) return shapeAt(pt(e));
   const [x, y] = pt(e),
     t = ui.tool,
     a = t.pts.at(-1),
@@ -3598,7 +3715,7 @@ function toolPoint(e) {
       { x: w.bx, y: w.by },
     ]),
     corners = [...ends, ...G.outline(P.room)];
-  if (t.k !== 'room' && t.k !== 'wall') {
+  if (t.k !== 'wall') {
     if (t.k === 'dim' && t.pts.length === 2) return { x, y };
     const c =
       t.k === 'note'
@@ -3615,7 +3732,6 @@ function toolPoint(e) {
     return c ? { x: c.x, y: c.y } : { x: Math.round(x * 2) / 2, y: Math.round(y * 2) / 2 };
   }
   if (!a) {
-    if (t.k === 'room') return { x: Math.round(x), y: Math.round(y) };
     const c = close(corners);
     if (c) return { x: c.x, y: c.y, snap: true };
     for (const f of solid()) {
@@ -3628,19 +3744,15 @@ function toolPoint(e) {
     }
     return { x: Math.round(x), y: Math.round(y) };
   }
-  if (t.k === 'room' && t.pts.length > 2 && Math.hypot(t.pts[0].x - x, t.pts[0].y - y) < tol * 1.5)
-    return { ...t.pts[0], end: true };
-  if (t.k === 'wall') {
-    /* the corner of another wall: the two become connected */
-    const c = close([...corners, ...t.pts.slice(0, -1)]);
-    if (c && Math.hypot(c.x - a.x, c.y - a.y) > 1) return { x: c.x, y: c.y, snap: true };
-  }
+  /* the corner of another wall: the two become connected */
+  const c = close([...corners, ...t.pts.slice(0, -1)]);
+  if (c && Math.hypot(c.x - a.x, c.y - a.y) > 1) return { x: c.x, y: c.y, snap: true };
   const z = t.pts.at(-2);
   return G.aim(a, x, y, {
     step: e.shiftKey ? 0 : ui.step,
     dir: z ? G.degrees(a.x - z.x, a.y - z.y) : null,
-    guides: t.k === 'room' ? t.pts.slice(0, 1) : [...ends, ...G.outline(P.room)],
-    F: t.k === 'wall' ? solid() : [],
+    guides: [...ends, ...G.outline(P.room)],
+    F: solid(),
     tol,
   });
 }
@@ -3648,8 +3760,7 @@ function toolClick(q) {
   const t = ui.tool,
     a = t.pts.at(-1),
     twice = a && Math.hypot(q.x - a.x, q.y - a.y) < 1;
-  if (t.k === 'room' || t.k === 'wall') {
-    if (q.end) return finishWalls(true);
+  if (t.k === 'wall') {
     if (twice) return t.pts.length > 1 ? finishWalls() : undefined;
     t.pts.push({ x: q.x, y: q.y });
   } else {
@@ -3673,65 +3784,26 @@ function toolClick(q) {
   renderDraw();
   drawPlan();
 }
-function finishWalls(closed) {
-  const t = ui.tool;
-  let p = t.pts;
-  if (t.k === 'wall') {
-    if (p.length < 2) return;
-    ui.tool = null;
-    if (goOn(p)) return;
-    const ids = [];
-    for (let j = 1; j < p.length; j++) {
-      ids.push(uid());
-      P.walls.push({
-        id: ids.at(-1),
-        ax: p[j - 1].x,
-        ay: p[j - 1].y,
-        bx: p[j].x,
-        by: p[j].y,
-        t: G.WALL,
-        h: null,
-      });
-    }
-    G.joinWalls(P.walls, ids);
-    commit();
-    return;
-  }
+function finishWalls() {
+  const p = ui.tool.pts;
   if (p.length < 2) return;
-  const a = p[0],
-    b = p.at(-1);
-  if (Math.hypot(a.x - b.x, a.y - b.y) < 1) {
-    p = p.slice(0, -1);
-    closed = true;
-  }
-  if (p.length < 3 && closed) return;
-  p = closed ? G.clockwise(p.map((q) => ({ ...q }))) : G.openRoom(p);
-  if (G.tangled(p)) {
-    toast(
-      'The walls cross each other or the room is too small. Undo the last corner and try again.',
-    );
-    return;
-  }
-  /* cabinets keep their room: one drawn somewhere else is added to it */
-  const has = (o) => P.items.some((i) => G.inside(o, i.x, i.y));
-  if (has(G.outline(P.room)) && !has(p)) {
-    for (const [a, b] of G.roomWalls(p))
-      P.walls.push({ id: uid(), ax: a.x, ay: a.y, bx: b.x, by: b.y, t: G.WALL, h: null });
-    ui.tool = null;
-    ui.vb = null;
-    commit();
-    toast('Room added. To replace a room, draw the new one around its cabinets.');
-    return;
-  }
-  /* wall 1 starts at the back left corner */
-  const k = p.reduce((m, q, j) => (q.x + q.y < p[m].x + p[m].y - 0.01 ? j : m), 0);
-  P.room.pts = [...p.slice(k), ...p.slice(0, k)];
   ui.tool = null;
-  tidyRoom();
-  ui.vb = null;
+  if (goOn(p)) return;
+  const ids = [];
+  for (let j = 1; j < p.length; j++) {
+    ids.push(uid());
+    P.walls.push({
+      id: ids.at(-1),
+      ax: p[j - 1].x,
+      ay: p[j - 1].y,
+      bx: p[j].x,
+      by: p[j].y,
+      t: G.WALL,
+      h: null,
+    });
+  }
+  G.joinWalls(P.walls, ids);
   commit();
-  if (P.items.length && conflicts().size)
-    toast('New room drawn. Items outside it are red. Undo brings the old room back.');
 }
 /* Walls drawn from an open end of the room go on from that wall and become part of the room */
 function goOn(p) {
@@ -3960,7 +4032,12 @@ const ACT = {
     drawPlan();
   },
   toolend() {
-    finishWalls();
+    if (SH.isShape(ui.tool.k)) placeShape();
+    else if (ui.tool.k === 'wall') finishWalls();
+  },
+  toolturn() {
+    ui.tool.turn = ((ui.tool.turn || 0) + 1) % 4;
+    showShape();
   },
   toolstop() {
     ui.tool = null;
@@ -4577,6 +4654,7 @@ document.addEventListener('input', (e) => {
     ui.q = e.target.value;
     renderLib();
   }
+  if (e.target.dataset.shape) sizeShape(e.target);
   if (e.target.id === 'impname') imp.name = e.target.value;
   if (e.target.id === 'imptext') {
     const t = e.target,
@@ -4600,6 +4678,10 @@ document.addEventListener('change', (e) => {
     if (d.k === 'price') return parsePrice(t.value);
     return t.value;
   };
+  if (d.shape) {
+    if (ui.tool) sizeShape(t, true);
+    return;
+  }
   if (d.rnd) {
     ui.rnd[d.rnd] = d.rnd === 'decor' ? t.checked : t.value;
     store.set('render', ui.rnd);
@@ -5034,6 +5116,12 @@ document.addEventListener('pointerdown', (e) => {
     place(e);
     return;
   }
+  if (e.button === 0 && ui.tool && SH.isShape(ui.tool.k)) {
+    const p = pt(e);
+    showShape(p, null);
+    drag = { draw: p, sx: e.clientX, sy: e.clientY };
+    return;
+  }
   if (e.button === 0 && ui.tool) {
     toolClick(toolPoint(e));
     return;
@@ -5248,7 +5336,11 @@ document.addEventListener('pointermove', (e) => {
     }
   }
   if (!drag) return;
-  if (drag.p) {
+  if (drag.draw) {
+    if (!ui.tool || (!drag.mv && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4)) return;
+    drag.mv = 1;
+    showShape(pt(e), drag.draw);
+  } else if (drag.p) {
     if (!drag.mv && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;
     drag.mv = 1;
     moveGrabbed(e);
@@ -5283,7 +5375,8 @@ document.addEventListener('pointerup', (e) => {
   const d = drag;
   drag = null;
   if (!d) return;
-  if (d.card && ui.placing && overPlan(e)) place(e);
+  if (d.draw) dropShape(d);
+  else if (d.card && ui.placing && overPlan(e)) place(e);
   else if (d.ids) {
     if (d.mv) showPick();
   } else if (d.from && !d.mv) {
@@ -5333,17 +5426,22 @@ document.addEventListener('keydown', (e) => {
   if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) {
     if (e.key === 'Enter' && ui.tool && /^d[la]$/.test(e.target.id)) ACT.tooladd();
     else if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.target.blur();
+    else if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey && e.target.dataset.shape) {
+      e.preventDefault();
+      ACT.toolturn();
+    }
     return;
   }
   if (ui.tool) {
     if (e.key === 'Enter') ACT.toolend();
     else if (e.key === 'Backspace') ACT.toolback();
+    else if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey && $('#dw')) ACT.toolturn();
     /* typing a number goes straight into the length box */ else if (
       /^\d$/.test(e.key) &&
-      $('#dl')
+      $('#dl,#dw')
     ) {
-      $('#dl').value = '';
-      $('#dl').focus();
+      $('#dl,#dw').value = '';
+      $('#dl,#dw').focus();
       return;
     } else return;
     e.preventDefault();

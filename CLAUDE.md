@@ -24,7 +24,8 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
 - `src/doorstyles.js`: prices per door style and which cabinets stand in one piece; pure and
   unit-tested. An item with its own style has `color`; without it, it follows `P.style.color`. Ask
   `doorOf(item)` in `core.js`, never `P.style.color`, for the style of a cabinet or molding.
-- `src/geometry.js`: walls at any angle and snapping, pure and unit-tested. `src/materials.js`: the
+- `src/geometry.js`: walls at any angle and snapping; `src/shapes.js`: the L, U and box of the Walls
+  group; both pure and unit-tested. `src/materials.js`: the
   user's countertops, tiles and floors made from photos (IndexedDB, shared by all projects).
 - Colours in `styles.css` and in drawings are CSS variables with a light and a dark value; print is
   always light.
