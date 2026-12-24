@@ -12,6 +12,9 @@ import { EDGES, edgeProfile } from './edges.js';
 import * as W from './wallmove.js';
 import * as WF from './waterfall.js';
 import * as O from './outside.js';
+import { panes } from './panes.js';
+import * as RS from './resize.js';
+import { returnBoards, returnSide } from './returnpanel.js';
 import { accessoryText, orderList } from './orderlist.js';
 import {
   dropUnused,
@@ -801,23 +804,28 @@ const worldQuads = (i) =>
 /* ----- Moldings: what they run along ----- */
 const cornerKind = (i) => (LTYPE[i.type] ? 'L' : DTYPE[i.type] ? 'D' : null);
 const edgesOf = (i) => M.frontEdges(i, cornerKind(i), legOf(i));
+/* The highest place of a cabinet that still gets the moldings on the floor */
+const RAISED = 6;
 /* Rows of cabinet fronts for one kind of molding: crown, rail (light rail), toe, base, round, or
    'up' for pieces that stand upright */
 function moldRuns(slot) {
   const E = [],
     top = slot === 'crown',
-    rail = slot === 'rail';
+    rail = slot === 'rail',
+    floor = !top && !rail && slot !== 'up';
   for (const i of P.items) {
     if (!isCab(i) || i.type === 'shelf' || THIN.has(i.type)) continue;
     const soft = TRIM.has(i.type),
       high = UPPER.has(i.type) || i.z >= 36,
-      z = top ? topOf(i) : i.z;
+      /* a wall cabinet just above the floor, such as the back of an island: the molding covers the gap */
+      raised = i.z > 0 && i.z <= RAISED,
+      z = top ? topOf(i) : floor ? 0 : i.z;
     if (
       top
         ? !(high || TALLT.has(i.type) || (soft && topOf(i) > 60))
         : rail
           ? !high || i.type === 'ctd'
-          : slot !== 'up' && (i.z > 0 || (!soft && !toeLen(i)))
+          : floor && !raised && (i.z > 0 || (!soft && !toeLen(i)))
     )
       continue;
     const foot = i.z === 0 && !soft ? 4.5 : 0,
@@ -862,7 +870,11 @@ function alongRun(code, r) {
   return M.alongRun(code, r, {
     ceiling: P.room.h,
     /* just below the top of the cabinets, or just above their bottom */
-    blocked: blockedAt(m.slot === 'crown' ? r.z - 3 : r.z + 1, 2),
+    blocked: blockedAt(
+      m.slot === 'crown' ? r.z - 3 : r.z + 1,
+      /* next to a cabinet above the floor others can be above the floor too */
+      m.slot === 'crown' || m.slot === 'rail' ? 2 : Math.max(2, ...r.edges.map((e) => e.low + 1)),
+    ),
   });
 }
 /* What stands around the cabinets, for upright pieces. taken: next to the front e, near its top or bottom */
@@ -2030,15 +2042,17 @@ function orderRows() {
     P.items.filter(isCab).map((i) => {
       const m = map.get(i.code.toUpperCase()),
         z = m || i,
-        side = hingeKind(i);
+        side = hingeKind(i),
+        ret = returnSide(i, P.items);
       return {
         n: num.get(i.id),
         code: i.code,
         name: nm(m?.name ? m : i),
         style: doorName(doorOf(i)),
         size: z.w && z.type !== 'accessory' ? [z.w, z.h, z.d] : null,
-        hinge:
-          side && (side === 'blind' ? 'Blind side ' : '') + (i.hinge === 'R' ? 'Right' : 'Left'),
+        hinge: ret
+          ? `Side panel ${ret === 'R' ? 'Right' : 'Left'}`
+          : side && (side === 'blind' ? 'Blind side ' : '') + (i.hinge === 'R' ? 'Right' : 'Left'),
         note: i.note || '',
         acc: i.acc || [],
       };
@@ -2494,6 +2508,7 @@ function overSVG() {
   if (m && (m === ui.ghost || !OPEN.has(m.type))) s += gapSVG(m, (x, y) => toWorld(m, x, y), p);
   if (gripped())
     s += gripSVG(i, (x, y) => toWorld(i, x, y), p, { rot: i.rot, ends: !M.MOLDS[i.code]?.up });
+  s += cutGrips(i, 'lrbf', (x, y) => toWorld(i, x, y), p, i?.rot);
   if (i?.type === 'top' && !ui.more.length)
     s += edges(i, -i.w / 2, i.w / 2, -i.d / 2, i.d / 2, 'rz', 'lrbf');
   if (T?.corner)
@@ -2641,6 +2656,28 @@ function gripSVG(i, at, p, { rot = 0, ends = true, up = false }) {
       s += text(x + (long > 230 ? 0 : out * (lies ? 44 : 14) * p), off, 'Drag here');
   return s;
 }
+/* Handles just outside the sides of a panel, filler or post, which is cut to size. at(x, y): from its own
+   measures to the drawing; on an elevation, y is its height */
+function cutGrips(i, keys, at, p, rot = 0) {
+  if (!i || !CUT.has(i.type) || ui.more.length || ui.tool || ui.placing) return '';
+  const off = 14 * p,
+    w = i.w / 2 + off,
+    v = (keys.includes('t') ? i.h : i.d) / 2 + off,
+    place = { l: [-w, 0], r: [w, 0], b: [0, -v], f: [0, v], t: [0, -v], z: [0, v] },
+    live = drag?.cz;
+  return RS.cutSides(i, priceMap().get(i.code.toUpperCase()), keys)
+    .map((k) => {
+      const [x, y] = at(...place[k]),
+        a = (((rot + (RS.SIZE[k] === 'w' ? 0 : 90)) % 180) + 180) % 180,
+        cur = a < 23 || a > 157 ? 'ew' : a > 67 && a < 113 ? 'ns' : a < 90 ? 'nwse' : 'nesw',
+        c = `data-cz="${k}" cx="${x}" cy="${y}"`;
+      return (
+        `<circle ${c} r="${12 * p}" style="fill:transparent;cursor:${cur}-resize"/><circle class="vx" ${c} r="${5.5 * p}" style="cursor:${cur}-resize"/>` +
+        (live === k ? label(x, y - 24 * p, fmt(i[RS.SIZE[k]]), true, p) : '')
+      );
+    })
+    .join('');
+}
 const label = (x, y, t, on, p = ui.px) => {
   const k = 12 * p,
     w = t.length * k * 0.62 + k * 0.7;
@@ -2727,6 +2764,11 @@ function planSVG(print) {
       else if (i.type === 'window') g += `<path class="in" d="M${-w} 0H${w}"/>`;
       else if (!['panel', 'backpanel', 'post', 'opening', 'top', 'fall'].includes(i.type))
         g += `<path class="fr" d="M${-w} ${d}H${w}"/>`;
+      const ret = returnSide(i, P.items);
+      if (ret) {
+        const [x0, y0, x1, y1] = returnBoards(i, ret).side;
+        g += `<path class="in" d="M${x0} ${y0}V${y1}M${x1} ${y0}V${y1}M${-w} ${y1}H${w}"/>`;
+      }
       if (i.type === 'sink' || i.type === 'farmsink' || i.type === 'vanitycombo') {
         const q = i.d <= 21 ? 9 : i.w / 2 - 4;
         g += `<rect class="in" x="${-q}" y="${-d + 4.5}" width="${2 * q}" height="${i.d - (i.type === 'farmsink' ? 4 : 9)}" rx="2"/>`;
@@ -2987,6 +3029,11 @@ function drawElev() {
       up: true,
     });
   }
+  if (m && sameRot(m.rot, f.rot) && touches(m, f)) {
+    const x = G.along(f, m.x, m.y),
+      y = f.h - m.z - m.h / 2;
+    h += cutGrips(m, 'lrtz', (a, b) => [x + a, y + b], 1 / s.getScreenCTM().a);
+  }
   s.innerHTML = h;
 }
 
@@ -3022,6 +3069,7 @@ export const K = {
   layerOf,
   counterPoly,
   barTops,
+  returnSide: (i) => returnSide(i, P.items),
   fallJoint,
   autoCrowns,
   splash,
@@ -3861,6 +3909,7 @@ function renderProps() {
   ${i.type === 'fall' ? len('Width', 'd', i.d, 'iset') + len('Height', 'h', i.h, 'iset') + len('Thickness', 'w', i.w, 'iset') : i.type === 'top' ? len('Length', 'w', i.w, 'iset') + len('Depth', 'd', i.d, 'iset') + len('Thickness', 'h', i.h, 'iset') : isCab(i) && !CUT.has(i.type) ? `<span>${L('Ölçü', 'Size')}</span><div>${fmt(i.w)} × ${fmt(i.h)} × ${fmt(i.d)}</div>` : len(L('Genişlik', 'Width'), 'w', i.w, 'iset') + len(L('Yükseklik', 'Height'), 'h', i.h, 'iset') + (OPEN.has(i.type) ? '' : len(L('Derinlik', 'Depth'), 'd', i.d, 'iset'))}
   ${gapRows(i)}${len(L('Yerden', 'From floor'), 'z', i.z, 'iset')}${OPEN.has(i.type) ? `<span>Top at</span><div>${fmt(topOf(i))}</div>` : !simple() || i.rot % 90 ? `<span>Turned</span><input data-iset="rot" data-k="deg" aria-label="Turned" value="${Math.round(i.rot * 10) / 10}°">` : ''}
   ${hingeKind(i) ? `<span>${hingeKind(i) === 'blind' ? L('Kör taraf', 'Blind side') : L('Menteşe', 'Hinge')}</span><select data-iset="hinge" aria-label="hinge">${opt('L', L('Sol', 'Left'), i.hinge)}${opt('R', L('Sağ', 'Right'), i.hinge)}</select>` : ''}
+  ${returnSide(i, P.items) ? `<span>Side panel</span><select data-iset="ret" aria-label="Side panel">${opt('L', 'Left', returnSide(i, P.items))}${opt('R', 'Right', returnSide(i, P.items))}</select>` : ''}
   ${i.type === 'door' ? `<span>Opens</span><select data-iset="swing" aria-label="Opens">${opt('', 'Into the room', i.swing || '')}${opt('out', 'Out of the room', i.swing || '')}${opt('slide', 'Slides', i.swing || '')}</select>${i.swing === 'slide' ? '' : `<span>Hinge side</span><select data-iset="hinge" aria-label="Hinge side">${opt('L', 'Left', i.hinge || 'L')}${opt('R', 'Right', i.hinge || 'L')}</select>`}` : ''}
   ${isCab(i) ? `<span>Door style</span>${doorSel(i, 'Same as kitchen')}` : ''}
   ${OPEN.has(i.type) || i.src === 'top' ? '' : `<span>${L('Özel fiyat $', 'Price override $')}</span><input data-iset="price" data-k="price" inputmode="decimal" placeholder="${isCab(i) ? L('katalogdan', 'from catalog') : '0'}" value="${i.price ?? ''}">`}
@@ -7046,7 +7095,7 @@ document.addEventListener('pointerdown', (e) => {
   if (!s) return;
   document.activeElement?.blur?.();
   if (s.dataset.k === 'elev') {
-    if (e.button === 0 && grabMold(e, pt(e))) return;
+    if (e.button === 0 && (grabMold(e, pt(e)) || grabCut(e, pt(e)))) return;
     ui.wsel = ui.nsel = null;
     ui.tsel = e.target.closest('[data-top]')?.dataset.top ?? null;
     const g = e.target.closest('[data-id]');
@@ -7109,6 +7158,42 @@ document.addEventListener('pointerdown', (e) => {
     if (e.button === 2 && g?.classList.contains('mold')) drag.mold = g.dataset.id;
   }
 });
+/* The side of a panel, filler or post under the pointer */
+function grabCut(e, p) {
+  const cz = e.target.closest('[data-cz]')?.dataset.cz,
+    i = cz && sel();
+  if (!i) return false;
+  const { wall, next } = gapsOf(i),
+    /* what it can be even with: the sides of everything next to it */
+    [a, b] = [G.cosd(i.rot), G.sind(i.rot)],
+    others = P.items.filter((q) => q.id !== i.id && !M.isMold(q) && !OPEN.has(q.type)),
+    beside = others.filter(
+      (q) => zHit(q, i) && Math.hypot(q.x - i.x, q.y - i.y) < (q.w + q.d + i.w + i.d) / 2 + 2,
+    ),
+    side = beside.flatMap(worldQuads).flatMap((q) =>
+      q.map(([x, y]) => {
+        const [u, v] = [(x - i.x) * a + (y - i.y) * b, (y - i.y) * a - (x - i.x) * b];
+        return { l: -u - i.w / 2, r: u - i.w / 2, b: -v - i.d / 2, f: v - i.d / 2 }[cz];
+      }),
+    ),
+    up = { t: (v) => v - topOf(i), z: (v) => i.z - v }[cz],
+    most = up ? up(cz === 't' ? P.room.h : 0) : (wall[cz] ?? Infinity),
+    at = up
+      ? others.flatMap((q) => [up(q.z), up(topOf(q))]).concat(up(P.room.top || 84))
+      : [...side, next[cz]?.gap ?? NaN, most];
+  drag = {
+    p,
+    sx: e.clientX,
+    sy: e.clientY,
+    cz,
+    i,
+    i0: { ...i },
+    even: at.filter(Number.isFinite),
+    most: Math.max(0, most),
+    elev: ui.view === 'elev',
+  };
+  return true;
+}
 /* The end of a molding under the pointer */
 function grabMold(e, p) {
   const mz = e.target.closest('[data-mz]')?.dataset.mz,
@@ -7180,7 +7265,7 @@ function moveMold({ mz, i, i0, full, stops, elev }, dx, dy) {
 }
 /* Handles, walls and notes on the plan */
 function grab(e, p) {
-  if (grabMold(e, p)) return true;
+  if (grabMold(e, p) || grabCut(e, p)) return true;
   const at = (k) => e.target.closest(`[data-${k}]`)?.dataset[k],
     vx = at('vx'),
     w = at('w'),
@@ -7244,6 +7329,11 @@ function moveGrabbed(e) {
   if (d.still) return;
   if (d.mz) {
     moveMold(d, dx, dy);
+    return;
+  }
+  if (d.cz) {
+    const by = RS.outward(d.i0, d.cz, dx, dy, d.elev);
+    Object.assign(d.i, RS.pulled(d.i0, d.cz, by, { at: d.even, most: d.most }));
     return;
   }
   if (d.tz) {
@@ -7641,6 +7731,13 @@ loadMaterials()
     render();
   })
   .catch(() => {});
+/* the page of a customer has no panels */
+if ($('.pane'))
+  panes($('#app'), {
+    get: () => store.get('panes', {}),
+    set: (v) => store.set('panes', v),
+    changed: () => (ui.view === 'elev' ? drawElev() : drawPlan()),
+  });
 window.addEventListener('kd3d', () => render());
 window.addEventListener('kdsel', () => renderProps());
 /* Shows the offline message when the 3D view could not be loaded */

@@ -24,6 +24,7 @@ function item(i, flip, isCorner, twoFronts) {
     n = sides({ ...i, x: flip(i.x), rot: turned((corner ? 90 : 0) - i.rot) });
   /* a cabinet or a door without a side is hinged on the left */
   if (i.hinge || i.src === 'cab' || i.type === 'door') n.hinge = i.hinge === 'R' ? 'L' : 'R';
+  if (i.ret) n.ret = i.ret === 'R' ? 'L' : 'R';
   if (i.ct && !corner) n.ct = swap(i.ct, 'l', 'r');
   if (i.cut) n.cut = sides(swap(i.cut, 'l', 'r'));
   /* an L-shaped corner cabinet has two fronts, which change places */

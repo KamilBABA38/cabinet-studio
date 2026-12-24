@@ -39,6 +39,11 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
 - `src/waterfall.js`: waterfall sides (an item of type `fall`), where one meets a countertop with a mitered
   corner (`joint`, never saved), and the bar top of a low wall (`cap` on a wall, `barTops()` in `core.js`:
   a derived countertop piece that is never an item); pure and unit-tested.
+- `src/returnpanel.js`: the two boards of the dishwasher return panel (DWR3, not a filler) and on which side
+  its panel is. `ret` is the side that the user chose; without it, away from the dishwasher. Pure and
+  unit-tested.
+- `src/resize.js`: dragging the sides of what is cut to size (`CUT`: fillers, panels, posts); pure and
+  unit-tested. `src/panes.js`: dragging the panels beside the drawing wider.
 - `src/gaps.js`: the gaps from an item to the walls and to what stands next to it, seen from its front;
   pure and unit-tested.
 - `src/doorstyles.js`: prices per door style and which cabinets stand in one piece; pure and

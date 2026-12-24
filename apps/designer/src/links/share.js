@@ -3,6 +3,7 @@
    prices, names, addresses, notes or cabinet codes. Pure and unit-tested. */
 import { isMold, renew } from '../moldings.js';
 import { isPicture } from '../materials.js';
+import { returnSide } from '../returnpanel.js';
 
 export const FORMAT = 1;
 const ITEM =
@@ -26,9 +27,12 @@ export function shareable(P, mats, boxes = () => []) {
       room: pick(P.room, ROOM),
       walls: (P.walls || []).map((w) => pick(w, WALL)),
       items: P.items.map((i) => {
-        const b = boxes(i);
+        const b = boxes(i),
+          ret = returnSide(i, P.items);
         return {
           ...pick(i, ITEM),
+          /* the side of a dishwasher panel, which is known by its code at home */
+          ...(ret && { ret }),
           /* moldings are drawn by their code; of a cabinet only the ending M changes the drawing */
           code: isMold(i) ? i.code : /M$/.test(i.code) ? 'M' : '',
           ...(b.length && {

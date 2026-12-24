@@ -1818,6 +1818,90 @@ test('a right-click on a molding lets its ends be dragged', async ({ page }) => 
   expect((await middle())[0]).toBeCloseTo(x + 60, 0);
 });
 
+test('a dishwasher return panel has its side away from the dishwasher, or where the user wants it', async ({
+  page,
+}) => {
+  await newProject(page);
+  await page.getByRole('tab', { name: 'Items' }).click();
+  await placeAt(page, 'DW24', 60, 12);
+  await placeAt(page, 'DWR3', 73.5, 12);
+  const side = page.locator('#props').getByLabel('Side panel');
+  await expect(side).toHaveValue('R');
+  await side.selectOption('Left');
+  await expect(side).toHaveValue('L');
+  const last = (await saved(page))?.items.at(-1);
+  expect(last).toMatchObject({ code: 'DWR3', ret: 'L' });
+  await page.keyboard.press('Control+z');
+  await expect(side).toHaveValue('R');
+  // A real filler is one board and has no side.
+  await placeAt(page, 'WF342', 90, 12);
+  await expect(side).toHaveCount(0);
+});
+
+test('a wall cabinet just above the floor gets the moldings on the floor', async ({ page }) => {
+  await newProject(page);
+  await placeAt(page, 'W3030', 60, 60);
+  const props = page.locator('#props'),
+    box = props.locator('section').filter({ has: page.getByRole('heading', { name: 'Moldings' }) });
+  await expect(box.getByLabel('Furniture base')).toHaveCount(0);
+  await props.getByLabel('From floor').fill('4 1/2');
+  await props.getByLabel('From floor').press('Enter');
+  await box.getByLabel('Furniture base').check();
+  await expect(page.locator('#svg .mold')).toHaveCount(1);
+  const last = (await saved(page))?.items.at(-1);
+  expect(last).toMatchObject({ code: 'FBM8', z: 0, w: 30, rl: 12, rr: 12 });
+});
+
+test('panels and fillers are resized by dragging their sides, on the plan and in Elevations', async ({
+  page,
+}) => {
+  await newProject(page);
+  await placeAt(page, 'RRP9624', 60, 12);
+  const side = (k: string) => page.locator(`#svg .vx[data-cz="${k}"]`),
+    panel = async () =>
+      (await saved(page))?.items.at(-1) as unknown as Record<'w' | 'h' | 'd' | 'y' | 'z', number>;
+  // Nobody cuts the thickness of a board.
+  await expect(side('f')).toHaveCount(1);
+  await expect(side('l')).toHaveCount(0);
+  const before = await panel();
+  await dragBy(page, side('f'), 0, 30);
+  const deep = await panel();
+  expect(deep.d).toBeGreaterThan(24);
+  expect((deep.d * 4) % 1).toBe(0);
+  expect(deep.y - deep.d / 2).toBeCloseTo(before.y - before.d / 2);
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await panel()).d).toBe(24);
+
+  await openView(page, 'Elevations');
+  await dragBy(page, side('t'), 0, 40);
+  const low = await panel();
+  expect(low.h).toBeLessThan(96);
+  expect(low.z).toBe(0);
+
+  // A filler is as wide as the user drags it.
+  await openView(page, 'Plan');
+  await placeAt(page, 'WF342', 100, 12);
+  await expect(side('f')).toHaveCount(0);
+  await dragBy(page, side('r'), 12, 0);
+  expect((await panel()).w).toBeGreaterThan(3);
+});
+
+test('the panels beside the drawing get wider by dragging and stay so', async ({ page }) => {
+  await newProject(page);
+  const width = (id: string) =>
+      page.locator(id).evaluate((a) => Math.round(a.getBoundingClientRect().width)),
+    line = page.getByRole('separator', { name: 'Width of the right panel' });
+  await dragBy(page, line, -100, 0);
+  await expect.poll(() => width('#props')).toBe(376);
+  await dragBy(page, page.getByRole('separator', { name: 'Width of the left panel' }), 60, 0);
+  await expect.poll(() => width('#lib')).toBe(324);
+  await page.reload();
+  await expect.poll(() => width('#props')).toBe(376);
+  await line.dblclick();
+  await expect.poll(() => width('#props')).toBe(276);
+  await expect.poll(() => width('#lib')).toBe(324);
+});
+
 test('an upright molding gets another length in Elevations', async ({ page }) => {
   await page.getByRole('tab', { name: 'Items' }).click();
   await placeAt(page, 'SM8', 119, 14);

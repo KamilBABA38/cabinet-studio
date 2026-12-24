@@ -17,6 +17,7 @@ const APPLIANCES = [
 ];
 const CEILING = 96,
   UPPER_Z = 54,
+  BASE_H = 34.5,
   WINDOW_H = 42,
   MOST_WALL = 7.5; // inches: anything thicker is not a wall
 const r2 = (v) => Math.round(v * 100) / 100,
@@ -101,9 +102,13 @@ function entry(t, { find, items = [] }) {
   const m = t.match(/^(.{2,}?)[- ]?([LR])$/i),
     [d, own] = m ? find(m[1]) : [];
   if (d) return { c: d, style: own, hand: m[2].toUpperCase(), label: t };
-  /* Fillers have a code for each use in some catalogs. They are all cut on site. */
+  /* Fillers have a code for each use in some catalogs. They are all cut on site from a board. */
   const w = t.match(/^(?:BF|VF|UF|TF|WF|F)(\d)(?:\d\d)?$/i)?.[1],
-    f = w && items.filter((i) => i.type === 'filler' && i.w === +w).sort((p, q) => p.h - q.h)[0];
+    f =
+      w &&
+      items
+        .filter((i) => i.type === 'filler' && i.d < 1 && i.w === +w)
+        .sort((p, q) => p.h - q.h)[0];
   return f ? { c: f, style: null, hand: null, label: t, swap: true } : null;
 }
 /* Codes that stand close together come as one text: "B21-RBF335", "VF335 VSD3621DD". A code that the
@@ -368,6 +373,10 @@ export function planFromLines({ shapes, texts }, kit) {
 }
 
 /* ----- The kitchen ----- */
+/* A filler is a long board: next to a base cabinet it is cut to its height, next to a wall cabinet it
+   hangs with it */
+const cutHeight = (c, d) =>
+  c.type !== 'filler' || c.d > 1 || c.h > 90 ? {} : d > 15 ? { h: BASE_H, z: 0 } : { z: UPPER_Z };
 /* Like buildPlan() of planbuild.js, with the drawn walls in `drawn`.
    r: { lines: from planFromLines(), items: its items, openings: its windows, ceiling, ok } */
 export function buildLines(r, kit) {
@@ -413,7 +422,7 @@ export function buildLines(r, kit) {
           rot: i.rot,
           style: own.style,
           over: {
-            ...(i.w && own.c.type === i.kind ? { w: i.w, d: i.d } : {}),
+            ...(i.w && own.c.type === i.kind ? { w: i.w, d: i.d, ...cutHeight(own.c, i.d) } : {}),
             ...((own.hand ?? i.hinge) ? { hinge: own.hand ?? i.hinge } : {}),
           },
         },

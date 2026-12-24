@@ -110,8 +110,8 @@ describe('codes in a text', () => {
   it('finds the hinges and codes that stand close together', () => {
     expect(list('B24')).toEqual(['B24']);
     expect(list('B21-L')).toEqual(['B21 L']);
-    expect(list('B21-RBF335')).toEqual(['B21 R', 'DWR3']);
-    expect(list('VF335 VSD3621DD')).toEqual(['DWR3', 'VSD3621DD']);
+    expect(list('B21-RBF335')).toEqual(['B21 R', 'WF342']);
+    expect(list('VF335 VSD3621DD')).toEqual(['WF342', 'VSD3621DD']);
   });
   it('gives back an unknown code, and takes sizes and words for what they are', () => {
     expect(list('XX99')).toEqual(['?']);
@@ -134,7 +134,7 @@ describe('a plan that is made of lines', () => {
     expect(at('B18')).toEqual([108, 47.25, 90]);
     expect(at('DW24')).toEqual([72, 14.25, 0]);
     expect(item(b, 'B18').over.hinge).toBe('L');
-    expect(item(b, 'DWR3').over).toMatchObject({ w: 2.5, d: 24 });
+    expect(item(b, 'WF342').over).toMatchObject({ w: 2.5, d: 24, h: 34.5, z: 0 });
     expect(b.items).toHaveLength(8);
   });
   it('makes drawn walls that meet, and the window in its wall', () => {
@@ -154,7 +154,7 @@ describe('a plan that is made of lines', () => {
   it('says what is not on the page, not in the catalog or not found', () => {
     const t = says(build(page()));
     expect(t).toContain('"XX99" is written');
-    expect(t).toContain('BF335 is not in the catalog. DWR3 is used, cut to 2.5".');
+    expect(t).toContain('BF335 is not in the catalog. WF342 is used, cut to 2.5".');
     expect(t).toContain('Is this a window or a door?');
     expect(t).toContain('The height is not on this page. 96" is used.');
     expect(t).toContain('DISHWASHER');

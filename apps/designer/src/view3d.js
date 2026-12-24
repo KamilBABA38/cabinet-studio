@@ -5,6 +5,7 @@ import * as GEO from './geometry.js';
 import { loadImage, pattern, repeat } from './materials.js';
 import * as OUT from './outside.js';
 import * as MOL from './moldings.js';
+import { returnBoards } from './returnpanel.js';
 import { edgeProfile, edgeStrips } from './edges.js';
 import { BOARD, pins, reach, side } from './dovetail.js';
 import { fbm, noise } from './noise.js';
@@ -1543,6 +1544,12 @@ function THREEv() {
           C,
           i.open,
         );
+      return g;
+    }
+    const hand = K.returnSide(i);
+    if (hand) {
+      for (const [x0, z0, x1, z1] of Object.values(returnBoards(i, hand, F)))
+        bx(g, m, x1 - x0, h, z1 - z0, (x0 + x1) / 2, h / 2, (z0 + z1) / 2);
       return g;
     }
     if (t === 'panel' || (t === 'filler' && w <= 6.1)) {

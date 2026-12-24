@@ -171,7 +171,8 @@ input[type='checkbox'] {
 }
 #app {
   display: grid;
-  grid-template: auto auto 1fr/264px minmax(0, 1fr) 276px;
+  position: relative;
+  grid-template: auto auto 1fr / var(--lib, 264px) minmax(0, 1fr) var(--props, 276px);
   height: 100vh;
 }
 header {
@@ -351,6 +352,31 @@ aside {
   background: var(--panel);
   overflow: auto;
   min-height: 0;
+}
+/* the lines that make the panels wider (panes.js) */
+.pane {
+  position: absolute;
+  z-index: 5;
+  grid-row: 3 / 4;
+  top: 0;
+  bottom: 0;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.pane[data-pane='lib'] {
+  grid-column: 1 / 2;
+  right: -5px;
+}
+.pane[data-pane='props'] {
+  grid-column: 3;
+  left: -5px;
+}
+.pane:hover,
+.pane:active,
+.pane:focus-visible {
+  background: var(--blue);
+  opacity: 0.45;
 }
 #lib {
   border-right: 1px solid var(--line);
@@ -1231,7 +1257,7 @@ progress {
 }
 @media (max-width: 1000px) {
   #app {
-    grid-template-columns: 196px minmax(0, 1fr) 216px;
+    grid-template-columns: var(--lib, 196px) minmax(0, 1fr) var(--props, 216px);
   }
   .ph {
     grid-template-columns: 1fr;
