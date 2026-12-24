@@ -18,7 +18,8 @@ struct Frame {
   back: vec4f,        // tint of the sky, 1 = this plain colour instead of the sky
   sky: vec4f,         // turn, strength, brightest value, 1 = the camera is inside the room
   lens: vec4f,        // half opening, distance of the sharp plane, how sharp textures are, number of lights
-  right: vec4f, up: vec4f, ahead: vec4f,
+  right: vec4f, up: vec4f,
+  ahead: vec4f,       // , how bright the camera sees the world outside
   size: vec2u,
   bounces: u32,
   spare: u32,
@@ -92,6 +93,12 @@ fn rnd() -> vec2f {
   let x = reverseBits(scramble(i, seed ^ 0x5bd1e995u));
   let y = reverseBits(scramble(reverseBits(sobol(i)), seed ^ 0x2c1b3c6du));
   return vec2f(unit(x), unit(y));
+}
+
+/* a direction of length 1, or b when a has no direction: an invalid ray would try the whole room */
+fn unitOr(a: vec3f, b: vec3f) -> vec3f {
+  let q = dot(a, a);
+  return select(b, a / sqrt(max(q, 1e-20)), q > 1e-12);
 }
 
 /* ----- What a ray hits ----- */
@@ -361,7 +368,7 @@ fn follow(px: vec2u) -> Pixel {
   for (var k = 0u; k < 24u; k++) {
     let found = trace(o, d, FAR, false);
     if (!found) {
-      var c = sky(d);
+      var c = sky(d) * select(1.0, F.ahead.w, pdf < 0.0 && depth == 0u);
       if (pdf >= 0.0 && inside) {
         for (var i = 0u; i < u32(F.lens.w); i++) {
           let l = lights[i];
@@ -417,7 +424,7 @@ fn follow(px: vec2u) -> Pixel {
     var s: Surf;
     s.p = p; s.g = geo;
     let place = i1.xy * (1.0 - uv.x - uv.y) + i1.zw * uv.x + i2.xy * uv.y;
-    var n = normalize(unpackDir(bitcast<u32>(i0.x)) * (1.0 - uv.x - uv.y) + unpackDir(bitcast<u32>(i0.y)) * uv.x + unpackDir(bitcast<u32>(i0.z)) * uv.y);
+    var n = unitOr(unpackDir(bitcast<u32>(i0.x)) * (1.0 - uv.x - uv.y) + unpackDir(bitcast<u32>(i0.y)) * uv.x + unpackDir(bitcast<u32>(i0.z)) * uv.y, geo);
     if (dot(n, geo) < 0.0) { n = -n; }
     s.color = m.color; s.metal = m.metal;
     var rough = m.rough;
@@ -432,15 +439,15 @@ fn follow(px: vec2u) -> Pixel {
     tu = normalize(tu);
     if (m.tex.y != 0u && m.bump > 0.0) {
       let x = tex(m.tex.y, place, i0.w, width).xyz * 2.0 - 1.0;
-      let tv = normalize((e2 * du.x - e1 * dv.x) * turn);
-      n = normalize(tu * (x.x * m.bump) + tv * (x.y * m.bump) + n * max(x.z, 0.05));
+      let tv = unitOr((e2 * du.x - e1 * dv.x) * turn, cross(n, tu));
+      n = unitOr(tu * (x.x * m.bump) + tv * (x.y * m.bump) + n * max(x.z, 0.05), n);
     }
     /* a normal that looks away from the viewer would turn black */
     let v = -d;
     let nv = dot(n, v);
-    if (nv < 0.02) { n = normalize(n + v * (0.02 - nv)); }
+    if (nv < 0.02) { n = unitOr(n + v * (0.02 - nv), geo); }
     s.n = n;
-    s.t = normalize(tu - n * dot(tu, n));
+    s.t = unitOr(tu - n * dot(tu, n), unitOr(cross(n, vec3f(0.31, 0.2, 0.93)), vec3f(1.0, 0.0, 0.0)));
     rough = max(rough, blur);
     let al = max(rough * rough, 0.0012);
     if ((m.flags & 4u) != 0u) { s.ax = al * 0.45; s.ay = min(al * 2.2, 1.0); } else { s.ax = al; s.ay = al; }
@@ -457,7 +464,8 @@ fn follow(px: vec2u) -> Pixel {
     let c = rnd(); let e = rnd();
     d = sampleDir(s, v, c, e);
     let f = reflectance(s, v, d);
-    if (f.w <= 1e-7 || dot(d, geo) * dot(d, n) <= 0.0) { break; }
+    let len = dot(d, d);
+    if (!(f.w > 1e-7 && f.w < 1e12 && len > 0.9 && len < 1.1 && dot(d, geo) * dot(d, n) > 0.0)) { break; }
     thr *= f.rgb / f.w;
     pdf = f.w;
     from_ = p; fromN = n; leaf = s.leaf;

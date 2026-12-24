@@ -4,6 +4,8 @@ import * as GEO from './geometry.js';
 import { loadImage, pattern, repeat } from './materials.js';
 import * as MOL from './moldings.js';
 import { cameraOf, pictureFov } from './views.js';
+import * as EXTRA from './photo/extras.js';
+import * as FIT from './photo/fittings.js';
 import { KEY, meter } from './photo/develop.js';
 import { disc, rect, sunlight } from './photo/lights.js';
 import { QUALITY } from './photo/plan.js';
@@ -541,6 +543,11 @@ function THREEv() {
     granite: () => M({ map: memo('granite', TX.granite), roughness: 0.1 }, [16, 16]),
     butcher: () => M({ map: memo('butcher', TX.butcher), roughness: 0.4 }, [24, 24]),
   };
+  function glowing(c, k) {
+    const m = new T.MeshStandardMaterial({ color: '#000', emissive: c, emissiveIntensity: k });
+    m.userData.photo = { light: -1 };
+    return m;
+  }
   function buildMats() {
     const st = K.P.style,
       k = JSON.stringify([st, K.matRev]);
@@ -651,6 +658,11 @@ function THREEv() {
       dark: M({ color: '#0b0c0e', roughness: 0.06 }, 0, 0.1),
       trim: M({ color: '#f3f2ee', roughness: 0.38 }, 0, 0.12),
       por: M({ color: '#f5f5f3', roughness: 0.05 }, 0, 0.3),
+      iron: M({ color: '#17181a', roughness: 0.52 }, 0, 0.07),
+      body: M({ color: '#4c4e51', roughness: 0.45, metalness: 0.5 }, 0, 0.1),
+      knob: M({ color: '#b9bbbd', metalness: 1, roughness: 0.32 }),
+      brass: M({ color: '#a8874e', metalness: 1, roughness: 0.4 }),
+      lamp: glowing('#fff1dc', 9),
       gls: M({ color: '#dfe9ec', roughness: 0.03, transparent: true, opacity: 0.12 }, 0, 0),
       ceil: new T.MeshStandardMaterial({
         color: '#ffffff',
@@ -667,7 +679,7 @@ function THREEv() {
     const rr = Math.min(m.userData.r ?? 0.05, Math.min(w, h, d) * 0.3),
       q =
         rr > 0.015
-          ? new RoundedBoxGeometry(w, h, d, 1, rr)
+          ? new RoundedBoxGeometry(w, h, d, fine ? 2 : 1, rr)
           : new T.BoxGeometry(w, h, d).toNonIndexed(),
       s = m.userData.s || [48, 48],
       a = rand(),
@@ -953,6 +965,13 @@ function THREEv() {
     g.add(e);
     return e;
   }
+  /* Appliances as a photo shows them */
+  const FINE = {
+    range: FIT.range,
+    dish: FIT.dishwasher,
+    fridge: FIT.fridge,
+    hood: FIT.hood,
+  };
   /* ----- Dolap ve cihazlar (yerel: arka -d/2, ön +d/2) ----- */
   function item(i) {
     const g = new T.Group(),
@@ -971,6 +990,10 @@ function THREEv() {
       g.add(f);
       return f;
     };
+    if (fine && FINE[t]) {
+      FINE[t](g, { bx, cyl, mats }, w, h, d);
+      return g;
+    }
     if (t === 'range') {
       bx(g, mats.steel, w - 0.2, h - 4, d - 1.5, 0, (h - 4) / 2 + 3, -0.75);
       bx(g, mats.dark, w - 1, 3, d - 5, 0, 1.5, -2);
@@ -1339,6 +1362,19 @@ function THREEv() {
   }
   /* Sink bowl and faucet, in a group whose +z points to the front */
   function bowl(g, a, z0, z1, y, D, mt, tap) {
+    if (fine) {
+      const kit = { bx, cyl, mats };
+      FIT.sink(g, kit, mt, -a, a, z0, z1, y, D, mt === mats.por ? 2.4 : 0.9);
+      FIT.faucet(
+        g,
+        kit,
+        K.P.style.handle === 'none' ? mats.steel : mats.hnd,
+        y + K.topThick(),
+        z0 - 2,
+        tap || 1,
+      );
+      return;
+    }
     const zc = (z0 + z1) / 2;
     bx(g, mt, 2 * a, 0.2, z1 - z0, 0, y - D, zc);
     for (const q of [-1, 1]) bx(g, mt, 0.2, D, z1 - z0, q * (a + 0.1), y - D / 2, zc);
@@ -1389,12 +1425,14 @@ function THREEv() {
         a = van ? 8.5 : Math.min(i.w - 6, 30) / 2,
         z0 = -d + (van ? 5 : 4.5),
         z1 = d - (van ? 4 : 3);
-      hole = [
-        [-a, z0],
-        [a, z0],
-        [a, z1],
-        [-a, z1],
-      ];
+      hole = fine
+        ? FIT.rounded(-a, a, z0, z1, van ? 2.4 : 0.9)
+        : [
+            [-a, z0],
+            [a, z0],
+            [a, z1],
+            [-a, z1],
+          ];
       bowl(g, a, z0, z1, y, van ? 5.5 : 9, van ? mats.por : mats.steel, van ? 0.55 : 1);
     }
     if (t === 'farmsink') {
@@ -1565,6 +1603,10 @@ function THREEv() {
       } else if (o.i.type === 'window') {
         bx(g, m, w + 2 * k + 1, 1.2, 1.8, o.u, o.y0 - 0.6, 0.9);
         if (!body) continue;
+        if (fine) {
+          FIT.sashes(g, { bx, mats }, o);
+          continue;
+        }
         const f = 1.6;
         bx(g, m, f, h, 2, o.a + f / 2, yc, -2.4);
         bx(g, m, f, h, 2, o.b - f / 2, yc, -2.4);
@@ -1774,6 +1816,27 @@ function THREEv() {
     }
     root = new T.Group();
     scene.add(root);
+    assemble();
+    const R = K.P.room,
+      B = bounds(),
+      S = Math.max(B.x1 - B.x0, B.y1 - B.y0),
+      [cx, cy] = [(B.x0 + B.x1) / 2, (B.y0 + B.y1) / 2],
+      q = facing();
+    sun.target.position.set(cx, 20, cy);
+    sun.position.set(
+      cx + (q[0] * 0.55 + q[1] * 0.35) * S * 1.2,
+      R.h + S * 1.05,
+      cy + (q[1] * 0.55 - q[0] * 0.35) * S * 1.2,
+    );
+    const c = sun.shadow.camera;
+    c.left = c.bottom = -S;
+    c.right = c.top = S;
+    c.near = 1;
+    c.far = S * 5;
+    c.updateProjectionMatrix();
+  }
+  /* Walls, floor, ceiling and everything in the plan, into `root` */
+  function assemble() {
     walls = [];
     seed = 9;
     const R = K.P.room;
@@ -1815,22 +1878,24 @@ function THREEv() {
       }
     }
     for (const i of K.P.items) if (i.type === 'top') counter(i);
-    const B = bounds(),
-      S = Math.max(B.x1 - B.x0, B.y1 - B.y0),
-      [cx, cy] = [(B.x0 + B.x1) / 2, (B.y0 + B.y1) / 2],
-      q = facing();
-    sun.target.position.set(cx, 20, cy);
-    sun.position.set(
-      cx + (q[0] * 0.55 + q[1] * 0.35) * S * 1.2,
-      R.h + S * 1.05,
-      cy + (q[1] * 0.55 - q[0] * 0.35) * S * 1.2,
-    );
-    const c = sun.shadow.camera;
-    c.left = c.bottom = -S;
-    c.right = c.top = S;
-    c.near = 1;
-    c.far = S * 5;
-    c.updateProjectionMatrix();
+  }
+  /* The same kitchen with the details that only a photo shows. The 3D view never uses it. */
+  let fine = false,
+    closeUp = { key: '' };
+  function detailed() {
+    if (closeUp.key === built) return closeUp;
+    closeUp.root?.traverse((o) => o.geometry?.dispose());
+    const plain = [root, walls, ceil];
+    root = new T.Group();
+    fine = true;
+    try {
+      assemble();
+      closeUp = { key: built, root, walls, ceil };
+    } finally {
+      fine = false;
+      [root, walls, ceil] = plain;
+    }
+    return closeUp;
   }
   /* stands with its back against a wall */
   const backed = (i) => F.some((f) => GEO.sameRot(f.rot, i.rot) && K.touches(i, f));
@@ -2057,26 +2122,40 @@ function THREEv() {
         at = (t, q = 0) => (I.long ? [I.cx + t, I.cy + q] : [I.cx + q, I.cy + t]);
       /* fruit bowl */
       const [bx0, by0] = at(L > 50 ? -L * 0.14 : 0),
-        bs = 2.3,
-        rim = 2.87 * bs;
-      jobs.push(put('wooden_bowl_02', bx0, I.top, by0, { s: bs }));
-      [
-        [2.6, 0.8, 0.5],
-        [-2.4, 1.2, 0.5],
-        [0.6, -2.6, 0.5],
-        [0, 0.3, 0.62],
-        [-1.6, -1.7, 0.98],
-        [1.7, -1.3, 1.02],
-        [0.2, 2.1, 1.04],
-        [0.1, 0, 1.42],
-      ].forEach(([a, b, h], k) =>
-        jobs.push(
-          put('lemon', bx0 + a, I.top + rim * h * 0.62 + 0.5, by0 + b, {
-            s: 0.95,
-            ry: k * 1.9,
-            rx: k * 0.7,
-          }),
-        ),
+        bs = 2.3;
+      jobs.push(
+        put('wooden_bowl_02', bx0, I.top, by0, { s: bs }).then(async (b) => {
+          if (!b || !(await get('lemon'))) return;
+          /* let the lemons fall into the bowl one after the other */
+          b.updateMatrixWorld(true);
+          const rc = new T.Raycaster(),
+            down = new T.Vector3(0, -1, 0),
+            floor = (x, z) => {
+              rc.set(new T.Vector3(x, I.top + 30, z), down);
+              return rc.intersectObject(b, true)[0]?.point.y ?? -Infinity;
+            },
+            lies = [];
+          for (const [k, [a, c]] of [
+            [1.5, 0.7],
+            [-1.6, 0.8],
+            [0.2, -1.7],
+            [0.1, 0.4],
+            [-1.1, -0.6],
+            [1.2, -0.9],
+          ].entries()) {
+            const y = EXTRA.drop(bx0 + a, by0 + c, 1.12, floor, lies);
+            if (y === null) continue;
+            lies.push([bx0 + a, y, by0 + c, 1.12]);
+            const o = await put('lemon', bx0 + a, 0, by0 + c, {
+              s: 0.95,
+              ry: k * 1.9,
+              rx: k * 0.7,
+            });
+            /* a model stands on its own lowest point: move its middle to the ball */
+            const q = new T.Box3().setFromObject(o).getCenter(new T.Vector3());
+            o.position.set(2 * (bx0 + a) - q.x, y - q.y, 2 * (by0 + c) - q.z);
+          }
+        }),
       );
       if (L > 50) {
         const [vx, vy] = at(L * 0.2, 1);
@@ -2138,6 +2217,7 @@ function THREEv() {
           1e9,
         ),
       used = new Set();
+    const tap = K.P.style.handle === 'none' ? mats.steel : mats.hnd;
     const spot = (f, w) => {
         const a = spots
           .filter((i) => !used.has(i) && i.w >= w && !K.isCorner(i))
@@ -2168,12 +2248,47 @@ function THREEv() {
           c.position.y = 4.85;
         }),
       );
-      if (A.w >= 18) {
+      if (A.w >= 15) {
+        const [p, q] = loc(A, -A.w / 2 + 3.4, -A.d / 2 + 8.5),
+          s = EXTRA.spoons();
+        s.position.set(p, y, q);
+        g.add(s);
+      }
+      if (A.w >= 24) {
         const [c, d] = loc(A, A.w / 2 - 4.5, -A.d / 2 + 6.5);
         jobs.push(put('ceramic_vase_01', c, y, d, { s: 0.55 }));
       }
     }
     const B = spot((i) => near(i, ['sink', 'farmsink']), 12);
+    /* soap next to the faucet, and what a bathroom needs */
+    for (const i of K.P.items) {
+      if (!['sink', 'farmsink', 'vanitycombo'].includes(i.type) || !backed(i)) continue;
+      const y = K.workTop(i),
+        van = i.d <= 21,
+        [a, b] = loc(i, van ? 5.5 : 6.5, -i.d / 2 + 2.7),
+        s = EXTRA.soap(tap);
+      s.position.set(a, y, b);
+      s.rotation.y = yaw(i) - 0.5;
+      if (van) s.scale.setScalar(0.85);
+      g.add(s);
+      const f = F.find((f) => GEO.sameRot(f.rot, i.rot) && K.touches(i, f)),
+        over = K.P.items.some(
+          (q) =>
+            q !== i &&
+            q.z + q.h > y + 10 &&
+            Math.hypot(q.x - i.x, q.y - i.y) < (q.w + i.w) / 2 &&
+            K.touches(q, f),
+        );
+      if (!van || over) continue;
+      const h = Math.min(36, f.h - y - 16),
+        w = Math.min(i.w + 2, 30);
+      if (h < 20) continue;
+      const m = EXTRA.mirror(w, h, tap),
+        [p, q] = loc(i, 0, -i.d / 2);
+      m.position.set(p, y + 9 + h / 2, q);
+      m.rotation.y = yaw(i);
+      g.add(m);
+    }
     if (B) {
       const y = K.workTop(B),
         [a, b] = loc(B, 0, -B.d / 2 + 7);
@@ -2289,7 +2404,7 @@ function THREEv() {
         }),
       );
     }
-    const sun = wins.length && !night ? sunlight(sunny(wins, dir, c), '#ffe3c0', 14) : null;
+    const sun = wins.length && !night ? sunlight(sunny(wins, dir, c), '#ffe6c8', 7) : null;
     const nx = Math.max(1, Math.round(R.w / 68)),
       ny = Math.max(1, Math.round(R.d / 68)),
       rim = new T.MeshStandardMaterial({ color: '#f6f6f4', roughness: 0.5 });
@@ -2368,7 +2483,7 @@ function THREEv() {
           w: r.u1 - r.u0 - 2,
           h: 1.1,
           color: '#ffd9ad',
-          power: night ? 34 : 20,
+          power: night ? 26 : 9,
         }),
       );
     }
@@ -2818,20 +2933,19 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
     if (gone()) return;
     performance.mark('photo:loaded');
     cb('light', 0);
-    const vis = [ceil, ...walls].map((w) => w.visible),
+    const D = detailed(),
       p = c.position;
-    ceil.visible = inside;
-    for (const w of walls)
+    D.ceil.visible = inside;
+    for (const w of D.walls)
       w.visible =
         inside ||
         w.userData.inner ||
         (p.x - w.userData.c[0]) * w.userData.n[0] + (p.z - w.userData.c[1]) * w.userData.n[1] >
           -0.5;
-    const roots = [root, light.g, ...(stage ? [stage] : [])],
-      seen = [ceil, ...walls].map((w) => +w.visible).join('');
+    const roots = [D.root, light.g, ...(stage ? [stage] : [])],
+      seen = [D.ceil, ...D.walls].map((w) => +w.visible).join('');
     for (const g of roots) g.updateMatrixWorld(true);
     const { meshes, mats: list, textures } = collect(roots, { describe });
-    [ceil, ...walls].forEach((w, i) => (w.visible = vis[i]));
     await t.ready;
     await t.setScene({ key: stages.key + seen + light.lights.length, meshes: () => meshes });
     const ids = await t.setTextures(textures);
@@ -2859,7 +2973,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
         up: [e[4], e[5], e[6]],
         ahead: [-e[8], -e[9], -e[10]],
         sun: light.sun?.dir ?? [0, 1, 0],
-        sunSize: 0.012,
+        sunSize: 0.022,
         sunLight: light.sun?.color ?? [0, 0, 0],
         inside,
         plain,
@@ -2871,6 +2985,7 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
         turn: (o.sky || 0) / (2 * Math.PI),
         sky: inside ? 3.2 : 1,
         skyMax: 12,
+        outside: night ? 1 : 0.3,
       },
       q,
       canvas,

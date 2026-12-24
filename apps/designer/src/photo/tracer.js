@@ -15,7 +15,7 @@ const U = globalThis.GPUBufferUsage ?? {},
   LIGHT = 80,
   MAT = 64;
 export const WEIGHTS =
-  'https://cdn.jsdelivr.net/gh/pissang/oidn-web@0.7.1/weights/rt_hdr_alb_nrm.tza';
+  'https://cdn.jsdelivr.net/gh/pissang/oidn-web@0.7.1/weights/rt_hdr_calb_cnrm.tza';
 
 /* Packs the scene in the background; where workers are not allowed, right here */
 function packed(meshes) {
@@ -616,7 +616,7 @@ function frameData(f, q, ev, lights) {
   v.set([...f.back, f.plain ? 1 : 0], 32);
   v.set([f.turn, f.sky, f.skyMax, f.inside ? 1 : 0], 36);
   v.set([f.lens ?? 0, f.focus ?? 100, f.soft ?? -0.7, lights], 40);
-  v.set([...f.right, 0, ...f.up, 0, ...f.ahead, 0], 44);
+  v.set([...f.right, 0, ...f.up, 0, ...f.ahead, f.outside ?? 1], 44);
   u.set([q.w, q.h, f.bounces ?? 7, 0], 56);
   return b;
 }
