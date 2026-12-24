@@ -20,7 +20,12 @@ function run(command, { input, quiet = false, cwd = here } = {}) {
     shell: true,
     input,
     stdio: [input === undefined ? 'inherit' : 'pipe', quiet ? 'pipe' : 'inherit', 'inherit'],
-    env: { ...process.env, WRANGLER_OUTPUT_FILE_PATH: report, WRANGLER_SEND_METRICS: 'false' },
+    env: {
+      ...process.env,
+      WRANGLER_OUTPUT_FILE_PATH: report,
+      WRANGLER_SEND_METRICS: 'false',
+      WRANGLER_HIDE_BANNER: 'true',
+    },
   });
   return { ok: r.status === 0, text: String(r.stdout ?? '') };
 }
@@ -32,7 +37,7 @@ function must(result, what) {
 
 try {
   must(run('pnpm exec vite build --mode viewer', { cwd: join(here, '..') }), 'Making the page');
-  if (!wrangler('whoami', { quiet: true }).text.includes('@'))
+  if (/not authenticated/i.test(wrangler('whoami', { quiet: true }).text))
     must(wrangler('login'), 'Signing in to Cloudflare');
   must(wrangler('deploy'), 'The upload');
   const url = readFileSync(report, 'utf8')
