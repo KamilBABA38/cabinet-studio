@@ -29,6 +29,8 @@ import { moveViews, nextName, readViews } from './views.js';
 import { mirrored } from './mirror.js';
 import { amount, readCosts, splitCosts } from './costs.js';
 import { wheelClicks } from './wheelclick.js';
+import { backText, needs, readStock, sayShort, shortOf, shortages, stockOf } from './stock.js';
+import { askStock, canAsk, signIn } from './stockroom.js';
 import { localReader } from './planlocal.js';
 import { planWindow } from './planwindow.js';
 import { linkWindow } from './links/window.js';
@@ -81,12 +83,12 @@ const L = (tr, en) => (S.lang === 'tr' ? tr : en);
 const nm = (o) => L(o.tr || o.name, o.name || o.tr) || '';
 const usd = (v) =>
   new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(v || 0);
-function toast(m) {
+function toast(m, ms = 3200) {
   const t = $('#toast');
   t.textContent = m;
   t.classList.add('on');
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => t.classList.remove('on'), 3200);
+  toast.t = setTimeout(() => t.classList.remove('on'), ms);
 }
 /* inç yazımı: 34 1/2" */
 function fmt(v) {
@@ -735,6 +737,7 @@ function commit() {
   const ok = save();
   snap0 = JSON.stringify(P);
   render();
+  stockNews();
   return ok;
 }
 function travel(a, b) {
@@ -748,6 +751,7 @@ function travel(a, b) {
   pickLeft();
   save();
   render();
+  used = usedNow();
 }
 function openProject(p) {
   P = migrate(p);
@@ -758,6 +762,7 @@ function openProject(p) {
   snap0 = JSON.stringify(P);
   K.view?.reset();
   render();
+  used = usedNow();
 }
 
 /* ========== Geometri (inç; x sağa, y arkadan öne) ========== */
@@ -1901,6 +1906,121 @@ function calcIn(st) {
     P = now;
   }
 }
+/* ========== LineCraft's stock ========== */
+/* list: what is in the warehouse (stock.js), at: when all of it was read, tried: when that was last
+   attempted, state: how the last question ended (stockroom.js). Kept on this computer, never in a project. */
+const stock = { list: null, at: 0, ...store.get('stock', {}), tried: 0, state: '', busy: false },
+  STOCK_AGE = 10 * 60 * 1000;
+/* Of what there is not enough for this design, and what the design used after the last change */
+let short = new Map(),
+  used = new Map();
+const lineCraft = () => activeCat().id === 'linecraft',
+  usedNow = () => needs(calc().rows),
+  shortDoor = (style) => (style ? doorName(style).replace(/ \(.*/, '') : ''),
+  shortText = (q) => sayShort(q, shortDoor(q.style), Date.now()),
+  shortHere = (i) => (isCab(i) || M.isMold(i) ? shortOf(short, i.code, doorOf(i)) : null),
+  shortProps = (i) => {
+    const q = shortHere(i);
+    return q ? `<div class="warn">${esc(shortText(q))}</div>` : '';
+  };
+const countStock = () =>
+  (short = stock.list && lineCraft() ? shortages(usedNow(), stock.list) : new Map());
+function tellShort(keys) {
+  const a = keys.map((k) => short.get(k)).filter((q) => q);
+  if (!a.length) return false;
+  toast(shortText(a[0]) + (a.length > 1 ? ` And ${a.length - 1} more.` : ''), 8000);
+  return true;
+}
+/* After a change: warns about what was just added, and asks LineCraft again about exactly that */
+async function stockNews() {
+  const now = usedNow(),
+    more = [...now].filter(([k, n]) => n > (used.get(k) || 0)).map(([k]) => k);
+  used = now;
+  if (!more.length || !lineCraft()) return;
+  const told = tellShort(more);
+  if (stock.state !== 'ok') return;
+  const codes = [...new Set(more.map((k) => k.split('|')[0]))];
+  await checkStock(codes.length > 8 ? [] : codes);
+  if (!told) tellShort(more.filter((k) => used.has(k)));
+}
+/* Asks for the stock of these items, or of all */
+async function checkStock(codes = []) {
+  if (!canAsk() || !lineCraft() || (stock.busy && !codes.length)) return;
+  if (!codes.length) {
+    stock.busy = true;
+    stock.tried = Date.now();
+    showStock();
+  }
+  const { state, rows } = await askStock(codes);
+  if (!codes.length) stock.busy = false;
+  stock.state = state;
+  if (state === 'ok') {
+    const found = readStock(rows);
+    if (codes.length) stock.list = { ...stock.list, ...found };
+    else if (Object.keys(found).length) {
+      stock.list = found;
+      stock.at = Date.now();
+    } else stock.state = 'offline';
+    store.set('stock', { list: stock.list, at: stock.at });
+  }
+  countStock();
+  showStock();
+}
+/* Draws the news when it does not disturb: not while something is dragged or typed */
+function showStock() {
+  clearTimeout(showStock.t);
+  if (
+    drag ||
+    $('#modal').classList.contains('on') ||
+    document.activeElement?.matches('input,select,textarea')
+  )
+    showStock.t = setTimeout(showStock, 1500);
+  else render();
+}
+async function stockSignIn() {
+  const { state } = await signIn();
+  if (state === 'ok') return checkStock();
+  stock.state = state === 'closed' ? 'signin' : state;
+  showStock();
+}
+function stockTime() {
+  const d = new Date(stock.at),
+    day = d.toDateString() === new Date().toDateString() ? '' : backDay(d) + ', ';
+  return day + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+}
+const backDay = (d) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+/* The panel on the right when nothing is selected */
+function stockHTML() {
+  if (!lineCraft() || (!canAsk() && !stock.list)) return '';
+  const all = [...short.values()],
+    say = stock.busy
+      ? 'Checking the stock now.'
+      : stock.state === 'signin'
+        ? 'Sign in to LineCraft once, then this app tells you what is out of stock.'
+        : stock.state === 'offline'
+          ? 'LineCraft could not be reached.'
+          : '';
+  return `<section id="stock"><h3>LineCraft stock</h3>${all.map((q) => `<div class="warn" style="margin-bottom:8px">${esc(shortText(q))}</div>`).join('')}${stock.list && !all.length ? '<p style="margin:0 0 6px">Everything in this design is in stock.</p>' : ''}${say ? `<p style="margin:0 0 6px">${say}</p>` : ''}${stock.at ? `<p class="mut" style="font-size:12.5px;margin:0">Checked ${stockTime()}</p>` : ''}${canAsk() ? `<div class="row" style="margin-top:10px">${stock.state === 'signin' ? '<button class="pri" data-act="stocksign">Sign in to LineCraft</button>' : `<button data-act="stockcheck" ${stock.busy ? 'disabled' : ''}>Check now</button>`}</div>` : ''}</section>`;
+}
+/* A mark on every cabinet on the plan of which there is not enough */
+function stockSVG() {
+  if (!short.size) return '';
+  const r = Math.max(2.6, 7 * ui.px);
+  return P.items
+    .filter((i) => isCab(i) && shortHere(i) && !dimmed(i))
+    .map((i) => {
+      const [x, y] = toWorld(i, i.w / 2 - r * 1.15, i.d / 2 - r * 1.15);
+      return `<g class="sk"><circle cx="${x}" cy="${y}" r="${r}"/><text x="${x}" y="${y + r * 0.52}" text-anchor="middle" style="fill:var(--on);font-weight:700;font-size:${r * 1.5}px">!</text></g>`;
+    })
+    .join('');
+}
+const shortRows = () =>
+  [...short.values()].map((q) => ({
+    ...q,
+    door: shortDoor(q.style),
+    day: backText(q.back, Date.now()),
+  }));
+
 /* The order and installer list. It must stay free of prices: see orderlist.js */
 function orderRows() {
   const map = priceMap(),
@@ -2707,7 +2827,7 @@ function planSVG(print) {
   for (const n of P.notes) s += noteSVG(n);
   if (print) return s;
   const warnings = C.mergeWarnings(allWarnings());
-  return s + topSizesSVG(taken, warnings) + warnSVG(warnings) + overSVG();
+  return s + topSizesSVG(taken, warnings) + stockSVG() + warnSVG(warnings) + overSVG();
 }
 /* A molding from above: its real outline, and a wider invisible one that is easy to click */
 function moldPlan(i, print, off) {
@@ -2931,6 +3051,7 @@ const pair = (x) => (Array.isArray(x) ? L(...x) : x);
 function render() {
   document.documentElement.lang = S.lang;
   if (ui.sel || ui.wsel || ui.nsel || ui.placing || ui.tool) ui.tsel = null;
+  countStock();
   renderTop();
   renderRibbon();
   renderLib();
@@ -3333,6 +3454,13 @@ function libItems() {
     );
   return a;
 }
+/* On the card of an item that is out of stock in the kitchen's door style */
+function outCard(i) {
+  const q = !i.src && stock.list && lineCraft() && stockOf(stock.list, i.code, P.style.color);
+  if (!q || q[0]) return '';
+  const day = backText(q[1], Date.now());
+  return `<small class="out">Out of stock${day ? `, back ${day}` : ''}</small>`;
+}
 function renderLib() {
   const n = document.activeElement?.id === 'q';
   if (!n)
@@ -3348,7 +3476,7 @@ function renderLib() {
       .slice(0, 240)
       .map(
         (i) =>
-          `<button class="card ${ui.placing?.code === i.code ? 'on' : ''}" data-code="${esc(i.code)}" title="${esc(nm(i))}">${thumb(i)}<b>${esc(i.code)}</b><small>${esc(nm(i))}</small>${i.src || priceOf(i) == null ? '' : `<small>${usd(priceOf(i))}</small>`}</button>`,
+          `<button class="card ${ui.placing?.code === i.code ? 'on' : ''}" data-code="${esc(i.code)}" title="${esc(nm(i))}">${thumb(i)}<b>${esc(i.code)}</b><small>${esc(nm(i))}</small>${i.src || priceOf(i) == null ? '' : `<small>${usd(priceOf(i))}</small>`}${outCard(i)}</button>`,
       )
       .join('') ||
     `<p class="mut" style="grid-column:1/-1">${L('Bu katalogda burada ürün yok.', 'Nothing here in this catalog.')}</p>`;
@@ -3717,7 +3845,7 @@ function renderProps() {
       same = isCab(i)
         ? activeCat().items.filter((c) => c.type === i.type)
         : (i.src === 'app' ? APPL : OPENS).filter((c) => c.type === i.type);
-    h = `<section><h3>${esc(i.code)} <span class="mut" style="font-weight:400">${esc(nm(i))}</span></h3>${bad.has(i.id) ? `<div class="warn">${L('Başka bir parçayla çakışıyor ya da odaya sığmıyor.', 'Overlaps another item or does not fit the room.')}</div>` : ''}${warnProps(i)}
+    h = `<section><h3>${esc(i.code)} <span class="mut" style="font-weight:400">${esc(nm(i))}</span></h3>${bad.has(i.id) ? `<div class="warn">${L('Başka bir parçayla çakışıyor ya da odaya sığmıyor.', 'Overlaps another item or does not fit the room.')}</div>` : ''}${shortProps(i)}${warnProps(i)}
   <div class="f"><span>${L('Değiştir', 'Swap to')}</span><select data-act="swap" aria-label="${L('Değiştir', 'Swap to')}">${same.some((c) => c.code === i.code) ? '' : opt(i.code, i.code, i.code)}${same.map((c) => opt(c.code, c.code, i.code)).join('')}</select>
   ${
     i.type === 'filler' && isCab(i)
@@ -3761,6 +3889,8 @@ function renderProps() {
         `<label class="row"><input type="checkbox" data-set="opts.${k}" data-k="bool" ${P.opts[k] ? 'checked' : ''}>${l}</label>`,
     )
     .join('')}</div></section>`;
+    /* first when there is something to do or to know */
+    h = short.size || stock.state === 'signin' ? stockHTML() + h : h + stockHTML();
   }
   const c = calc();
   h += `<section><div class="row" style="justify-content:space-between"><span>${P.items.filter(isCab).length} ${L('kabinet', 'cabinets')}</span><b class="num" style="font-size:18px">${hasPrices(activeCat()) || c.total ? usd(c.total) : ''}</b></div>${!hasPrices(activeCat()) ? `<p class="mut" style="font-size:13px;margin:4px 0 0">No prices loaded yet. Add them on the Catalog tab.</p>` : c.missing ? `<p style="color:var(--red);font-size:13px;margin:4px 0 0">${L(`${c.missing} ürünün fiyatı bu katalogda yok.`, `${c.missing} items have no price in this catalog.`)}</p>` : ''}</section>`;
@@ -3916,7 +4046,7 @@ function moldProps(i) {
   const k = M.MOLDS[i.code] || {},
     b = box(i),
     same = activeCat().items.filter((c) => M.MOLDS[c.code]?.slot === k.slot);
-  return `<section><h3>${esc(i.code)} <span class="mut" style="font-weight:400">${esc(nm(i))}</span></h3><div class="f"><span>Swap to</span><select data-act="swap" aria-label="Swap to">${same.some((c) => c.code === i.code) ? '' : opt(i.code, i.code, i.code)}${same.map((c) => opt(c.code, c.code, i.code)).join('')}</select>${
+  return `<section><h3>${esc(i.code)} <span class="mut" style="font-weight:400">${esc(nm(i))}</span></h3>${shortProps(i)}<div class="f"><span>Swap to</span><select data-act="swap" aria-label="Swap to">${same.some((c) => c.code === i.code) ? '' : opt(i.code, i.code, i.code)}${same.map((c) => opt(c.code, c.code, i.code)).join('')}</select>${
     k.up
       ? len('Length', 'h', i.h, 'iset')
       : len('Length', 'w', i.w, 'iset') +
@@ -4225,7 +4355,7 @@ function listHTML() {
     cat = activeCat();
   return `<div class="page"><div class="row" style="justify-content:space-between;margin-bottom:14px"><h2 style="margin:0;font-size:21px">${L('Fiyat listesi', 'Price list')}</h2><div class="row"><button data-act="csv">${L('Excel için indir (CSV)', 'Download for Excel (CSV)')}</button><button class="pri" data-act="print">${L('Teklifi yazdır / PDF', 'Print quote / PDF')}</button></div></div>
  <p style="margin:0 0 12px">Door style: <b>${esc(doorNames(c))}</b>${cat.items.some((i) => i.asm) ? `, <b>${P.opts.asm ? 'assembled' : 'flat pack'}</b>` : ''}</p>
- ${!hasPrices(cat) ? `<div class="note" style="margin-bottom:14px">No prices loaded yet, so this list shows codes, sizes and quantities only. LineCraft shows prices to partners after login. Paste your price list on the Catalog tab and it fills in here.</div>` : c.missing ? `<div class="warn">${c.missing} items have no price for ${esc(doorNames(c))}. The total is incomplete.</div>` : ''}
+ ${!hasPrices(cat) ? `<div class="note" style="margin-bottom:14px">No prices loaded yet, so this list shows codes, sizes and quantities only. LineCraft shows prices to partners after login. Paste your price list on the Catalog tab and it fills in here.</div>` : c.missing ? `<div class="warn">${c.missing} items have no price for ${esc(doorNames(c))}. The total is incomplete.</div>` : ''}${[...short.values()].map((q) => `<div class="warn">${esc(shortText(q))}</div>`).join('')}
  <div class="sheet">${rowsHTML(c)}</div><div class="two"><div class="sheet"><h3>${L('Müşteri ve firma', 'Customer and company')}</h3><div class="f"><span>${L('Müşteri', 'Customer')}</span><input data-set="customer" value="${esc(P.customer)}"><span>${L('Adres', 'Address')}</span><input data-set="address" value="${esc(P.address)}"><span>${L('Firma adın', 'Your company')}</span><input data-sset="company" value="${esc(S.company)}"><span>${L('Telefonun', 'Your phone')}</span><input data-sset="phone" value="${esc(S.phone)}"><span>Logo</span><div class="logo">${logoHTML()}<button data-act="logo">${logoHTML() ? 'Change' : 'Choose a logo'}</button>${logoHTML() ? '<button class="dan" data-act="unlogo">Remove logo</button>' : ''}</div><span>Text on the quote</span><textarea data-sset="terms" aria-label="Text on the quote" rows="3" maxlength="3000" placeholder="Under the total, for example payment terms">${esc(S.terms)}</textarea></div>
  <h3 style="margin-top:20px">${L('Fiyat ayarları', 'Pricing')}</h3>${cat.items.some((i) => i.asm) ? `<label class="row" style="margin-bottom:10px"><input type="checkbox" data-set="opts.asm" data-k="bool" ${P.opts.asm ? 'checked' : ''}>Order cabinets assembled (adds $25 or $50 each)</label>` : ''}<div class="f">${numf(L('Alış çarpanı', 'Cost multiplier'), 'price.mult', p.mult)}${numf('Style upcharge %', 'price.styleUp', p.styleUp)}${numf(L('Kâr %', 'Markup %'), 'price.markup', p.markup)}${numf('Discount %', 'price.disc', p.disc || 0)}${numf(L('Vergi %', 'Tax %'), 'price.tax', p.tax)}${numf(L('Tezgâh $/sq ft', 'Counter $/sq ft'), 'price.counter', p.counter)}${numf('Backsplash tile $/sq ft', 'price.splash', p.splash || 0)}${numf(L('Teslimat $', 'Delivery $'), 'price.delivery', p.delivery)}${numf(L('Montaj $', 'Installation $'), 'price.install', p.install)}</div>
  <p class="mut" style="font-size:12.5px;margin:10px 0 0">${L('Alış çarpanı: liste fiyatının yüzde kaçını ödediğin. Yarı fiyata alıyorsan 0.5 yaz. Vergi, teslimat ve montaja uygulanmaz.', 'Cost multiplier: what you pay relative to list. At half price, enter 0.5. Tax is not applied to delivery or installation.')}${cat.id === 'linecraft' ? ' LineCraft prices here are already your partner prices, so keep it at 1.' : ''}</p>
@@ -4812,6 +4942,16 @@ function buildOrderPrint() {
             ),
           )}${cabinets.some((r) => r.acc.length) ? '<p>The accessories inside the cabinets above are counted in this table.</p>' : ''}`
         : ''
+    }${
+      short.size
+        ? `<h2>Not enough in stock at LineCraft</h2>${table(
+            ['Code', 'Door style', 'Needed', 'In stock', 'Expected back'],
+            shortRows().map(
+              (q) =>
+                `<tr><td><b>${esc(q.code)}</b></td><td>${esc(q.door)}</td><td class="num">${q.need}</td><td class="num">${q.left}</td><td>${q.day || 'No date yet'}</td></tr>`,
+            ),
+          )}<p>Checked ${stockTime()}.</p>`
+        : ''
     }`;
 }
 /* The plan as on paper, with nothing selected */
@@ -5319,6 +5459,10 @@ function reseat(old) {
   }
 }
 const ACT = {
+  stockcheck() {
+    checkStock();
+  },
+  stocksign: stockSignIn,
   link3d(b) {
     if (!P.items.some((i) => isCab(i) || i.src === 'app') && !b.dataset.v) {
       toast('Put cabinets in the kitchen first.');
@@ -6073,6 +6217,8 @@ const ACT = {
           '',
           r.stock ? '8 ft pieces' : '',
         ]),
+        ...(short.size ? [[], ['Not enough in stock at LineCraft']] : []),
+        ...shortRows().map((q) => ['', q.code, shortText(q)]),
       ]),
       'text/csv',
     );
@@ -7473,6 +7619,13 @@ document.addEventListener('keydown', (e) => {
 });
 save();
 render();
+used = usedNow();
+if (canAsk()) {
+  setTimeout(checkStock, 2500);
+  setInterval(() => {
+    if (!document.hidden && Date.now() - stock.tried > STOCK_AGE) checkStock();
+  }, 60 * 1000);
+}
 tidyPictures();
 loadMaterials()
   .then(() => {

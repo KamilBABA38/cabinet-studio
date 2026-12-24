@@ -42,7 +42,7 @@ const onlyToLookAt = {
     /* only the plan reader uses it */
     for (const name of Object.keys(bundle)) if (/pdf\.worker/.test(name)) delete bundle[name];
     const not =
-      /[\\/]src[\\/](linecraft|private-data[^\\/]*|seed|costs|orderlist|backup|plan\w*|renders|links[\\/](client|window|worker))\.js$/;
+      /[\\/]src[\\/](linecraft|private-data[^\\/]*|seed|costs|orderlist|stock|stockroom|backup|plan\w*|renders|links[\\/](client|window|worker))\.js$/;
     for (const file of Object.values(bundle))
       for (const [id, { renderedLength }] of Object.entries(file.modules ?? {}))
         if (renderedLength && not.test(id)) this.error(`The customer page must not contain ${id}`);

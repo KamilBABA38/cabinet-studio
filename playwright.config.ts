@@ -37,7 +37,8 @@ export default defineConfig({
   },
   projects: apps.map(({ name, port }) => ({
     name,
-    testMatch: `${name}.spec.ts`,
+    // LineCraft's stock can only be asked for in the Windows app.
+    testMatch: name === 'desktop' ? ['desktop.spec.ts', 'stock.spec.ts'] : `${name}.spec.ts`,
     use: { baseURL: urlOf(port) },
   })),
   webServer: apps.map(({ name, package: pkg, port, build }) => ({

@@ -32,6 +32,13 @@ async function openApp(page: Page, files: { prices?: string; projects?: string }
       headers: { ...response.headers(), 'content-security-policy': policy },
     });
   });
+  // What stock.rs says before the owner has signed in to LineCraft.
+  await page.route('https://stock.localhost/ask', (route) =>
+    route.fulfill({
+      headers: { 'access-control-allow-origin': '*' },
+      json: { state: 'signin' },
+    }),
+  );
   await page.addInitScript((texts) => {
     Object.assign(globalThis, { CABINET_STUDIO_FILES: texts });
   }, files);
@@ -49,6 +56,7 @@ const b24Price = (page: Page) =>
 test('the page works under the rules of the Windows app', async ({ page }) => {
   await openApp(page);
   await expect(page.locator('#svg .it')).toHaveCount(20);
+  await expect(page.locator('#stock')).toContainText('Sign in to LineCraft once');
   await page.getByRole('navigation').getByRole('button', { name: '3D' }).click();
   await expect(page.locator('#gl canvas')).toBeVisible();
 

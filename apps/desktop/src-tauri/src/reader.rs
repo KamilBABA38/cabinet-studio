@@ -29,7 +29,10 @@ fn reply(status: StatusCode, body: Vec<u8>) -> Response<Vec<u8>> {
 /// Splits an answer of a web server into its status and what follows the headers.
 fn split_answer(answer: &[u8]) -> Option<(StatusCode, &[u8])> {
     let end = answer.windows(4).position(|w| w == b"\r\n\r\n")?;
-    let first = std::str::from_utf8(answer.get(..end)?).ok()?.lines().next()?;
+    let first = std::str::from_utf8(answer.get(..end)?)
+        .ok()?
+        .lines()
+        .next()?;
     let status = first.split(' ').nth(1)?.parse::<u16>().ok()?;
     Some((StatusCode::from_u16(status).ok()?, answer.get(end + 4..)?))
 }
@@ -96,6 +99,9 @@ mod tests {
         };
         assert_eq!(ask("GET", "/chat", PAGE), StatusCode::BAD_REQUEST);
         assert_eq!(ask("POST", "/api/delete", PAGE), StatusCode::BAD_REQUEST);
-        assert_eq!(ask("POST", "/chat", "https://example.com"), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            ask("POST", "/chat", "https://example.com"),
+            StatusCode::BAD_REQUEST
+        );
     }
 }

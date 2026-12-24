@@ -60,6 +60,10 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
   room) and `planbuild.js` (makes the kitchen) are pure and unit-tested; `planlocal.js` is the only
   file that talks to the AI, which runs free on the user's own computer (Ollama). Never hide a guess,
   and never add a paid or online reader without the owner's yes.
+- `src/stock.js` (pure, unit-tested) and `src/stockroom.js`: which items LineCraft has not enough of
+  ([decision 10](docs/decisions/0010-linecraft-stock.md)). Only the Windows app can ask: `stock.rs` reads the
+  partner site in a hidden window where the owner signed in. Read only: never order, quote or change
+  anything there, and never let its prices or the password through. Not on quotes or customer links.
 - `src/links/` and `src/viewer/`: the 3D link for a customer
   ([decision 9](docs/decisions/0009-customer-links.md)). `share.js` names every field that leaves this
   computer: never add prices, names, notes or codes. `node links/publish.mjs` puts the page on the

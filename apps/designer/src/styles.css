@@ -501,8 +501,15 @@ section + section {
 .grp .ui.lim {
   margin-left: 10px;
 }
-.cw {
+.cw,
+.sk {
   pointer-events: none;
+}
+.sk circle {
+  fill: var(--red);
+}
+.card small.out {
+  color: var(--red);
 }
 .cw .z {
   fill: color-mix(in srgb, var(--warn) 22%, transparent);

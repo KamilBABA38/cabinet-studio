@@ -25,7 +25,7 @@ export default defineConfig(
     extends: [reactHooks.configs.flat['recommended-latest']],
   },
   {
-    files: ['apps/designer/src/**/*.js'],
+    files: ['apps/designer/src/**/*.js', 'apps/desktop/src-tauri/src/*.page.js'],
     languageOptions: { globals: globals.browser },
   },
   {

@@ -1,10 +1,12 @@
 //! Shows the designer in a window. The page gets no native commands: what it needs from Windows is
 //! the owner's two private files, handed to it as text before it starts, and one address that
-//! passes a page of a plan on to the free AI program on this computer (`reader.rs`).
+//! passes a page of a plan on to the free AI program on this computer (`reader.rs`), and one that reads
+//! LineCraft's stock (`stock.rs`).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod reader;
+mod stock;
 
 use std::path::Path;
 
@@ -65,6 +67,15 @@ fn main() {
         .register_asynchronous_uri_scheme_protocol("reader", |_app, request, responder| {
             std::thread::spawn(move || responder.respond(reader::answer(&request)));
         })
+        .manage(stock::Stock::default())
+        .register_asynchronous_uri_scheme_protocol("stock", |context, request, responder| {
+            let (app, label) = (
+                context.app_handle().clone(),
+                context.webview_label().to_string(),
+            );
+            std::thread::spawn(move || responder.respond(stock::answer(&app, &label, &request)));
+        })
+        .on_window_event(stock::on_window_event)
         .setup(|app| {
             let folder = app.path().app_data_dir()?.join("private");
             // The app also works without the folder, so failing to create it is not an error.
