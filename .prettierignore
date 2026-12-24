@@ -5,3 +5,4 @@ apps/desktop/src-tauri/gen/
 coverage/
 playwright-report/
 test-results/
+apps/designer/src/viewer/media/

@@ -37,8 +37,8 @@ export default defineConfig(
     languageOptions: { globals: globals.node },
   },
   {
-    // Runs in Node.js and hands functions to the page it measures.
-    files: ['apps/designer/bench/**/*.mjs'],
+    // Run in Node.js and hand functions to a page in a browser.
+    files: ['apps/designer/bench/**/*.mjs', 'apps/designer/links/media.mjs'],
     languageOptions: { globals: { ...globals.node, ...globals.browser } },
   },
   {

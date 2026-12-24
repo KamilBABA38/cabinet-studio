@@ -40,15 +40,19 @@ async function openLink(page: Page, link: string) {
   await expect(page.locator('#wait')).toBeHidden();
 }
 
-const picture = async (page: Page) =>
-  (await page.locator('#gl canvas').screenshot()).toString('base64');
+/** The light of the kitchen is calculated completely. Without a graphics card there is none to wait for. */
+const allLight = (page: Page) =>
+  expect(page.locator('body')).toHaveAttribute('data-light', /done|off/, { timeout: 20_000 });
+
+const picture = async (page: Page) => (await page.locator('#gl').screenshot()).toString('base64');
 /**
  * How much of the picture looks different, from 0 to 1. A computer without a graphics card does not
- * draw the same view with exactly the same colors twice, so what no eye can see does not count.
+ * draw the same view with exactly the same colors twice, so what no eye can see does not count:
+ * colors that differ by `seen` or less.
  */
-const change = (page: Page, a: string, b: string) =>
+const change = (page: Page, a: string, b: string, seen = 4) =>
   page.evaluate(
-    async (pictures) => {
+    async ({ pictures, seen }) => {
       const [p, q] = await Promise.all(
         pictures.map(async (text) => {
           const bytes = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
@@ -61,10 +65,10 @@ const change = (page: Page, a: string, b: string) =>
       if (p?.length !== q?.length || !p || !q) return 1;
       let n = 0;
       for (let k = 0; k < p.length; k += 4)
-        if ([0, 1, 2].some((c) => Math.abs((p[k + c] ?? 0) - (q[k + c] ?? 0)) > 4)) n++;
+        if ([0, 1, 2].some((c) => Math.abs((p[k + c] ?? 0) - (q[k + c] ?? 0)) > seen)) n++;
       return n / (p.length / 4);
     },
-    [a, b],
+    { pictures: [a, b], seen },
   );
 
 test('a customer opens the link, walks around and opens cabinets', async ({ page, browser }) => {
@@ -85,12 +89,18 @@ test('a customer opens the link, walks around and opens cabinets', async ({ page
   expect(text).not.toMatch(/Sample kitchen|LSB36|DB18|price|customer|address|note/i);
 
   // All doors with one button, and back.
+  await allLight(page);
   const closed = await picture(page);
   await page.getByRole('button', { name: 'Open all' }).click();
   await expect(page.getByRole('button', { name: 'Close all' })).toBeVisible();
   expect(await change(page, await picture(page), closed)).toBeGreaterThan(0.01);
   await page.getByRole('button', { name: 'Close all' }).click();
-  await expect.poll(async () => change(page, await picture(page), closed)).toBe(0);
+  await allLight(page);
+  // The light is calculated again, with other random numbers for the doors.
+  const same = (await page.locator('body').getAttribute('data-light')) === 'done' ? 0.002 : 0;
+  await expect
+    .poll(async () => change(page, await picture(page), closed))
+    .toBeLessThanOrEqual(same);
 
   // Walking with the keys, then looking around.
   await page.getByRole('button', { name: 'Walk inside' }).click();
@@ -107,6 +117,48 @@ test('a customer opens the link, walks around and opens cabinets', async ({ page
   await page.mouse.up();
   expect(await change(page, await picture(page), ahead)).toBeGreaterThan(0.01);
   expect(errors).toEqual([]);
+  await app.context().close();
+});
+
+test('standing still turns the picture of the customer into a photo until the next touch', async ({
+  page,
+  browser,
+}) => {
+  const app = await (await browser.newContext()).newPage();
+  const link = await makeLink(app);
+  // Everything that the page needs comes with it.
+  const outside: string[] = [];
+  page.on('request', (request) => {
+    if (/^https?:/.test(request.url()) && !request.url().startsWith(LINKS))
+      outside.push(request.url());
+  });
+  await openLink(page, link);
+  await allLight(page);
+  expect(outside).toEqual([]);
+
+  const body = page.locator('body');
+  const photo = page.locator('#gl .photo');
+  const lit = (await body.getAttribute('data-light')) === 'done';
+  const able = await page.evaluate(async () => {
+    const gpu = (navigator as { gpu?: { requestAdapter(): Promise<object | null> } }).gpu;
+    const adapter = (await gpu?.requestAdapter()) as { info?: { isFallbackAdapter?: boolean } };
+    return Boolean(adapter) && !adapter.info?.isFallbackAdapter;
+  });
+  await page.getByRole('button', { name: 'Walk inside' }).click();
+  // A computer without a graphics card stays with the live picture.
+  if (!lit || !able) {
+    await page.waitForTimeout(1500);
+    await expect(photo).toHaveCount(0);
+    await app.context().close();
+    return;
+  }
+  const live = await picture(page);
+  await expect(body).toHaveAttribute('data-photo', 'done', { timeout: 25_000 });
+  await expect(photo).toBeVisible();
+  // It shows the same place, in the same light.
+  expect(await change(page, live, await picture(page), 60)).toBeLessThan(0.1);
+  await page.keyboard.press('ArrowLeft');
+  await expect(photo).toHaveCount(0);
   await app.context().close();
 });
 

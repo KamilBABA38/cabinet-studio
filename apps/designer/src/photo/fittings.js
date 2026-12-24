@@ -68,7 +68,8 @@ function skin(g, m, rings, x = 0, y = 0, z = 0) {
     for (let i = 0; i < n; i++) {
       const a = k * n + i,
         b = k * n + ((i + 1) % n);
-      I.push(a, b, a + n, b, b + n, a + n);
+      /* seen from inside the bowl */
+      I.push(a, a + n, b, b, a + n, b + n);
     }
   const q = new T.BufferGeometry();
   q.setAttribute('position', new T.Float32BufferAttribute(P, 3));
@@ -165,13 +166,13 @@ export function faucet(g, { cyl }, m, y, z, k) {
     head,
     m,
     [
-      [0.44, 0.1],
-      [0.56, 0],
-      [0.6, -0.4],
-      [0.62, -3 * k],
-      [0.68, -3.6 * k],
-      [0.66, -3.85 * k],
       [0, -3.85 * k],
+      [0.66, -3.85 * k],
+      [0.68, -3.6 * k],
+      [0.62, -3 * k],
+      [0.6, -0.4],
+      [0.56, 0],
+      [0.44, 0.1],
     ],
     0,
     0,
@@ -403,8 +404,8 @@ export function hood(g, kit, w, h, d) {
       g,
       mats.lamp,
       [
-        [1.1, 0],
         [0, 0],
+        [1.1, 0],
       ],
       q * (w / 2 - 5),
       -0.12,

@@ -2,17 +2,23 @@
    The same Worker as on the internet, with a storage that forgets everything when it stops. */
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { extname } from 'node:path';
+import { extname, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import worker from '../src/links/worker.js';
 
 const port = Number(process.argv[2] ?? 4176),
-  page = new URL('../dist/viewer/', import.meta.url),
+  /* node links/serve.mjs <port> <folder>: another build of the page, to compare */
+  page = process.argv[3]
+    ? pathToFileURL(resolve(process.argv[3]) + '/')
+    : new URL('../dist/viewer/', import.meta.url),
   kept = new Map(),
   TYPES = {
     '.html': 'text/html; charset=utf-8',
     '.js': 'text/javascript',
     '.css': 'text/css',
     '.svg': 'image/svg+xml',
+    '.webp': 'image/webp',
+    '.gltf': 'model/gltf+json',
   };
 const env = {
   KEY: 'test-key-only-for-this-computer',

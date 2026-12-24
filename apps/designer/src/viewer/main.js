@@ -4,6 +4,7 @@ import '../view3d.js';
 import { K } from '../core.js';
 import * as M from '../moldings.js';
 import { readShared } from '../links/share.js';
+import { openPicture } from './picture.js';
 import { ground, inTheWay, near, step } from './walk.js';
 
 const $ = (s) => document.querySelector(s),
@@ -13,6 +14,7 @@ const $ = (s) => document.querySelector(s),
   TRAY = 10,
   UPDOWN = 1.2;
 let P,
+  view,
   free,
   walking = false,
   at = [0, 0],
@@ -46,8 +48,9 @@ function setDoors(i, open) {
   }
 }
 const anyOpen = () => P.items.some((i) => (i.open && opens(i)) || i.slid?.length);
-function redraw() {
-  V.attach($('#gl'));
+/* ids: the cabinets whose doors moved */
+function redraw(ids) {
+  view.change(V.own.renew(ids));
   $('#doors').textContent = anyOpen() ? 'Close all' : 'Open all';
 }
 function tapped({ id, front, point }) {
@@ -64,7 +67,7 @@ function tapped({ id, front, point }) {
     }
     return;
   }
-  redraw();
+  redraw([i.id]);
 }
 
 /* ----- Walking ----- */
@@ -182,12 +185,15 @@ function controls() {
   $('#walk').onclick = () => setMode(true);
   $('#over').onclick = () => setMode(false);
   $('#doors').onclick = () => {
-    const open = !anyOpen();
-    for (const i of P.items) {
-      setDoors(i, open);
-      if (!open) delete i.slid;
-    }
-    redraw();
+    const open = !anyOpen(),
+      look = (i) => [i.open, i.slid?.length].join(),
+      moved = P.items.filter((i) => {
+        const was = look(i);
+        setDoors(i, open);
+        if (!open) delete i.slid;
+        return look(i) !== was;
+      });
+    redraw(moved.map((i) => i.id));
   };
   addEventListener('kdsel', (e) => tapped(e.detail));
   /* a phone that was turned */
@@ -220,7 +226,7 @@ async function start() {
     passage: (i) => i.type === 'door' || i.type === 'opening',
   });
   try {
-    redraw();
+    view = await openPicture(V, $('#gl'), P);
     controls();
     setMode(false);
   } catch (e) {
