@@ -2549,7 +2549,7 @@ function THREEv() {
     }
     for (const i of K.P.items) if (i.type === 'top') counter(i);
     for (const i of K.barTops()) counter(i);
-    for (const i of K.autoCrowns()) root.add(molding(i));
+    for (const i of K.autoMolds()) root.add(molding(i));
   }
   /* The same kitchen with the details that only a photo shows. The 3D view never uses it. */
   let fine = false,
@@ -2626,7 +2626,7 @@ function THREEv() {
     if (!key) return;
     markMat ??= new T.LineBasicMaterial({ color: '#2f6bff', depthTest: false, transparent: true });
     marks = new T.Group();
-    for (const i of K.P.items) {
+    for (const i of [...K.P.items, ...K.autoMolds()]) {
       if (!ids.includes(i.id)) continue;
       const box = new T.BoxGeometry(i.w + 0.5, i.h + 0.5, i.d + 0.5),
         e = new T.LineSegments(new T.EdgesGeometry(box), markMat);

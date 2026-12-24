@@ -8,6 +8,7 @@ import * as D from './doorstyles.js';
 import { LC_DATE, LC_REV, lineCraftItems } from './linecraft.js';
 import * as GAP from './gaps.js';
 import * as M from './moldings.js';
+import * as AM from './automolds.js';
 import { EDGES, edgeProfile } from './edges.js';
 import * as W from './wallmove.js';
 import * as WF from './waterfall.js';
@@ -750,7 +751,7 @@ function followMolds() {
   if (P.items.some((i) => M.isMold(i) && i.on))
     P.items = M.follow(
       P.items,
-      moldRuns,
+      (slot) => moldRows(slot),
       (code, r) => alongRun(code, r),
       (m) => ({ ...m, id: uid() }),
       uprightOf,
@@ -784,6 +785,7 @@ function stayPut(list) {
   );
 }
 function commit() {
+  keepAutos();
   followWalls();
   followMolds();
   pickLeft();
@@ -804,6 +806,7 @@ function travel(a, b) {
   b.push(snap0);
   const room = JSON.stringify(P.room);
   P = JSON.parse(a.pop());
+  autos = null;
   if (JSON.stringify(P.room) !== room) ui.vb = null;
   ui.wsel = ui.nsel = ui.tool = null;
   snap0 = JSON.stringify(P);
@@ -814,6 +817,7 @@ function travel(a, b) {
 }
 function openProject(p) {
   P = migrate(p);
+  autos = null;
   ui.sel = ui.wsel = ui.nsel = ui.tsel = ui.tool = null;
   ui.vb = null;
   undoS.length = redoS.length = 0;
@@ -892,16 +896,112 @@ function moldRuns(slot) {
   }
   return M.moldingRuns(E);
 }
-/* The crown that goes on by itself (P.opts.crown), as moldings that are only drawn and never saved */
-function autoCrowns() {
-  if (!P.opts.crown) return [];
-  return moldRuns('crown').flatMap((r) => {
-    const on = r.keys.map((k) => P.items.find((i) => i.id === k.split(':')[0])),
-      own = on.find((i) => !TRIM.has(i.type));
-    if (r.z + 3 > P.room.h + 0.01 || !on.some(crowned) || on.some((i) => molded(i, 'crown')))
-      return [];
-    return [{ type: 'molding', code: 'CM', color: doorOf(own), ...alongRun('CM', r) }];
+/* The same rows, without the fronts of a molding that keeps to a part of its row. m: one that is not
+   saved yet, or is on the pointer. */
+const moldRows = (slot, m) =>
+  AM.rowsOf(moldRuns(slot), [
+    ...P.items.filter((q) => M.isMold(q) && M.MOLDS[q.code]?.slot === slot),
+    ...(m ? [m] : []),
+  ]);
+/* ----- Toe kicks and crowns that go on by themselves (automolds.js) ----- */
+/* Inches of toe kick or crown that the price list counts for cabinet i when it goes on by itself */
+const autoLen = (i, slot) =>
+  slot === 'toe' ? toeLen(i) : crowned(i) ? (isCorner(i) ? 17 : i.w) : 0;
+/* A saved molding of this kind is on front e of cabinet i */
+const moldedAt = (i, e, slot) =>
+  P.items.some(
+    (m) =>
+      M.isMold(m) &&
+      Math.abs(slot === 'crown' ? m.z - topOf(i) : m.z) < 6 &&
+      M.covers(m, [e], slot),
+  );
+/* The same length for only those fronts that have no molding and from which none was taken off */
+function autoLeft(i, slot) {
+  const all = autoLen(i, slot);
+  if (!all) return 0;
+  const E = edgesOf(i);
+  return (
+    (all * E.filter((e, n) => !AM.isBare(i, slot, n) && !moldedAt(i, e, slot)).length) / E.length
+  );
+}
+/* What autoMolds() found, for which design, and how each piece was then: a piece that is dragged or
+   changed on the right is changed here, and commit() then saves it */
+let autos = null;
+/* An automatic piece and the saved one it became, both ways: undo and redo keep it selected */
+const twins = new Map();
+/* The automatic pieces, as moldings that are drawn and can be selected like any other. They are not in
+   P.items: only the first change puts one there. */
+function autoMolds() {
+  if (!P.opts.toe && !P.opts.crown) return [];
+  const key = JSON.stringify([P.items, P.walls, P.room, P.opts, P.style.color, P.catalogId]);
+  if (autos?.key === key) return autos.list;
+  const byId = new Map(P.items.map((i) => [i.id, i])),
+    list = Object.entries(AM.AUTO)
+      .filter(([slot]) => P.opts[slot])
+      .flatMap(([slot, code]) => {
+        const c = activeCat()?.items.find((q) => q.code === code) ?? { code, name: code },
+          at = (e) => {
+            const [id, n] = AM.frontOf(e.key);
+            return [byId.get(id), n];
+          };
+        return AM.autoRuns(
+          moldRuns(slot),
+          (e) => {
+            const [i, n] = at(e);
+            return autoLen(i, slot) > 0 && !AM.isBare(i, slot, n);
+          },
+          (e) => moldedAt(at(e)[0], e, slot),
+        ).map((r) => ({ ...newMold(c), ...alongRun(code, r), id: AM.autoId(slot, r.keys) }));
+      });
+  autos = { key, list, was: list.map((m) => JSON.stringify(m)) };
+  return list;
+}
+/* From now on nothing goes on by itself at the fronts with these keys */
+function bareFronts(keys, slot) {
+  for (const k of keys) {
+    const [id, n] = AM.frontOf(k),
+      i = P.items.find((q) => q.id === id);
+    if (i && !TRIM.has(i.type)) AM.setBare(i, slot, n, true);
+  }
+}
+/* The user takes molding m away from its cabinets: no automatic one comes in its place */
+function leaveFronts(m) {
+  const slot = M.MOLDS[m.code]?.slot;
+  if (!AM.AUTO[slot] || !P.opts[slot]) return;
+  bareFronts(
+    m.on ??
+      P.items
+        .filter((i) => isCab(i) && Math.abs(slot === 'crown' ? m.z - topOf(i) : m.z) < 6)
+        .flatMap(edgesOf)
+        .filter((e) => M.covers(m, [e], slot))
+        .map((e) => e.key),
+    slot,
+  );
+}
+/* Automatic pieces that the user changed become normal moldings */
+function keepAutos() {
+  const { list = [], was = [] } = autos || {};
+  autos = null;
+  list.forEach((m, k) => {
+    if (JSON.stringify(m) === was[k]) return;
+    const id = uid(),
+      grip = ui.grip === m.id;
+    twins.set(id, m.id).set(m.id, id);
+    leaveFronts(JSON.parse(was[k]));
+    if (isSel(m.id)) pick(selIds().map((q) => (q === m.id ? id : q)));
+    if (grip) ui.grip = id;
+    addMold({ ...m, id });
   });
+}
+/* The switch is on again: every front that has no molding of this kind gets one */
+function allAutos(slot) {
+  const has = P.items.filter((m) => M.isMold(m) && M.MOLDS[m.code]?.slot === slot);
+  for (const i of P.items.filter((q) => q.bare))
+    edgesOf(i).forEach((e, n) => {
+      const near = (m) => Math.abs(slot === 'crown' ? m.z - topOf(i) : m.z) < 6;
+      /* not where a loose piece reaches: there would be two on top of each other */
+      if (!has.some((m) => near(m) && AM.overlapOn(m, e) > 0.5)) AM.setBare(i, slot, n, false);
+    });
 }
 /* A place next to a cabinet that something covers, at heights from z to z + h */
 function blockedAt(z, h, skip = []) {
@@ -922,16 +1022,17 @@ function blockedAt(z, h, skip = []) {
   return (x, y) => !floors.some((p) => G.inside(p, x, y)) || Q.some((q) => G.inside(q, x, y));
 }
 function alongRun(code, r) {
-  const m = M.MOLDS[code];
-  return M.alongRun(code, r, {
-    ceiling: P.room.h,
-    /* just below the top of the cabinets, or just above their bottom */
-    blocked: blockedAt(
-      m.slot === 'crown' ? r.z - 3 : r.z + 1,
-      /* next to a cabinet above the floor others can be above the floor too */
-      m.slot === 'crown' || m.slot === 'rail' ? 2 : Math.max(2, ...r.edges.map((e) => e.low + 1)),
-    ),
-  });
+  const m = M.MOLDS[code],
+    at = M.alongRun(code, r, {
+      ceiling: P.room.h,
+      /* just below the top of the cabinets, or just above their bottom */
+      blocked: blockedAt(
+        m.slot === 'crown' ? r.z - 3 : r.z + 1,
+        /* next to a cabinet above the floor others can be above the floor too */
+        m.slot === 'crown' || m.slot === 'rail' ? 2 : Math.max(2, ...r.edges.map((e) => e.low + 1)),
+      ),
+    });
+  return { ...at, part: r.part };
 }
 /* What stands around the cabinets, for upright pieces. taken: next to the front e, near its top or bottom */
 function around() {
@@ -958,7 +1059,7 @@ function moldAt(m, x, y) {
     const u = M.uprightAt(m.code, moldRuns('up'), x, y, 14, around());
     if (u) return M.tallTo(u, samePlace(m, u) ? m.cut : undefined);
   } else {
-    const r = M.nearestRun(moldRuns(k.slot), x, y);
+    const r = M.nearestRun(moldRows(k.slot, m), x, y);
     if (r) return M.cutTo(alongRun(m.code, r), m.on?.join() === r.keys.join() ? m.cut : undefined);
   }
   return {
@@ -967,6 +1068,7 @@ function moldAt(m, x, y) {
     on: undefined,
     side: undefined,
     cut: undefined,
+    part: undefined,
     rl: 0,
     rr: 0,
     tl: 0,
@@ -975,14 +1077,16 @@ function moldAt(m, x, y) {
 }
 /* From now on it no longer follows cabinets */
 function setLoose(i) {
+  if (P.items.includes(i) && M.isMold(i)) leaveFronts(i);
   delete i.on;
+  delete i.part;
   delete i.side;
   delete i.cut;
 }
 /* The molding along its whole row, without what the user cut off; null when it follows no cabinets */
 function wholeMold(i) {
   if (i.on && M.MOLDS[i.code]?.up) return uprightOf(i);
-  const r = i.on && moldRuns(M.MOLDS[i.code]?.slot).find((q) => q.keys.join() === i.on.join());
+  const r = i.on && moldRows(M.MOLDS[i.code]?.slot, i).find((q) => q.keys.join() === i.on.join());
   return r ? alongRun(i.code, r) : null;
 }
 /* The ends of cabinets along molding i, and the walls it runs into (lo, hi), measured along it from its
@@ -1025,14 +1129,6 @@ function addMold(m) {
   P.items = P.items.filter((q) => !(M.isMold(q) && q.id !== m.id && M.sameSpot(q, m)));
   P.items.push(m);
 }
-/* The user put a molding of this kind on cabinet i, so the automatic one stays away */
-const molded = (i, slot) => {
-  const E = edgesOf(i);
-  return P.items.some(
-    (m) =>
-      M.isMold(m) && Math.abs(slot === 'crown' ? m.z - topOf(i) : m.z) < 6 && M.covers(m, E, slot),
-  );
-};
 /* The cabinet at (x, y) that can hold this accessory; else any cabinet there */
 function holderAt(code, x, y) {
   const a = P.items
@@ -1859,13 +1955,9 @@ function calc() {
   const cabs = P.items.filter(isCab),
     doors = [kitchen, ...STYLE.color.map((x) => x[0]).filter((v) => v !== kitchen)],
     toeLF = (v) =>
-      cabs
-        .filter((i) => doorOf(i) === v)
-        .reduce((a, i) => a + (molded(i, 'toe') ? 0 : toeLen(i)), 0) / 12,
+      cabs.filter((i) => doorOf(i) === v).reduce((a, i) => a + autoLeft(i, 'toe'), 0) / 12,
     crownLF = (v) =>
-      cabs
-        .filter((i) => doorOf(i) === v && crowned(i) && !molded(i, 'crown'))
-        .reduce((a, i) => a + (isCorner(i) ? 17 : i.w), 0) / 12,
+      cabs.filter((i) => doorOf(i) === v).reduce((a, i) => a + autoLeft(i, 'crown'), 0) / 12,
     stock = (re, d) =>
       activeCat().items.find((i) => i.type === 'accessory' && re.test(i.code)) || {
         code: d,
@@ -2794,8 +2886,13 @@ function planSVG(print) {
     taken = [];
   let s = wallsSVG(print, F);
   const ord = { open: 0, base: 1, tall: 2, upper: 3 },
-    lay = (i) => (i.type === 'top' ? 1.5 : ord[layerOf(i)]),
-    its = [...P.items].sort((a, b) => lay(a) - lay(b));
+    /* a molding is above its cabinet, also when the cabinet came later */
+    lay = (i) => (i.type === 'top' ? 1.5 : ord[layerOf(i)] + (M.isMold(i) ? 0.3 : 0)),
+    /* quotes show only what is saved in the design */
+    own = print ? [] : autoMolds(),
+    /* the code and number of these cabinets make room for the line of their toe kick */
+    lined = new Set(own.filter((m) => m.z === 0).flatMap((m) => m.on.map((k) => AM.frontOf(k)[0]))),
+    its = [...P.items, ...own].sort((a, b) => lay(a) - lay(b));
   if (ui.ghost && !print) its.push(ui.ghost);
   /* bar tops are part of their wall: a click goes to the wall */
   for (const i of barTops())
@@ -2855,7 +2952,13 @@ function planSVG(print) {
       cy = i.y;
     const nl = OPEN.has(i.type) || i.type === 'panel' || i.type === 'fall' || THIN.has(i.type);
     if (!nl && !up) {
-      const q = toWorld(i, i.type === 'corner' ? 2.5 : 0, i.type === 'corner' ? 3 : i.d * 0.25);
+      const q = toWorld(
+        i,
+        i.type === 'corner' ? 2.5 : 0,
+        i.type === 'corner'
+          ? 3
+          : i.d * 0.25 - (lined.has(i.id) && i.d > 20 && !isCorner(i) ? 1 : 0),
+      );
       cx = q[0];
       cy = q[1];
     }
@@ -2871,7 +2974,7 @@ function planSVG(print) {
       );
     const tx = nl
       ? ''
-      : `<g transform="translate(${cx} ${cy})${vert ? ' rotate(-90)' : ''}"><text text-anchor="middle" y="${n ? 0 : fs * 0.35}" style="font-size:${fs}px;font-weight:600">${esc(lab)}</text>${n ? `<text text-anchor="middle" y="${fs * 0.95}" style="font-size:${fs * 0.8}px;fill:var(--no,var(--blue))">${n}</text>` : ''}</g>`;
+      : `<g transform="translate(${cx} ${cy})${vert ? ' rotate(-90)' : ''}"><text text-anchor="middle" y="${n ? 0 : fs * 0.35}" style="font-size:${fs}px;font-weight:600">${esc(lab)}</text>${n ? `<text text-anchor="middle" y="${fs * (lined.has(i.id) ? 0.8 : 0.95)}" style="font-size:${fs * 0.8}px;fill:var(--no,var(--blue))">${n}</text>` : ''}</g>`;
     if (i.type !== 'top' && P.opts.counter) {
       /* only the Surfaces tab selects countertops; elsewhere a click goes to the cabinet */
       const c = counterPoly(i),
@@ -2932,14 +3035,18 @@ function planSVG(print) {
   const warnings = C.mergeWarnings(allWarnings());
   return s + topSizesSVG(taken, warnings) + stockSVG() + warnSVG(warnings) + overSVG();
 }
+/* An automatic piece looks like a molding, but it is not an item of the design */
+const moldClass = (i) => (AM.isAuto(i.id) ? 'auto' : 'it mold');
 /* A molding from above: its real outline, and a wider invisible one that is easy to click */
 function moldPlan(i, print, off) {
   const on = isSel(i.id) && !print,
     w = i.w / 2,
     line = [...M.sweep(i, 0), ...M.sweep(i, i.d).reverse()],
-    up = M.MOLDS[i.code]?.up,
+    { up, slot } = M.MOLDS[i.code] || {},
+    /* a quarter round lies against the toe kick: each is easy to click on its free side */
+    [back, front] = slot === 'toe' ? [1.5, 0] : slot === 'round' ? [0, 1.5] : [0.75, 0.75],
     a = i.rot > 90 && i.rot <= 270 ? 180 : 0;
-  return `<g class="it mold ${on ? 'sel' : ''} ${off ? 'off' : ''}" data-id="${i.id}" ${i === ui.ghost ? 'style="opacity:.75;pointer-events:none"' : ''}><title>${esc(i.code)} ${esc(nm(i))}, ${fmt(M.moldLength(i))}</title><g transform="translate(${i.x} ${i.y}) rotate(${i.rot})"><rect class="hit" x="${-w - 1}" y="${-i.d / 2 - 0.75}" width="${i.w + 2}" height="${i.d + 1.5}"/><path class="b" d="M${poly(line)}Z"/>${
+  return `<g class="${moldClass(i)} ${on ? 'sel' : ''} ${off ? 'off' : ''}" data-id="${i.id}" ${i === ui.ghost ? 'style="opacity:.75;pointer-events:none"' : ''}><title>${esc(i.code)} ${esc(nm(i))}, ${fmt(M.moldLength(i))}</title><g transform="translate(${i.x} ${i.y}) rotate(${i.rot})"><rect class="hit" x="${-w - 1}" y="${-i.d / 2 - back}" width="${i.w + 2}" height="${i.d + back + front}"/><path class="b" d="M${poly(line)}Z"/>${
     on || i === ui.ghost || (print && !up)
       ? `<text text-anchor="middle" transform="translate(0 ${i.d / 2 + (a ? 1 : 3.2)}) rotate(${a})" style="font-size:3px;font-weight:600">${esc(i.code)}${print ? '' : ' ' + fmt(up ? i.h : i.w)}</text>`
       : ''
@@ -2976,7 +3083,7 @@ function planBox(print) {
     h: Math.max(...Y) - y + 62 + 1.6 * e,
   };
 }
-function elevSVG(f) {
+function elevSVG(f, print) {
   const r = f.rot,
     len = f.len,
     H = f.h,
@@ -3009,7 +3116,12 @@ function elevSVG(f) {
     if (i.z > 0)
       c += `<text text-anchor="middle" x="${u(i)}" y="${H - i.z - 4}" style="font-size:${Math.min(3.4, i.w / 11)}px;fill:var(--dt);paint-order:stroke;stroke:var(--draw);stroke-width:1.4px">${fmt(i.z)} from floor</text>`;
   }
-  for (const i of P.items) {
+  /* moldings that stand out further are in front of the others */
+  const out = (i) => (M.isMold(i) && M.MOLDS[i.code] ? M.MOLDS[i.code].at + i.d : 0),
+    all = [...(print ? [] : autoMolds()), ...P.items].sort((i, j) =>
+      M.isMold(i) && M.isMold(j) ? out(i) - out(j) : M.isMold(i) - M.isMold(j),
+    );
+  for (const i of all) {
     if (M.isMold(i)) {
       /* along cabinets on this wall */
       const q = G.off(f, i.x, i.y);
@@ -3020,7 +3132,7 @@ function elevSVG(f) {
         lines = M.MOLDS[i.code]?.up
           ? []
           : [...new Set(P0.map((p) => p[1]))].filter((y) => y > 0.2 && y < i.h - 0.2);
-      m += `<g class="it mold ${isSel(i.id) ? 'sel' : ''}" data-id="${i.id}" style="cursor:pointer" transform="translate(${u(i) - i.w / 2 - x0} ${H - i.z - i.h})"><title>${esc(i.code)}, ${fmt(M.moldLength(i))}</title><rect class="hit" y="-1" width="${w}" height="${i.h + 2}"/><rect class="b" width="${w}" height="${i.h}"/>${[
+      m += `<g class="${moldClass(i)} ${isSel(i.id) ? 'sel' : ''}" data-id="${i.id}" style="cursor:pointer" transform="translate(${u(i) - i.w / 2 - x0} ${H - i.z - i.h})"><title>${esc(i.code)}, ${fmt(M.moldLength(i))}</title><rect class="hit" y="-1" width="${w}" height="${i.h + 2}"/><rect class="b" width="${w}" height="${i.h}"/>${[
         lines[0],
         lines.at(-1),
       ]
@@ -3084,7 +3196,7 @@ function drawElev() {
       y = f.h - m.z - m.h / 2;
     h += gapSVG(m, (a, b) => [x + a, y + b], 1 / s.getScreenCTM().a, true);
   }
-  if (i && s.querySelector(`.mold[data-id="${CSS.escape(i.id)}"]`)) {
+  if (i && s.querySelector(`[data-id="${CSS.escape(i.id)}"]`)) {
     const x = G.along(f, i.x, i.y),
       y = f.h - i.z - i.h / 2;
     h += gripSVG(i, (a, b) => [x + a, y + b], 1 / s.getScreenCTM().a, {
@@ -3141,7 +3253,7 @@ export const K = {
   },
   selIds: () => selIds(),
   fallJoint,
-  autoCrowns,
+  autoMolds,
   splash,
   toWorld,
   box,
@@ -3150,7 +3262,6 @@ export const K = {
   opensOn,
   overhang,
   coveredBy,
-  molded,
   accBoxes,
   edgeOf,
   workTop,
@@ -3522,17 +3633,23 @@ function ribbonHTML() {
   }[ui.tab]();
 }
 /* Rows that get this molding with one click: no light rail high up, over a refrigerator */
-const moldRows = (s) => moldRuns(s).filter((r) => s !== 'rail' || r.z < 66);
+const oneClick = (s, runs) => runs.filter((r) => s !== 'rail' || r.z < 66);
 /* What molding `code` needs: [{ at, has }], at: its place, has: the one that is already there. On all
    cabinets, or only on the row of cabinet i. */
 function moldPlaces(code, i) {
   const { up, slot } = M.MOLDS[code],
     mine = (r) => !i || r.keys.some((k) => k.startsWith(i.id + ':')),
-    there = (f) => P.items.find((m) => M.isMold(m) && m.code === code && f(m));
+    there = (f) =>
+      [...P.items, ...(AM.AUTO[slot] ? autoMolds() : [])].find(
+        (m) => M.isMold(m) && m.code === code && f(m),
+      );
   if (!up)
-    return moldRows(slot)
+    return oneClick(slot, moldRows(slot))
       .filter(mine)
-      .map((r) => ({ at: alongRun(code, r), has: there((m) => M.covers(m, r.edges, slot)) }));
+      .map((r) => {
+        const E = i ? r.edges.filter((e) => AM.frontOf(e.key)[0] === i.id) : r.edges;
+        return { at: alongRun(code, r), has: there((m) => M.covers(m, E, slot)) };
+      });
   const runs = moldRuns('up'),
     keys = new Set(runs.filter(mine).flatMap((r) => r.keys)),
     ends = i ? edgesOf(i).flatMap((e) => [e.a, e.b]) : [],
@@ -3547,7 +3664,7 @@ const moldedAll = (code) => {
     return a.length > 0 && a.every((q) => q.has);
   }
   const s = M.MOLDS[code].slot,
-    R = moldRows(s);
+    R = oneClick(s, moldRows(s));
   return (
     R.length > 0 &&
     R.every((r) => P.items.some((m) => m.code === code && M.isMold(m) && M.covers(m, r.edges, s)))
@@ -3874,6 +3991,7 @@ function planKey() {
     }),
   );
   if (P.opts.counter && P.items.some((i) => counterPoly(i))) kinds.add('top');
+  if (autoMolds().length) kinds.add('mold');
   return [
     ['base', 'Base cabinets'],
     ['upper', 'Wall cabinets'],
@@ -3983,7 +4101,7 @@ const len = (l, p, v, a = 'set') =>
 const numf = (l, p, v) =>
   `<span>${l}</span><input data-set="${p}" data-k="num" inputmode="decimal" aria-label="${esc(l)}" value="${v}">`;
 function renderProps() {
-  const i = P.items.find((x) => x.id === ui.sel),
+  const i = sel(),
     bad = conflicts();
   let h = placeProps() || noteProps() || wallProps() || (i ? '' : runProps());
   if (i && ui.more.length) h = groupProps(bad);
@@ -4190,6 +4308,7 @@ function moldOn(i, code, on) {
   if (on) for (const { at, has } of a) has || addMold({ ...newMold(c), ...at });
   else {
     const gone = new Set(a.map((q) => q.has));
+    for (const m of gone) m && leaveFronts(m);
     P.items = P.items.filter((m) => !gone.has(m));
   }
   commit();
@@ -4229,6 +4348,10 @@ function moldProps(i) {
         len('Around left end', 'rl', i.rl || 0, 'iset') +
         len('Around right end', 'rr', i.rr || 0, 'iset')
   }${i.rot % 90 ? '' : len('From left', 'px', b.x0, 'iset') + len('From back', 'py', b.y0, 'iset')}${len('From floor', 'z', i.z, 'iset')}<span>Cabinet color</span>${doorSel(i, 'Same as its cabinets')}</div><p class="mut" style="font-size:12.5px;margin:8px 0 0">${
+    AM.isAuto(i.id)
+      ? 'It was added automatically. When you change it, it stays as you made it. '
+      : ''
+  }${
     i.on
       ? 'It follows its cabinets when you move or change them. After you type a size it stays as you set it.'
       : 'Drag it onto a row of cabinets to fit it to them.'
@@ -5190,7 +5313,7 @@ function buildPrint(pictures = [], part = 'all') {
   const list = () =>
       `${quotePicturesHTML(pictures)}<h2>${L('Ürün listesi', 'Item list')}: ${esc(doorNames(c))}</h2>${rowsHTML(c, true)}<div class="nb" style="margin:14px 0 0 auto;width:300px">${totHTML(c)}</div>${S.terms?.trim() ? `<div class="terms">${esc(S.terms.trim())}</div>` : ''}`,
     drawings = () =>
-      `<div class="${full ? 'nb' : 'pb'}"><h2>${L('Plan', 'Floor plan')}</h2><svg class="dw${full ? ' full' : ''}" viewBox="${v.x} ${v.y} ${v.w} ${v.h}">${planSVG(true)}</svg></div>${walls.map((r) => `<div class="nb"><h2>${wallName(r, F)}${r.plain ? ' wall' : ''}</h2><svg class="dw" viewBox="-22 -20 ${r.len + 34} ${r.h + 46}">${elevSVG(r)}</svg></div>`).join('')}`;
+      `<div class="${full ? 'nb' : 'pb'}"><h2>${L('Plan', 'Floor plan')}</h2><svg class="dw${full ? ' full' : ''}" viewBox="${v.x} ${v.y} ${v.w} ${v.h}">${planSVG(true)}</svg></div>${walls.map((r) => `<div class="nb"><h2>${wallName(r, F)}${r.plain ? ' wall' : ''}</h2><svg class="dw" viewBox="-22 -20 ${r.len + 34} ${r.h + 46}">${elevSVG(r, true)}</svg></div>`).join('')}`;
   $('#print').innerHTML =
     printHead(full ? 'Layout' : L('Teklif', 'Quote')) +
     (full ? '' : list()) +
@@ -5200,12 +5323,18 @@ function buildPrint(pictures = [], part = 'all') {
 }
 
 /* ========== Eylemler ========== */
-const sel = () => P.items.find((i) => i.id === ui.sel);
+const itemOf = (id) =>
+    P.items.find((i) => i.id === id) ??
+    (AM.isAuto(id) ? autoMolds().find((i) => i.id === id) : undefined),
+  sel = () => itemOf(ui.sel);
 const isOpening = (i) => OPEN.has(i.type);
 /* ----- Several items at once ----- */
 const selIds = () => (ui.sel ? [...ui.more, ui.sel] : []);
 const isSel = (id) => ui.sel === id || ui.more.includes(id);
-const selItems = () => P.items.filter((i) => isSel(i.id));
+const selItems = () => [
+  ...P.items.filter((i) => isSel(i.id)),
+  ...(selIds().some(AM.isAuto) ? autoMolds().filter((i) => isSel(i.id)) : []),
+];
 /* The selected items that a group move takes along */
 const movers = () => GR.movers(selItems(), isOpening);
 /* Grey on the plan because only base or only wall cabinets are shown */
@@ -5220,8 +5349,8 @@ function pick(ids) {
 /* Takes items that no longer exist out of the selection */
 function pickLeft() {
   const ids = selIds(),
-    left = ids.filter((id) => P.items.some((i) => i.id === id));
-  if (left.length < ids.length) pick(left);
+    left = ids.map((id) => (itemOf(id) ? id : twins.get(id))).filter(itemOf);
+  if (left.join() !== ids.join()) pick(left);
 }
 function showPick() {
   renderRibbon();
@@ -5766,14 +5895,20 @@ const ACT = {
     }
     const code = b.dataset.v,
       s = M.MOLDS[code].slot,
-      R = moldRows(s),
+      R = oneClick(s, moldRuns(s)),
       c = activeCat().items.find((i) => i.code === code);
     if (!R.length) {
       toast('There are no cabinets for this molding yet.');
       return;
     }
-    if (moldedAll(code)) P.items = P.items.filter((m) => !(M.isMold(m) && m.code === code));
-    else {
+    if (moldedAll(code)) {
+      P.items = P.items.filter((m) => !(M.isMold(m) && m.code === code));
+      if (P.opts[s])
+        toast(
+          `The automatic ${s === 'toe' ? 'toe kick' : 'crown'} is back. Turn it off under Add automatically.`,
+          6000,
+        );
+    } else {
       P.items = P.items.filter((m) => !(M.isMold(m) && M.MOLDS[m.code]?.slot === s && m.on));
       for (const r of R) addMold({ ...newMold(c), ...alongRun(code, r) });
       toast(
@@ -6216,6 +6351,7 @@ const ACT = {
       return;
     }
     if (ui.sel) {
+      for (const i of selItems()) if (M.isMold(i)) leaveFronts(i);
       P.items = P.items.filter((i) => !isSel(i.id));
       ui.sel = null;
       commit();
@@ -6255,6 +6391,11 @@ const ACT = {
     if (ui.more.length) {
       copyGroup();
       return;
+    }
+    if (AM.isAuto(i.id)) {
+      /* the copy would push it away, so it stays as a saved one */
+      leaveFronts(i);
+      P.items.push({ ...i, id: uid() });
     }
     const n = { ...i, id: uid() };
     setLoose(n);
@@ -6972,6 +7113,7 @@ document.addEventListener('change', (e) => {
     }
     const old = { ...P.room };
     setPath(P, d.set, v);
+    if (v && AM.AUTO[d.set.replace('opts.', '')]) allAutos(d.set.replace('opts.', ''));
     if (d.set === 'room.top')
       for (const i of P.items)
         if (isCab(i) && UPPER.has(i.type) && i.z !== 54 && Math.abs(topOf(i) - old.top) < 0.1)
@@ -7284,10 +7426,14 @@ document.addEventListener('pointerdown', (e) => {
     /* a box around several items; a finger moves the view, because it has no right button */
     drag = { at: p, ids: add ? selIds() : [], add, sx: e.clientX, sy: e.clientY };
   } else if (g && e.button === 0) {
-    const i = P.items.find((x) => x.id === g.dataset.id);
-    ui.sel = i.id;
+    const q = itemOf(g.dataset.id),
+      /* automatic pieces lie on the cabinets: a drag there still moves the cabinet, a click selects the
+         piece, and one that is selected can be dragged itself */
+      under = AM.isAuto(q.id) && ui.sel !== q.id ? cabinetAt(e) : null,
+      i = under ?? q;
+    ui.sel = q.id;
     renderRibbon();
-    drag = { i, dx: p[0] - i.x, dy: p[1] - i.y, sx: e.clientX, sy: e.clientY };
+    drag = { i, under, dx: p[0] - i.x, dy: p[1] - i.y, sx: e.clientX, sy: e.clientY };
     drawPlan();
     renderProps();
   } else {
@@ -7300,9 +7446,16 @@ document.addEventListener('pointerdown', (e) => {
     }
     drag = { pan: 1, many, x: e.clientX, y: e.clientY, vb: { ...(ui.vb || planBox()) } };
     /* a right-click on a molding, if the view is not moved with it */
-    if (e.button === 2 && g?.classList.contains('mold')) drag.mold = g.dataset.id;
+    if (e.button === 2 && g?.matches('.mold, .auto')) drag.mold = g.dataset.id;
   }
 });
+/* What stands under the pointer, below an automatic piece */
+function cabinetAt(e) {
+  const ids = document
+    .elementsFromPoint(e.clientX, e.clientY)
+    .map((q) => q.closest('#svg [data-id]')?.dataset.id);
+  return P.items.find((i) => i.id === ids.find((id) => id && !AM.isAuto(id)));
+}
 /* The side of a panel, filler or post under the pointer */
 function grabCut(e, p) {
   const cz = e.target.closest('[data-cz]')?.dataset.cz,
@@ -7634,6 +7787,13 @@ document.addEventListener('pointermove', (e) => {
     drawPlan();
   } else if (drag.i) {
     if (!drag.mv && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;
+    if (!drag.mv && drag.under) {
+      ui.sel = drag.under.id;
+      renderRibbon();
+      renderProps();
+    }
+    /* it leaves its cabinets for good, also when it comes to stand on others */
+    if (!drag.mv && M.isMold(drag.i) && !AM.isAuto(drag.i.id)) drag.old = { ...drag.i };
     drag.mv = 1;
     const p = pt(e);
     /* a molding jumps from one row of cabinets to the next under the pointer */
@@ -7681,6 +7841,7 @@ document.addEventListener('pointerup', (e) => {
       }
       tidyRoom();
     }
+    if (d.old?.on && d.i.on?.join() !== d.old.on.join()) leaveFronts(d.old);
     commit();
   }
 });

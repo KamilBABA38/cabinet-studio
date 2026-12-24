@@ -100,6 +100,14 @@ describe('a design in the mirror', () => {
     expect(inside(outline(m.room), 5, 140)).toBe(false);
     expect(inside(outline(P.room), 151, 140)).toBe(false);
   });
+  it('keeps the fronts without a toe kick, also on an L-shaped corner cabinet', () => {
+    const items = [
+        { id: 'l', type: 'corner', x: 18, y: 18, w: 36, d: 36, rot: 0, bare: ['toe:0', 'crown:1'] },
+        { id: 'b', type: 'base', x: 60, y: 12, w: 24, d: 24, rot: 0, bare: ['toe:0'] },
+      ],
+      m = mirrored(project({ items }), isCorner, (id) => id === 'l');
+    expect(m.items.map((i) => i.bare)).toEqual([['toe:1', 'crown:0'], ['toe:0']]);
+  });
   it('is the same design again after two times', async () => {
     const at = fc.integer({ min: 0, max: 6000 }).map((n) => n / 40),
       size = fc.integer({ min: 1, max: 60 });
