@@ -76,7 +76,8 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 - [ ] Quote versions, and a warning when a quote is older than its design
 - [x] A discount per project, own costs and credits, company logo and own text on the quote
 - [ ] Discounts and surcharges by catalog
-- [ ] Contract with payment schedule, order form for the supplier, countertop list
+- [x] Countertop list for the shop: pieces, sizes, material, sinks and the plan, without prices
+- [ ] Contract with payment schedule, order form for the supplier
 - [ ] Catalog versions, with prices pinned per design
 
 ## 6. Presentation

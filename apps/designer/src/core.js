@@ -1886,8 +1886,8 @@ function wallsSVG(print, F) {
 }
 /* The places found last: they stay the same while only the view moves */
 const sizeSpots = { key: '', spots: [] };
-/* Length and depth of every countertop piece, on the piece. The selected one has its large sizes. */
-function topSizesSVG(taken, warnings) {
+/* Every countertop piece: a corner or a piece of its own, or all cabinets in line under it */
+function topPieces() {
   const pieces = [],
     done = new Set();
   for (const i of P.items) {
@@ -1897,6 +1897,14 @@ function topSizesSVG(taken, warnings) {
       items = T?.items || [i],
       [w, d] = own ? [i.w, i.d] : [T.x1 - T.x0, T.y1 - T.y0];
     for (const q of items) done.add(q);
+    pieces.push({ i, T, own, items, w, d });
+  }
+  return pieces;
+}
+/* Length and depth of every countertop piece, on the piece. The selected one has its large sizes. */
+function topSizesSVG(taken, warnings) {
+  const pieces = [];
+  for (const { i, T, own, items, w, d } of topPieces()) {
     if (
       ui.sel
         ? i.type === 'top' && ui.sel === i.id && !ui.more.length
@@ -3384,7 +3392,7 @@ function compareHTML() {
     )}</tbody></table><p class="mut" style="font-size:12.5px;margin:10px 0 0">What your customer pays: the same total as on the quote, with your markup, tax, delivery and installation.${P.items.some((i) => isDoor(i.color)) ? ' Cabinets with their own door style keep it.' : ''}</p></div>`;
 }
 const orderHTML = () =>
-  `<div class="sheet"><h3>Order and installer list</h3><p style="margin:0 0 12px">Cabinets, hinge sides, accessories, moldings and notes, without any prices.</p><div class="row"><button data-act="orderprint">Print order list / PDF</button><button data-act="ordercsv">Order list for Excel</button></div></div>`;
+  `<div class="sheet"><h3>Order and installer list</h3><p style="margin:0 0 12px">Cabinets, hinge sides, accessories, moldings and notes, without any prices.</p><div class="row"><button data-act="orderprint">Print order list / PDF</button><button data-act="ordercsv">Order list for Excel</button></div><h3 style="margin-top:20px">Countertop list</h3><p style="margin:0 0 12px">For the countertop shop: every piece with its size, material and sink, and the plan. No prices.</p><div class="row"><button data-act="topprint">Print countertop list / PDF</button></div></div>`;
 function catalogHTML() {
   const c = activeCat();
   return `<div class="page"><div class="row" style="justify-content:space-between;margin-bottom:12px"><h2 style="margin:0;font-size:21px">${L('Katalog', 'Catalog')}</h2><button class="pri" data-act="import">Load prices</button></div>
@@ -3857,6 +3865,41 @@ function buildOrderPrint() {
           )}${cabinets.some((r) => r.acc.length) ? '<p>The accessories inside the cabinets above are counted in this table.</p>' : ''}`
         : ''
     }`;
+}
+/* The plan as on paper, with nothing selected */
+function planPrint() {
+  const v = planBox(true),
+    { sel, more } = ui;
+  ui.sel = null;
+  const s = `<svg class="dw" viewBox="${v.x} ${v.y} ${v.w} ${v.h}">${planSVG(true)}</svg>`;
+  Object.assign(ui, { sel, more });
+  return s;
+}
+/* For the countertop shop: every piece with its size, material and sink, without any price */
+function buildTopPrint() {
+  const c = calc(),
+    num = numbers(),
+    name = (q) => pair(styleOf('counter', q.cmat || P.style.counter)[1]),
+    feet = (n) => (Math.round(n * 10) / 10).toFixed(1),
+    rows = topPieces().map(({ i, items, w, d }, k) => {
+      const sinks = items.filter((q) => /sink/.test(q.type) || q.type === 'vanitycombo'),
+        sqft = items.reduce((a, q) => a + area(counterPoly(q)), 0) / 144;
+      return `<tr><td>${k + 1}</td><td><b>${esc(`${fmt(w)} × ${fmt(d)}`)}</b>${isCorner(i) ? ' corner' : ''}</td><td>${fmt(i.type === 'top' ? i.h : topThick())}</td><td>${esc([...new Set(items.map(name))].join(', '))}</td><td>${items
+        .filter((q) => num.has(q.id))
+        .map((q) => num.get(q.id))
+        .sort((a, b) => a - b)
+        .join(
+          ', ',
+        )}</td><td>${esc(sinks.map((q) => `${fmt(q.w)} ${q.type === 'farmsink' ? 'farm sink' : 'sink'} base`).join(', '))}</td><td class="num">${feet(sqft)}</td></tr>`;
+    });
+  if (!rows.length) return false;
+  $('#print').innerHTML =
+    `${printHead('Countertop list')}<h2>Countertops</h2><table><thead><tr>${['Piece', 'Length × depth', 'Thickness', 'Material', 'On cabinets', 'Sink'].map((h) => `<th>${h}</th>`).join('')}<th class="num">Sq ft</th></tr></thead><tbody>${rows.join('')}${
+      c.low
+        ? `<tr><td></td><td><b>4" backsplash</b></td><td></td><td>${esc(name({}))}</td><td></td><td>${feet((c.low * 144) / 4 / 12)} ft long in total</td><td class="num">${feet(c.low)}</td></tr>`
+        : ''
+    }<tr><td></td><td><b>Total</b></td><td></td><td></td><td></td><td></td><td class="num"><b>${feet(c.sqft)}</b></td></tr></tbody></table><p>The cabinet numbers are the ones on the plan. These sizes come from the design: measure on site before cutting.</p><div class="nb"><h2>Plan</h2>${planPrint()}</div>`;
+  return true;
 }
 function buildPrint(pictures = []) {
   const c = calc(),
@@ -4816,6 +4859,14 @@ const ACT = {
   },
   async orderprint() {
     buildOrderPrint();
+    await Promise.allSettled([...document.querySelectorAll('#print img')].map((i) => i.decode()));
+    window.print();
+  },
+  async topprint() {
+    if (!buildTopPrint()) {
+      toast('This design has no countertops.');
+      return;
+    }
     await Promise.allSettled([...document.querySelectorAll('#print img')].map((i) => i.decode()));
     window.print();
   },

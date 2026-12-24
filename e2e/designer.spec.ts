@@ -885,6 +885,27 @@ test('typing goes on in the next field, and one click is enough after typing', a
   await expect(tax).toHaveValue('8');
 });
 
+test('the countertop list has every piece and no prices', async ({ page }) => {
+  await page.evaluate(() => {
+    window.print = () => undefined;
+  });
+  await openView(page, 'Price list');
+  await page.getByLabel('Counter $/sq ft').fill('50');
+  await page.getByLabel('Counter $/sq ft').press('Enter');
+  await page.getByRole('button', { name: 'Print countertop list' }).click();
+  const paper = page.locator('#print'),
+    rows = paper.locator('tbody tr');
+  await expect(rows.first()).toContainText('36" × 36" corner');
+  await expect(rows.filter({ hasText: '60" × 25 1/2"' })).toContainText('13, 14');
+  await expect(rows.filter({ hasText: '75" × 25 1/2"' })).toContainText('36" sink base');
+  await expect(paper).not.toContainText('$');
+  // The pieces add up to what the price list charges for.
+  const feet = (await rows.locator('td:last-child').allTextContents()).map(Number);
+  const total = feet.pop() ?? 0;
+  expect(Math.abs(feet.reduce((a, b) => a + b, 0) - total)).toBeLessThan(0.3);
+  await expect(page.locator('#main .sheet').first()).toContainText(`${total.toFixed(1)} sq ft`);
+});
+
 test('own costs are on the quote, with or without tax', async ({ page }) => {
   await removeCabinetPrices(page);
   await openView(page, 'Price list');
