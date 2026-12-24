@@ -141,6 +141,30 @@ export function openRoom(p, depth = 120, other = false) {
   }
   return clockwise(c);
 }
+/* The walls around outline p, as lines [a, b] through their middle, so that the space between them
+   keeps the size of p. Open sides get no wall. */
+export function roomWalls(p, t = WALL) {
+  const n = p.length,
+    L = p.map((a, j) => {
+      const b = p[(j + 1) % n],
+        l = Math.hypot(b.x - a.x, b.y - a.y),
+        u = [(b.x - a.x) / l, (b.y - a.y) / l],
+        o = a.open ? 0 : t / 2;
+      return { u, x: a.x + u[1] * o, y: a.y - u[0] * o, open: a.open };
+    }),
+    V = p.map((a, j) => {
+      const A = L[(j + n - 1) % n],
+        B = L[j],
+        s = A.u[0] * B.u[1] - A.u[1] * B.u[0];
+      if (Math.abs(s) < 0.02)
+        return A.open
+          ? { x: B.x, y: B.y }
+          : { x: a.x + A.u[1] * (t / 2), y: a.y - A.u[0] * (t / 2) };
+      const k = ((B.x - A.x) * B.u[1] - (B.y - A.y) * B.u[0]) / s;
+      return { x: A.x + A.u[0] * k, y: A.y + A.u[1] * k };
+    });
+  return V.map((a, j) => [a, V[(j + 1) % n]]).filter((_, j) => !p[j].open);
+}
 /* Walls that stand outside the room are a room of their own: connected ones share one floor.
    Returns a list of outlines like room.pts. */
 export function wallFloors(P) {

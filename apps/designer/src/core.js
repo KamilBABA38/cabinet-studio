@@ -3,6 +3,7 @@ import { box, ext, sameRot, toWorld } from './geometry.js';
 import * as D from './doorstyles.js';
 import { LC_DATE, LC_REV, lineCraftItems } from './linecraft.js';
 import * as M from './moldings.js';
+import { accessoryText, orderList } from './orderlist.js';
 import {
   MATS,
   cutPhoto,
@@ -623,7 +624,7 @@ function save() {
   store.set('projects', a);
   store.set('last', P.id);
 }
-function commit() {
+function followMolds() {
   if (P.items.some((i) => M.isMold(i) && i.on))
     P.items = M.follow(
       P.items,
@@ -631,6 +632,9 @@ function commit() {
       (code, r) => alongRun(code, r),
       (m) => ({ ...m, id: uid() }),
     );
+}
+function commit() {
+  followMolds();
   if (!P.items.some((i) => i.id === ui.sel)) ui.sel = null;
   const s = JSON.stringify(P);
   if (s !== snap0) {
@@ -1256,9 +1260,20 @@ function fronts(i) {
   else if (TRIM.has(t)) o.push({ k: 'blank', x: 0, y: 0, w, h });
   return o;
 }
+/* Which side the user can choose on a cabinet: of its hinges, of its blind part, or none */
+const hingeKind = (i) =>
+  !isCab(i)
+    ? ''
+    : /blind/.test(i.type)
+      ? 'blind'
+      : DTYPE[i.type] ||
+          (['base', 'basefull', 'wall', 'wallglass', 'tall'].includes(i.type) && i.w <= 22)
+        ? 'hinge'
+        : '';
 const numbers = () => new Map(P.items.filter(isCab).map((i, n) => [i.id, n + 1]));
 
 /* ========== Hesap ========== */
+/* Everything on the quote */
 function calc() {
   const map = priceMap(),
     find = (code) => map.get(code.toUpperCase()),
@@ -1284,6 +1299,7 @@ function calc() {
       false,
       doorOf(i),
     );
+  const own = new Set(lines.map((l) => l.key));
   for (const i of P.items.filter(isCab))
     for (const { code, q } of i.acc || [])
       add(
@@ -1370,6 +1386,8 @@ function calc() {
     tax = (goods * pr.tax) / 100;
   return {
     rows,
+    /* everything that is not a cabinet: accessories, moldings, extras */
+    parts: rows.filter((r) => !own.has(r.key)),
     list,
     cost,
     cab,
@@ -1384,6 +1402,59 @@ function calc() {
     styles: D.stylesIn(rows, kitchen),
   };
 }
+
+/* The quote after switching the kitchen to another door style. It is worked out on a copy that really
+   is switched: cabinets with their own style keep it, and moldings join or split as they would. */
+function calcIn(st) {
+  if (st === P.style.color) return calc();
+  const now = P;
+  P = structuredClone(P);
+  P.style.color = st;
+  try {
+    followMolds();
+    return calc();
+  } finally {
+    P = now;
+  }
+}
+/* The order and installer list. It must stay free of prices: see orderlist.js */
+function orderRows() {
+  const map = priceMap(),
+    num = numbers(),
+    c = calc();
+  const list = orderList(
+    P.items.filter(isCab).map((i) => {
+      const m = map.get(i.code.toUpperCase()),
+        z = m || i,
+        side = hingeKind(i);
+      return {
+        n: num.get(i.id),
+        code: i.code,
+        name: nm(m?.name ? m : i),
+        style: doorName(doorOf(i)),
+        size: z.w && z.type !== 'accessory' ? [z.w, z.h, z.d] : null,
+        hinge:
+          side && (side === 'blind' ? 'Blind side ' : '') + (i.hinge === 'R' ? 'Right' : 'Left'),
+        note: i.note || '',
+        acc: i.acc || [],
+      };
+    }),
+    c.parts.map((r) => ({
+      code: r.code,
+      name: nm(r),
+      style: r.style ? doorName(r.style) : '',
+      qty: r.qty,
+      nums: r.nums,
+      stock: !!r.auto || !!M.MOLDS[r.code],
+    })),
+  );
+  /* two: there is more than one door style to tell apart */
+  return { ...list, finish: orderFinish(c), two: c.styles.length > 1 };
+}
+/* Door styles and, where the catalog has both, how the cabinets are delivered */
+const orderFinish = (c) =>
+  doorNames(c) +
+  (activeCat().items.some((i) => i.asm) ? (P.opts.asm ? ', assembled' : ', flat pack') : '');
 
 /* ========== 2D çizim ========== */
 /* diagonal slats of a wine rack, clipped to the box */
@@ -2093,6 +2164,8 @@ const IC = {
   del: 'M4 6h12M8 6V3.5h4V6M5.5 6l1 11h7l1-11',
   fit: 'M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4M7 7h6v6H7z',
   quote: 'M5 2.5h7l3 3v12H5zM8 9h4M8 12h4M8 15h2',
+  list: 'M3 4h2v2H3zM3 9h2v2H3zM3 14h2v2H3zM8 5h9M8 10h9M8 15h9',
+  sheet: 'M3 3h14v14H3zM3 8h14M3 12.5h14M8 3v14',
   room: 'M3 3h14v8h-6v6H3z',
   wall: 'M2.5 15L9 6l3 4 5.5-6',
   rect: 'M3 4.5h14v11H3z',
@@ -2292,7 +2365,11 @@ function ribbonHTML() {
           tb('cam3', 'From above', 'down', { v: 'top' }),
       ) +
       grp('Photo', tb('render', 'Realistic photo', 'render')) +
-      grp('Customer', tb('print', 'Print quote', 'quote')),
+      grp('Customer', tb('print', 'Print quote', 'quote')) +
+      grp(
+        'Order and installer list, no prices',
+        tb('orderprint', 'Print list', 'list') + tb('ordercsv', 'List for Excel', 'sheet'),
+      ),
   }[ui.tab]();
 }
 /* Rows that get this molding with one click: no light rail high up, over a refrigerator */
@@ -2502,7 +2579,7 @@ function renderProps() {
   }
   ${i.type === 'top' ? len('Length', 'w', i.w, 'iset') + len('Depth', 'd', i.d, 'iset') + len('Thickness', 'h', i.h, 'iset') : isCab(i) && !CUT.has(i.type) ? `<span>${L('Ölçü', 'Size')}</span><div>${fmt(i.w)} × ${fmt(i.h)} × ${fmt(i.d)}</div>` : len(L('Genişlik', 'Width'), 'w', i.w, 'iset') + len(L('Yükseklik', 'Height'), 'h', i.h, 'iset') + (OPEN.has(i.type) ? '' : len(L('Derinlik', 'Depth'), 'd', i.d, 'iset'))}
   ${OPEN.has(i.type) || i.rot % 90 ? '' : len(L('Soldan', 'From left'), 'px', b.x0, 'iset') + len(L('Arkadan', 'From back'), 'py', b.y0, 'iset')}${on && (OPEN.has(i.type) || !simple()) ? len('To left corner', 'sl', on2.s0, 'iset') + len('To right corner', 'sr', on.len - on2.s1, 'iset') : ''}${len(L('Yerden', 'From floor'), 'z', i.z, 'iset')}${OPEN.has(i.type) ? `<span>Top at</span><div>${fmt(topOf(i))}</div>` : !simple() || i.rot % 90 ? `<span>Turned</span><input data-iset="rot" data-k="deg" aria-label="Turned" value="${Math.round(i.rot * 10) / 10}°">` : ''}
-  ${isCab(i) && (/blind/.test(i.type) || DTYPE[i.type] || (['base', 'basefull', 'wall', 'wallglass', 'tall'].includes(i.type) && i.w <= 22)) ? `<span>${/blind/.test(i.type) ? L('Kör taraf', 'Blind side') : L('Menteşe', 'Hinge')}</span><select data-iset="hinge" aria-label="hinge">${opt('L', L('Sol', 'Left'), i.hinge)}${opt('R', L('Sağ', 'Right'), i.hinge)}</select>` : ''}
+  ${hingeKind(i) ? `<span>${hingeKind(i) === 'blind' ? L('Kör taraf', 'Blind side') : L('Menteşe', 'Hinge')}</span><select data-iset="hinge" aria-label="hinge">${opt('L', L('Sol', 'Left'), i.hinge)}${opt('R', L('Sağ', 'Right'), i.hinge)}</select>` : ''}
   ${isCab(i) ? `<span>Door style</span>${doorSel(i, 'Same as kitchen')}` : ''}
   ${OPEN.has(i.type) || i.type === 'top' ? '' : `<span>${L('Özel fiyat $', 'Price override $')}</span><input data-iset="price" data-k="price" inputmode="decimal" placeholder="${isCab(i) ? L('katalogdan', 'from catalog') : '0'}" value="${i.price ?? ''}">`}
   ${isCab(i) ? `<span>${L('Not', 'Note')}</span><input data-iset="note" value="${esc(i.note)}">` : ''}</div>${doorRow(i)}
@@ -2726,8 +2803,27 @@ function listHTML() {
  <div class="sheet">${rowsHTML(c)}</div><div class="two"><div class="sheet"><h3>${L('Müşteri ve firma', 'Customer and company')}</h3><div class="f"><span>${L('Müşteri', 'Customer')}</span><input data-set="customer" value="${esc(P.customer)}"><span>${L('Adres', 'Address')}</span><input data-set="address" value="${esc(P.address)}"><span>${L('Firma adın', 'Your company')}</span><input data-sset="company" value="${esc(S.company)}"><span>${L('Telefonun', 'Your phone')}</span><input data-sset="phone" value="${esc(S.phone)}"></div>
  <h3 style="margin-top:20px">${L('Fiyat ayarları', 'Pricing')}</h3>${cat.items.some((i) => i.asm) ? `<label class="row" style="margin-bottom:10px"><input type="checkbox" data-set="opts.asm" data-k="bool" ${P.opts.asm ? 'checked' : ''}>Order cabinets assembled (adds $25 or $50 each)</label>` : ''}<div class="f">${numf(L('Alış çarpanı', 'Cost multiplier'), 'price.mult', p.mult)}${numf('Style upcharge %', 'price.styleUp', p.styleUp)}${numf(L('Kâr %', 'Markup %'), 'price.markup', p.markup)}${numf(L('Vergi %', 'Tax %'), 'price.tax', p.tax)}${numf(L('Tezgâh $/sq ft', 'Counter $/sq ft'), 'price.counter', p.counter)}${numf(L('Teslimat $', 'Delivery $'), 'price.delivery', p.delivery)}${numf(L('Montaj $', 'Installation $'), 'price.install', p.install)}</div>
  <p class="mut" style="font-size:12.5px;margin:10px 0 0">${L('Alış çarpanı: liste fiyatının yüzde kaçını ödediğin. Yarı fiyata alıyorsan 0.5 yaz. Vergi, teslimat ve montaja uygulanmaz.', 'Cost multiplier: what you pay relative to list. At half price, enter 0.5. Tax is not applied to delivery or installation.')}${cat.id === 'linecraft' ? ' LineCraft prices here are already your partner prices, so keep it at 1.' : ''}</p></div>
- <div class="sheet">${totHTML(c)}<div style="border-top:1px solid var(--line);margin-top:12px;padding-top:10px" class="mut"><small>${L('Sadece sen görürsün, teklifte çıkmaz', 'Only you see this; not on the quote')}</small><table class="tot"><tr><td>${L('Kabinet alış maliyeti', 'Cabinet cost')}</td><td class="num">${usd(c.cost)}</td></tr><tr><td>${L('Kabinet kârı', 'Cabinet profit')}</td><td class="num">${usd(c.cab - c.cost)}</td></tr></table></div></div></div></div>`;
+ <div class="sheet">${totHTML(c)}<div style="border-top:1px solid var(--line);margin-top:12px;padding-top:10px" class="mut"><small>${L('Sadece sen görürsün, teklifte çıkmaz', 'Only you see this; not on the quote')}</small><table class="tot"><tr><td>${L('Kabinet alış maliyeti', 'Cabinet cost')}</td><td class="num">${usd(c.cost)}</td></tr><tr><td>${L('Kabinet kârı', 'Cabinet profit')}</td><td class="num">${usd(c.cab - c.cost)}</td></tr></table></div></div></div>${c.rows.length ? `<div class="two">${compareHTML()}${orderHTML()}</div>` : ''}</div>`;
 }
+/* The same kitchen in every door style: what the quote says after switching. No cost here. */
+function compareHTML() {
+  if (!hasPrices(activeCat())) return '<div></div>';
+  return `<div class="sheet"><h3>This kitchen in every door style</h3><table class="cmp"><tbody>${STYLE.color
+    .map(([st, name, color]) => {
+      const c = calcIn(st),
+        no = [...new Set(c.rows.filter((r) => r.unit == null).map((r) => r.code))];
+      return `<tr><td><i style="background:${color}"></i>${esc(name)}</td><td class="num">${
+        c.missing
+          ? `<small>${c.missing} ${c.missing > 1 ? 'items have' : 'item has'} no price: ${esc(no.slice(0, 5).join(', '))}${no.length > 5 ? ` and ${no.length - 5} more` : ''}</small>`
+          : `<b>${usd(c.total)}</b>`
+      }</td><td>${st === P.style.color ? '<span class="mut">In use</span>' : `<button data-act="style" data-k="color" data-v="${st}" aria-label="Use ${esc(name)}">Use this</button>`}</td></tr>`;
+    })
+    .join(
+      '',
+    )}</tbody></table><p class="mut" style="font-size:12.5px;margin:10px 0 0">What your customer pays: the same total as on the quote, with your markup, tax, delivery and installation.${P.items.some((i) => isDoor(i.color)) ? ' Cabinets with their own door style keep it.' : ''}</p></div>`;
+}
+const orderHTML = () =>
+  `<div class="sheet"><h3>Order and installer list</h3><p style="margin:0 0 12px">Cabinets, hinge sides, accessories, moldings and notes, without any prices.</p><div class="row"><button data-act="orderprint">Print order list / PDF</button><button data-act="ordercsv">Order list for Excel</button></div></div>`;
 function catalogHTML() {
   const c = activeCat();
   return `<div class="page"><div class="row" style="justify-content:space-between;margin-bottom:12px"><h2 style="margin:0;font-size:21px">${L('Katalog', 'Catalog')}</h2><button class="pri" data-act="import">Load prices</button></div>
@@ -3080,6 +3176,43 @@ function usedMaterials() {
   const s = JSON.stringify([P.style, P.items.map((i) => i.cmat)]);
   return [...MATS.values()].filter((m) => s.includes(`"u:${m.id}"`));
 }
+const printHead = (title) =>
+  `<div class="hd"><div><h1>${esc(S.company || title)}</h1>${esc(S.phone)}</div><div style="text-align:right"><b>${esc(P.name)}</b><br>${esc(P.customer)}<br>${esc(P.address)}<br>${new Date().toLocaleDateString(S.lang === 'tr' ? 'tr-TR' : 'en-US')}</div></div>`;
+function buildOrderPrint() {
+  const { cabinets, parts, finish, two } = orderRows(),
+    door = (v) => (two ? [v] : []),
+    cell = (r) => (two ? `<td>${esc(r.style)}</td>` : ''),
+    table = (head, rows) =>
+      `<table><thead><tr>${head.map((h) => `<th${h === 'Qty' ? ' class="num"' : ''}>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>`;
+  $('#print').innerHTML =
+    `${printHead('Order list')}<h2>Order and installer list: ${esc(finish)}</h2>${table(
+      [
+        'No',
+        'Code',
+        'Description',
+        ...door('Door style'),
+        'Size (W×H×D)',
+        'Qty',
+        'Hinge',
+        'Accessories inside',
+        'Notes',
+      ],
+      cabinets.map(
+        (r) =>
+          `<tr><td>${r.nums.join(', ')}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.name)}</td>${cell(r)}<td>${r.size ? r.size.map(fmt).join(' × ') : ''}</td><td class="num">${r.qty}</td><td>${r.hinge}</td><td>${esc(accessoryText(r.acc))}</td><td>${esc(r.note)}</td></tr>`,
+      ),
+    )}${
+      parts.length
+        ? `<h2>Moldings and accessories</h2>${table(
+            ['For cabinet', 'Code', 'Description', ...door('Door style'), 'Sold as', 'Qty'],
+            parts.map(
+              (r) =>
+                `<tr><td>${r.nums.join(', ')}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.name)}</td>${cell(r)}<td>${r.stock ? '8 ft pieces' : ''}</td><td class="num">${r.qty}</td></tr>`,
+            ),
+          )}${cabinets.some((r) => r.acc.length) ? '<p>The accessories inside the cabinets above are counted in this table.</p>' : ''}`
+        : ''
+    }`;
+}
 function buildPrint() {
   const c = calc(),
     v = planBox(true),
@@ -3089,8 +3222,7 @@ function buildPrint() {
     );
   const sel = ui.sel;
   ui.sel = null;
-  $('#print').innerHTML =
-    `<div class="hd"><div><h1>${esc(S.company || L('Teklif', 'Quote'))}</h1>${esc(S.phone)}</div><div style="text-align:right"><b>${esc(P.name)}</b><br>${esc(P.customer)}<br>${esc(P.address)}<br>${new Date().toLocaleDateString(S.lang === 'tr' ? 'tr-TR' : 'en-US')}</div></div>
+  $('#print').innerHTML = `${printHead(L('Teklif', 'Quote'))}
  ${K.shot ? `<img src="${K.shot}" alt="">` : ''}<h2>${L('Ürün listesi', 'Item list')}: ${esc(doorNames(c))}</h2>${rowsHTML(c, true)}<div class="nb" style="margin:14px 0 0 auto;width:300px">${totHTML(c)}</div>
  <div class="pb"><h2>${L('Plan', 'Floor plan')}</h2><svg class="dw" viewBox="${v.x} ${v.y} ${v.w} ${v.h}">${planSVG(true)}</svg></div>${walls.map((r) => `<div class="nb"><h2>${wallName(r, F)}${r.plain ? ' wall' : ''}</h2><svg class="dw" viewBox="-22 -20 ${r.len + 34} ${r.h + 46}">${elevSVG(r)}</svg></div>`).join('')}`;
   ui.sel = sel;
@@ -3291,6 +3423,17 @@ function finishWalls(closed) {
     toast(
       'The walls cross each other or the room is too small. Undo the last corner and try again.',
     );
+    return;
+  }
+  /* cabinets keep their room: one drawn somewhere else is added to it */
+  const has = (o) => P.items.some((i) => G.inside(o, i.x, i.y));
+  if (has(G.outline(P.room)) && !has(p)) {
+    for (const [a, b] of G.roomWalls(p))
+      P.walls.push({ id: uid(), ax: a.x, ay: a.y, bx: b.x, by: b.y, t: G.WALL, h: null });
+    ui.tool = null;
+    ui.vb = null;
+    commit();
+    toast('Room added. To replace a room, draw the new one around its cabinets.');
     return;
   }
   /* wall 1 starts at the back left corner */
@@ -3754,6 +3897,62 @@ const ACT = {
       return;
     buildPrint();
     window.print();
+  },
+  orderprint() {
+    buildOrderPrint();
+    window.print();
+  },
+  ordercsv() {
+    const { cabinets, parts, finish, two } = orderRows(),
+      door = (v) => (two ? [v] : []);
+    download(
+      fileName(P.name) + ' - order list.csv',
+      csv([
+        ['Project', P.name],
+        ['Customer', P.customer],
+        ['Address', P.address],
+        ['Door style', finish],
+        [],
+        [
+          'No',
+          'Code',
+          'Description',
+          ...door('Door style'),
+          'Width',
+          'Height',
+          'Depth',
+          'Qty',
+          'Hinge',
+          'Accessories inside',
+          'Notes',
+        ],
+        ...cabinets.map((r) => [
+          r.nums.join(' '),
+          r.code,
+          r.name,
+          ...door(r.style),
+          ...(r.size || ['', '', '']),
+          r.qty,
+          r.hinge,
+          accessoryText(r.acc),
+          r.note,
+        ]),
+        ...parts.map((r) => [
+          r.nums.join(' '),
+          r.code,
+          r.name,
+          ...door(r.style),
+          '',
+          '',
+          '',
+          r.qty,
+          '',
+          '',
+          r.stock ? '8 ft pieces' : '',
+        ]),
+      ]),
+      'text/csv',
+    );
   },
   csv() {
     const c = calc(),
