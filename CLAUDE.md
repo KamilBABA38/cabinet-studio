@@ -36,6 +36,9 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
   far its trays are out: only 3D and photos show them.
 - `src/dovetail.js`: the dovetailed corners of a drawer box and how far each drawer comes out; pure and
   unit-tested. `slid` on a cabinet lists the numbers of its fronts that stand out (3D and photos only).
+- `src/connect.js`: countertops that the user connected into one piece (`join` on their items is the name of the
+  group); pure and unit-tested. The stone in the gap and the outline are derived (`joined()` in `core.js`), never
+  saved. A fill is a piece with `poly` and `of`; what sums or draws countertops must ask `joined()` too.
 - `src/waterfall.js`: waterfall sides (an item of type `fall`), where one meets a countertop with a mitered
   corner (`joint`, never saved), and the bar top of a low wall (`cap` on a wall, `barTops()` in `core.js`:
   a derived countertop piece that is never an item); pure and unit-tested.

@@ -116,9 +116,10 @@ function tile(k, f) {
       )
       /* what a thicker countertop hides is not tiled */
       .map((i) => ({ ...G.span(i, f), y0: low(i.work) })),
-    /* where the run on the next wall stands in the corner with its side */
+    /* where the run on the next wall stands in the corner with its side, and the stone between two
+       connected countertops */
     ends = counterEdges(k, f, GAP, GAP)
-      .filter((q) => !q.back)
+      .filter((q) => !q.back || q.fill)
       .map((q) => ({ s0: q.s0, s1: q.s1, y0: low(q.work) })),
     all = [...spans, ...ends],
     ups = k.items
@@ -157,7 +158,8 @@ function counterEdges(k, f, reach = 1, joint = JOINT) {
         s1,
         work: i.work,
         mat: i.mat,
-        back: backTo(i, f) || (i.type === 'top' && s[1] - s[0] >= long),
+        back: !!i.fill || backTo(i, f) || (i.type === 'top' && s[1] - s[0] >= long),
+        fill: !!i.fill,
       });
     });
   }
@@ -226,7 +228,8 @@ function mitre(list, F, thick) {
      top     outline of its own countertop in the room, or null
      mat     material of that countertop
      upper   it hangs on the wall
-     corner  it is a corner cabinet */
+     corner  it is a corner cabinet
+     fill    it is the stone between two connected countertops */
 export function backsplash(k) {
   if (k.style === 'none') return [];
   const F = k.faces.filter((f) => !f.open);

@@ -110,6 +110,19 @@ describe('copying', () => {
   });
 });
 
+describe('copies of connected countertops', () => {
+  it('are connected to each other and not to the originals', () => {
+    let n = 0;
+    const list = copies(
+      [{ id: 'a', join: 'j' }, { id: 'b', join: 'j' }, { id: 'c', join: 'k' }, { id: 'd' }],
+      () => `n${n++}`,
+    );
+    expect(list[0].join).toBe(list[1].join);
+    expect(new Set(['j', 'k', list[0].join, list[2].join]).size).toBe(4);
+    expect(list[3]).not.toHaveProperty('join');
+  });
+});
+
 describe('touching cabinets', () => {
   it('takes the whole row, also around a corner, and nothing across a gap', () => {
     const items = [

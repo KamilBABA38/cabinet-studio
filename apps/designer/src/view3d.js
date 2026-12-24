@@ -8,6 +8,7 @@ import * as MOL from './moldings.js';
 import { knobY } from './knobs.js';
 import { chance, tileOf } from './tiles.js';
 import { returnBoards } from './returnpanel.js';
+import { areaOf, minus } from './connect.js';
 import { edgeProfile, edgeSides, edgeStrips } from './edges.js';
 import { BOARD, pins, reach, side } from './dovetail.js';
 import { fbm, noise } from './noise.js';
@@ -1858,6 +1859,9 @@ function THREEv() {
     const cover = i.type === 'top' ? null : K.coveredBy(i),
       wet = ['sink', 'vanitycombo', 'farmsink', 'cornersink'].includes(i.type);
     let p = K.counterPoly(i);
+    /* in connected countertops only the sinks are drawn here: whole() makes the stone */
+    const part = ones.some((o) => o.items.includes(i) || o.items.includes(cover));
+    if (part && !wet) return;
     if (cover && wet) p = [];
     if (!p) return;
     const g = new T.Group(),
@@ -1903,11 +1907,12 @@ function THREEv() {
         [-w - o.l, d + o.f],
       ];
       /* seen from above, for a separate piece that has to leave room for the sink */
-      hole = cover && [
+      const front = part ? d + Math.max(o.f, 1.5) + 0.5 : zf;
+      hole = (cover || part) && [
         [-a, z0],
         [a, z0],
-        [a, zf],
-        [-a, zf],
+        [a, front],
+        [-a, front],
       ];
       const b = a - 1;
       bowl(g, b, z0 + 1, zf - 1.2, y + 1, 9, mats.por, 1);
@@ -1933,7 +1938,11 @@ function THREEv() {
       ].map(([u, v]) => [(u + v) * s, (v - u) * s]);
     }
     root.add(g);
-    if (cover) return hole.map((q) => wu(...q));
+    if (cover || part)
+      return Object.assign(
+        hole.map((q) => wu(...q)),
+        { front: t === 'farmsink' },
+      );
     const holes = hole && t !== 'farmsink' ? [hole] : [];
     if (t === 'top') {
       const c = GEO.cosd(i.rot),
@@ -1947,41 +1956,57 @@ function THREEv() {
           ]),
         );
     }
-    slab(
-      g,
-      cntOf(i),
-      p,
-      holes,
-      y + th,
-      th,
-      wu,
-      ([X, Y]) => {
+    slab(g, cntOf(i), p, holes, y + th, th, wu, openAt(y, [i]), K.edgeOf(i), true);
+  }
+  /* Nothing stands at a point beside a countertop whose underside is at height y. own: its own pieces */
+  const openAt =
+    (y, own) =>
+    ([X, Y]) =>
+      GEO.inRoom(K.P.room, X, Y, 0.3) &&
+      /* in a wall, or right at it */
+      !F.some((f) => {
+        const o = GEO.off(f, X, Y);
+        return f.wall && o < 0.3 && o > -f.t && onFace(f, X, Y);
+      }) &&
+      ![...K.P.items, ...extra].some((q) => {
+        /* the mitre with a waterfall is flat */
+        if (q.type === 'fall') return K.fallJoint(q) && inPoly(fallQuad(q), X, Y);
+        if (own.includes(q) || Math.abs(K.topOf(q) - y) > 0.2) return false;
+        const c = K.counterPoly(q);
         return (
-          GEO.inRoom(K.P.room, X, Y, 0.3) &&
-          /* in a wall, or right at it */
-          !F.some((f) => {
-            const o = GEO.off(f, X, Y);
-            return f.wall && o < 0.3 && o > -f.t && onFace(f, X, Y);
-          }) &&
-          ![...K.P.items, ...K.barTops()].some((q) => {
-            /* the mitre with a waterfall is flat */
-            if (q.type === 'fall') return K.fallJoint(q) && inPoly(fallQuad(q), X, Y);
-            if (q.id === i.id || Math.abs(K.topOf(q) - y) > 0.2) return false;
-            const c = K.counterPoly(q);
-            return (
-              c &&
-              inPoly(
-                c.map((v) => K.toWorld(q, ...v)),
-                X,
-                Y,
-              )
-            );
-          })
+          c &&
+          inPoly(
+            c.map((v) => K.toWorld(q, ...v)),
+            X,
+            Y,
+          )
         );
-      },
-      K.edgeOf(i),
-      true,
-    );
+      });
+  /* Connected countertops are one slab: no seams, and one edge all around */
+  function whole(one) {
+    const g = new T.Group(),
+      cut = one.items.flatMap((i) => cuts.get(i.id) || []),
+      notches = cut.filter((q) => q.front),
+      rings = notches.length ? minus(one.polys, notches) : one.rings,
+      outer = rings.filter((p) => areaOf([p]) > 0),
+      inner = [...rings.filter((p) => areaOf([p]) < 0), ...cut.filter((q) => !q.front)];
+    /* a click selects the cabinet under it */
+    g.userData.id = one.items[0].id;
+    g.userData.under = one.items;
+    for (const p of outer)
+      slab(
+        g,
+        cntOf(one.items[0]),
+        p,
+        inner.filter((h) => inPoly(p, ...h[0])),
+        one.top,
+        one.th,
+        (x, z) => [x, z],
+        openAt(one.top - one.th, [...one.items, ...one.fills]),
+        K.edgeOf(one.items[0]),
+        true,
+      );
+    root.add(g);
   }
   /* A waterfall side. Where it meets a countertop both are cut at 45 degrees, and the pattern of the stone
      goes on from the countertop down to the floor. */
@@ -2413,7 +2438,10 @@ function THREEv() {
         front ??= o.userData.front;
         o = o.parent;
       }
-      const id = o ? o.userData.id : null;
+      const near = (i) => Math.hypot(i.x - h.point.x, i.y - h.point.z),
+        id = o?.userData.under
+          ? o.userData.under.reduce((p, q) => (near(q) < near(p) ? q : p)).id
+          : (o?.userData.id ?? null);
       K.pick(id, e.ctrlKey || e.shiftKey || e.metaKey);
       window.dispatchEvent(
         new CustomEvent('kdsel', { detail: { id, front, point: h?.point.toArray() } }),
@@ -2443,7 +2471,9 @@ function THREEv() {
   }
   let F = [];
   /* where separate countertop pieces must leave room for a sink: piece id -> outlines */
-  let cuts = new Map();
+  let cuts = new Map(),
+    extra = [],
+    ones = [];
   /* floors of walls that stand outside the room */
   let floors = [];
   /* the backsplash, and the outlines of 4" strips in the room */
@@ -2520,6 +2550,8 @@ function THREEv() {
       ceil.add(e);
     }
     root.add(ceil);
+    extra = K.extraTops();
+    ones = K.joined();
     splash = K.splash();
     strips =
       K.P.style.splash === SPL.STRIP
@@ -2543,12 +2575,13 @@ function THREEv() {
       if (!K.P.opts.counter) continue;
       const cut = counter(i);
       if (cut) {
-        const q = K.coveredBy(i).id;
+        const q = (K.coveredBy(i) ?? i).id;
         cuts.set(q, [...(cuts.get(q) || []), cut]);
       }
     }
     for (const i of K.P.items) if (i.type === 'top') counter(i);
-    for (const i of K.barTops()) counter(i);
+    for (const i of extra) if (!i.poly) counter(i);
+    for (const one of ones) whole(one);
     for (const i of K.autoCrowns()) root.add(molding(i));
   }
   /* The same kitchen with the details that only a photo shows. The 3D view never uses it. */
