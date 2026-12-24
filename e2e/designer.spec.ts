@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
-import { expect, PIXEL, servePhotos, test } from './fixtures';
+import { expect, PHOTO_TIME, PIXEL, servePhotos, smallPhotos, test } from './fixtures';
 
 test.beforeEach(async ({ page }) => {
   await servePhotos(page);
@@ -583,16 +583,6 @@ test('dark mode is remembered', async ({ page }) => {
 test('a photo render starts in an angled room', async ({ page }) => {
   test.slow(); // GitHub's computers have no graphics card.
   // Without the downloads the render still has to work, with plain light and no noise filter.
-  await page.route('https://dl.polyhaven.org/**/*.hdr', (route) =>
-    route.fulfill({
-      headers: { 'access-control-allow-origin': '*' },
-      body: Buffer.concat([
-        Buffer.from('#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n'),
-        Buffer.from([128, 128, 128, 128]),
-      ]),
-    }),
-  );
-  await page.route('https://cdn.jsdelivr.net/**', (route) => route.fulfill({ body: '' }));
   await drawAngledRoom(page);
   await placeCabinet(page, 'B24');
   await page.getByRole('button', { name: 'Add window' }).click();
@@ -602,6 +592,80 @@ test('a photo render starts in an angled room', async ({ page }) => {
   await expect(page.locator('#pts')).toContainText(/Setting up the lights|Calculating light/, {
     timeout: 60_000,
   });
+});
+
+/** Width, height and the lightest and darkest of a grid of points in a saved picture. */
+async function look(page: Page, png: Buffer) {
+  return page.evaluate(
+    async (src) => {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 16;
+      const g = canvas.getContext('2d')!;
+      g.drawImage(img, 0, 0, 16, 16);
+      const d = [...g.getImageData(0, 0, 16, 16).data].filter((_, i) => i % 4 === 1);
+      return { w: img.width, h: img.height, light: Math.max(...d), dark: Math.min(...d) };
+    },
+    `data:image/png;base64,${png.toString('base64')}`,
+  );
+}
+
+for (const engine of ['the engine of this computer', 'no WebGPU']) {
+  test(`a photo is finished and saved, with ${engine}`, async ({ page }) => {
+    test.setTimeout(PHOTO_TIME * 1.2);
+    await smallPhotos(page);
+    if (engine === 'no WebGPU')
+      await page.addInitScript(() => {
+        Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined });
+      });
+    await page.reload();
+    await openView(page, 'Price list');
+    const prices = await page.locator('#main').innerText();
+    const saved = () => page.evaluate(() => localStorage.getItem('kd.projects'));
+    await openView(page, 'Plan');
+    const before = await saved();
+
+    await page.getByRole('button', { name: 'Render' }).click();
+    await expect(page.locator('#pts')).toContainText('Done', { timeout: PHOTO_TIME });
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Save image' }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe('Sample kitchen-render.png');
+    const photo = await look(page, await readFile(await file.path()));
+    expect([photo.w, photo.h]).toEqual([320, 180]);
+    expect(photo.light).toBeGreaterThan(120);
+    expect(photo.light - photo.dark).toBeGreaterThan(60);
+
+    // The bowl, the plants and the lamps are only in the picture.
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    expect(await saved()).toBe(before);
+    await openView(page, 'Price list');
+    expect(await page.locator('#main').innerText()).toBe(prices);
+  });
+}
+
+test('a photo can be stopped and started again', async ({ page }) => {
+  test.setTimeout(PHOTO_TIME * 1.2);
+  await smallPhotos(page);
+  await page.reload();
+  await page.getByRole('button', { name: 'Render' }).click();
+  await expect(page.locator('#pts')).not.toBeEmpty();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.locator('#pt')).toHaveCount(0);
+  // The 3D view still answers.
+  const canvas = page.locator('#gl canvas');
+  const overview = await canvas.screenshot();
+  await page.getByRole('button', { name: 'Inside' }).click();
+  await expect(async () => {
+    expect((await canvas.screenshot()).equals(overview)).toBe(false);
+  }).toPass();
+
+  await page.getByRole('button', { name: 'Render' }).click();
+  // Another choice starts the photo anew.
+  await page.getByLabel('Light').selectOption('night');
+  await expect(page.locator('#pts')).toContainText('Done', { timeout: PHOTO_TIME });
 });
 
 test('elevations and the 3D view draw the kitchen', async ({ page }) => {

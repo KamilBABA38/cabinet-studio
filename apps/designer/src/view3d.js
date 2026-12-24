@@ -3003,7 +3003,9 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
     const gone = () => !my.live;
     let undo = () => {};
     try {
-      const [W, H, N, TS] = QUAL[o.q] || QUAL.good,
+      const [W, H, N, TS] = o.plan
+          ? [o.plan.w, o.plan.h, o.plan.least, 256]
+          : QUAL[o.q] || QUAL.good,
         night = o.time === 'night',
         { WebGLPathTracer } = await import('three-gpu-pathtracer/build/index.module.js');
       const c = shot(o.view, W / H);
