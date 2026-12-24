@@ -130,20 +130,43 @@ async function dragPlan(page: Page, from: [number, number], to: [number, number]
   await page.mouse.up();
 }
 
+/** Picks the L, U or box and types its size. The next click on the plan places it. */
+async function pickShape(page: Page, name: string, width?: string, depth?: string) {
+  await page.getByRole('button', { name, exact: true }).click();
+  const size = page.locator('#draw');
+  if (width) await size.getByLabel('Width').fill(width);
+  if (depth) await size.getByLabel('Depth').fill(depth);
+}
+
+/** The room and the added walls of the open project. */
+async function roomOf(page: Page) {
+  return page.evaluate(() => {
+    const id = JSON.parse(localStorage.getItem('kd.last') ?? 'null') as string;
+    const projects = JSON.parse(localStorage.getItem('kd.projects') ?? '{}') as Record<
+      string,
+      {
+        room: { w: number; d: number; pts?: { x: number; y: number; open?: boolean }[] };
+        walls: { ax: number; ay: number; bx: number; by: number }[];
+        items: unknown[];
+      }
+    >;
+    const project = projects[id];
+    if (!project) throw new Error('No open project');
+    return { room: project.room, walls: project.walls, items: project.items.length };
+  });
+}
+
 async function drawAngledRoom(page: Page) {
   await newProject(page);
   await page.getByRole('tab', { name: 'Room layout' }).click();
-  await page.getByRole('button', { name: 'Draw room' }).click();
-  for (const [x, y] of [
-    [0, 0],
-    [150, 0],
-    [150, 70],
-    [95, 125],
-    [0, 125],
-    [0, 0],
-  ] as const) {
-    await clickPlan(page, x, y);
-  }
+  await pickShape(page, 'Box', '150', '125');
+  await clickPlan(page, 72, 60);
+  // One more corner in the right wall, then the front right corner moves in.
+  await clickPlan(page, 152, 40);
+  await page.getByRole('button', { name: 'Add a corner' }).click();
+  await dragPlan(page, [150, 62.5], [150, 70]);
+  await dragPlan(page, [150, 125], [95, 125]);
+  await page.keyboard.press('Escape');
 }
 
 test('a room with an angled wall can be drawn and furnished', async ({ page }) => {
@@ -182,7 +205,7 @@ test('a wall takes an exact length and typed lengths draw walls', async ({ page 
   await page.locator('[data-wset=len]').press('Enter');
   await expect(page.locator('[data-wset=len]')).toHaveValue('156"');
 
-  await page.getByRole('button', { name: 'Draw wall' }).click();
+  await page.getByRole('button', { name: 'Straight wall' }).click();
   await clickPlan(page, 60, 60);
   await page.keyboard.type('30');
   await page.keyboard.press('Enter');
@@ -200,7 +223,7 @@ test('walls drawn next to each other are connected and have a floor and elevatio
   await page.locator('#svg').hover();
   for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 200);
   const draw = async (...points: [number, number][]) => {
-    await page.getByRole('button', { name: 'Draw wall' }).click();
+    await page.getByRole('button', { name: 'Straight wall' }).click();
     for (const [x, y] of points) await clickPlan(page, x, y);
     await page.getByRole('button', { name: 'Finish' }).click();
   };
@@ -227,11 +250,10 @@ test('a second room is added and the first one keeps its cabinets', async ({ pag
   await page.locator('#svg').hover();
   for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 200);
   const before = await page.locator('#svg .it').count();
-  await page.getByRole('button', { name: 'Draw room' }).click();
-  await clickPlan(page, 240, 0);
-  await clickPlan(page, 340, 0);
-  await clickPlan(page, 340, 90);
-  await page.getByRole('button', { name: 'Finish' }).click();
+  await pickShape(page, 'L shape');
+  // Turned once, the L has a back and a right wall.
+  await page.keyboard.press('r');
+  await dragPlan(page, [240, 0], [340, 90]);
   await expect(page.locator('#svg .it')).toHaveCount(before);
   await expect(page.locator('#svg .bad')).toHaveCount(0);
   await openView(page, 'Elevations');
@@ -241,18 +263,179 @@ test('a second room is added and the first one keeps its cabinets', async ({ pag
     'Front',
     'Left',
     'Wall A',
+    'Wall B',
   ]);
+  const { room, walls } = await roomOf(page);
+  expect(room.pts).toBeUndefined();
+  // The floor between the walls is 100 by 90 inches, and the walls meet in the middle of both.
+  expect(walls).toMatchObject([
+    { ax: 240, ay: -2.25, bx: 342.25, by: -2.25 },
+    { ax: 342.25, ay: -2.25, bx: 342.25, by: 90 },
+  ]);
+  await openView(page, 'Plan');
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('.vx')).toHaveCount(4);
+  await expect(page.locator('#svg .it')).toHaveCount(before);
+});
+
+for (const [name, corners, names] of [
+  ['L shape', 'L', ['Wall 1', 'Wall 2']],
+  ['U shape', 'U', ['Wall 1', 'Wall 2', 'Wall 3']],
+  ['Box', 'box', ['Back', 'Right', 'Front', 'Left']],
+] as const) {
+  test(`the ${corners} becomes the room of a new project`, async ({ page }) => {
+    await newProject(page);
+    await page.getByRole('tab', { name: 'Room layout' }).click();
+    await pickShape(page, name, `12'6"`, '100 1/2');
+    await expect(page.locator('.sh path')).toHaveCount(names.length);
+    await clickPlan(page, 60, 60);
+    await expect(page.locator('#draw')).toBeHidden();
+    await expect(page.locator('.vx')).toHaveCount(4);
+    const { room, walls } = await roomOf(page);
+    expect([room.w, room.d]).toEqual([150, 100.5]);
+    expect((room.pts ?? []).filter((q) => q.open)).toHaveLength(4 - names.length);
+    expect(walls).toHaveLength(0);
+
+    // Every wall takes an exact length.
+    await clickPlan(page, 75, -2.5);
+    await page.locator('[data-wset=len]').fill("13'");
+    await page.locator('[data-wset=len]').press('Enter');
+    expect((await roomOf(page)).room.w).toBe(156);
+
+    await placeAt(page, 'B24', 60, 14);
+    await expect(page.locator('#svg .bad')).toHaveCount(0);
+    await openView(page, 'Elevations');
+    await expect(page.locator('.wl button')).toHaveText([...names]);
+    await expect(page.locator('#svg .it')).toHaveCount(1);
+    await openView(page, '3D');
+    await expect(page.locator('#gl canvas')).toBeVisible();
+
+    // Cabinet, length and the whole shape: three steps.
+    await openView(page, 'Plan');
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Control+z');
+    const old = await roomOf(page);
+    expect([old.room.w, old.room.d, old.room.pts]).toEqual([144, 120, undefined]);
+  });
+}
+
+test('a shape is dragged from corner to corner, turned with R and stopped with Escape', async ({
+  page,
+}) => {
+  await newProject(page);
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await pickShape(page, 'U shape');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#draw')).toBeHidden();
+  await expect(page.locator('.sh')).toHaveCount(0);
+
+  // Two turns: the U opens to the back. The drag goes from the front right corner.
+  await pickShape(page, 'U shape');
+  await page.keyboard.press('r');
+  await page.getByRole('button', { name: 'Turn (R)' }).click();
+  await dragPlan(page, [130, 100], [20, 10]);
+  const { room } = await roomOf(page);
+  expect([room.w, room.d]).toEqual([110, 90]);
+  expect(room.pts?.map((q) => !!q.open)).toEqual([true, false, false, false]);
+
+  // A number goes into the width, R turns while typing too, and Enter takes the size, then places.
+  await page.getByRole('button', { name: 'L shape', exact: true }).click();
+  await page.keyboard.type('48');
+  await page.keyboard.press('r');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#draw').getByLabel('Width')).toHaveValue('48"');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#draw')).toBeHidden();
+  const added = (await roomOf(page)).walls;
+  expect(added).toHaveLength(2);
+  expect((added[0]?.bx ?? 0) - (added[0]?.ax ?? 0)).toBe(50.25);
+  // Turned once: the second wall goes down from the right end of the first.
+  expect(added[1]?.ax).toBe(added[0]?.bx);
+  await page.keyboard.press('Control+z');
+
+  // The next shape is added, also while there are no cabinets yet.
+  await page.locator('#svg').hover();
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 200);
+  await pickShape(page, 'Box', '60', '48');
+  await clickPlan(page, 200, 60);
+  const after = await roomOf(page);
+  expect(after.room).toEqual(room);
+  expect(after.walls).toHaveLength(4);
+  await page.keyboard.press('Control+z');
+  expect((await roomOf(page)).walls).toHaveLength(0);
+});
+
+test('a U beside the kitchen snaps to its wall, and its walls stay connected', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await page.locator('#svg').hover();
+  for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 200);
+  const before = await roomOf(page),
+    { w, d } = before.room;
+  await pickShape(page, 'U shape');
+  await page.keyboard.press('r');
+  await dragPlan(page, [w + 7, 3], [w + 100, d - 3]);
+  const { room, walls, items } = await roomOf(page);
+  expect(room).toEqual(before.room);
+  expect(items).toBe(before.items);
+  await expect(page.locator('#svg .bad')).toHaveCount(0);
+  // The walls begin at the outside of the kitchen wall, in line with its back and front wall.
+  expect(walls).toHaveLength(3);
+  expect(Math.min(...walls.flatMap((q) => [q.ax, q.bx]))).toBe(w + 4.5);
+  expect(walls.map((q) => q.ay)).toEqual([-2.25, -2.25, d + 2.25]);
+
+  // Moving the wall across keeps the other two connected to it.
+  const x = walls[1]?.ax ?? 0;
+  await dragPlan(page, [x, d / 2], [x + 20, d / 2]);
+  const moved = (await roomOf(page)).walls;
+  expect([moved[0]?.bx, moved[1]?.ax, moved[2]?.ax]).toEqual([x + 20, x + 20, x + 20]);
+
+  await placeAt(page, 'B24', w + 50, 14);
+  await expect(page.locator('#svg .bad')).toHaveCount(0);
+});
+
+test('a room drawn with the older tools opens as it was', async ({ page }) => {
+  const pts = [
+    { x: 0, y: 0 },
+    { x: 150, y: 0 },
+    { x: 150, y: 70 },
+    { x: 95, y: 125, open: true },
+    { x: 0, y: 125 },
+  ];
+  await page.evaluate((outline) => {
+    const all = JSON.parse(localStorage.getItem('kd.projects') ?? '{}') as Record<
+      string,
+      { room: Record<string, unknown>; items: unknown[] }
+    >;
+    for (const project of Object.values(all)) {
+      Object.assign(project.room, { w: 150, d: 125, pts: outline });
+      project.items = [];
+    }
+    localStorage.setItem('kd.projects', JSON.stringify(all));
+  }, pts);
+  await page.reload();
+  await page.getByRole('tab', { name: 'Room layout' }).click();
+  await expect(page.locator('.vx')).toHaveCount(5);
+  expect((await roomOf(page)).room.pts).toEqual(pts);
+  await page.getByRole('button', { name: 'Back to a rectangle' }).click();
+  await expect(page.locator('.vx')).toHaveCount(4);
+  const { room } = await roomOf(page);
+  expect([room.w, room.d, room.pts]).toEqual([150, 125, undefined]);
 });
 
 test('a room can have only one or two walls', async ({ page }) => {
   await newProject(page);
   await page.getByRole('tab', { name: 'Room layout' }).click();
-  await page.getByRole('button', { name: 'Draw room' }).click();
-  await clickPlan(page, 0, 0);
-  await clickPlan(page, 140, 0);
-  await page.getByRole('button', { name: 'Finish' }).click();
+  await pickShape(page, 'L shape', '140', '90');
+  await clickPlan(page, 72, 60);
+  await openView(page, 'Elevations');
+  await expect(page.locator('.wl button')).toHaveText(['Wall 1', 'Wall 2']);
+  await openView(page, 'Plan');
+  await clickPlan(page, -2.5, 45);
+  await page.getByLabel('No wall here, open side').check();
+  await openView(page, 'Elevations');
+  await expect(page.locator('.wl button')).toHaveText(['Wall 1']);
+  await openView(page, 'Plan');
   // Going on from the open end makes the new wall part of the room.
-  await page.getByRole('button', { name: 'Draw wall' }).click();
+  await page.getByRole('button', { name: 'Straight wall' }).click();
   await clickPlan(page, 140, 0);
   await clickPlan(page, 140, 90);
   await page.getByRole('button', { name: 'Finish' }).click();

@@ -29,6 +29,7 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 - [x] Doors and windows of any size, placed exactly from either corner, sill height
 - [x] Walls connect to each other; rooms with one, two or three walls, each with its own elevation
 - [x] Walls drawn outside the room have their own floor
+- [x] Ready wall shapes: straight, L, U and box, placed by click or drag, with exact sizes
 - [ ] Pass-throughs, niches, arches; door and window types, door swing
 - [ ] Soffits, beams, columns, stairs, sloped ceilings
 - [ ] Plumbing, electrical and gas marks, and reserved areas

@@ -34,7 +34,6 @@ import {
   teesOn,
   toWorld,
   touching,
-  roomWalls,
   wallFloors,
   wallQuad,
 } from './geometry.js';
@@ -489,25 +488,52 @@ describe('floors of walls outside the room', () => {
     expect(F[0].some((q) => q.open)).toBe(false);
     expect(floorArea({ pts: F[0] })).toBe(9000);
   });
-  it('keeps the inside of an added room at the size that was drawn', () => {
-    const at = (x, y, open) => ({ x, y, ...(open && { open }) }),
-      size = (p) => {
-        const P = withWalls(...roomWalls(p).map(([a, b], j) => inner('w' + j, a.x, a.y, b.x, b.y)));
-        expect(wallFloors(P)).toHaveLength(1);
-        return faces(P)
-          .filter((f) => f.wall)
-          .map((f) => Math.round(f.len * 100) / 100);
-      };
-    const all = size([at(300, 0), at(420, 0), at(420, 90), at(300, 90)]);
-    expect(all.filter((l) => l === 120)).toHaveLength(2);
-    expect(all.filter((l) => l === 90)).toHaveLength(2);
-    /* two walls and two open sides */
-    expect(size([at(300, 0), at(420, 0, true), at(420, 90, true), at(300, 90)])).toEqual(
-      expect.arrayContaining([120, 90]),
-    );
-    expect(size([at(300, 0), at(420, 0, true), at(420, 90, true), at(300, 90, true)])).toContain(
-      120,
-    );
+  it('gives rooms that share a wall a floor each', () => {
+    const W = [
+        inner('a', 300, 0, 400, 0),
+        inner('b', 400, 0, 400, 90),
+        inner('c', 400, 90, 300, 90),
+        inner('d', 300, 90, 300, 0),
+      ],
+      areas = (...more) =>
+        wallFloors(withWalls(...W, ...more))
+          .map((p) => floorArea({ pts: p }))
+          .sort((a, b) => a - b);
+    /* the second room is deeper than the wall they share, or as deep, or open at the front */
+    expect(
+      areas(
+        inner('e', 400, 0, 500, 0),
+        inner('f', 500, 0, 500, 120),
+        inner('g', 500, 120, 400, 120),
+        inner('h', 400, 120, 400, 90),
+      ),
+    ).toEqual([9000, 12000]);
+    expect(
+      areas(inner('e', 400, 0, 500, 0), inner('f', 500, 0, 500, 90), inner('g', 500, 90, 400, 90)),
+    ).toEqual([9000, 9000]);
+    expect(areas(inner('e', 400, 0, 520, 0), inner('f', 520, 0, 520, 90))).toEqual([9000, 10800]);
+  });
+  it('keeps the floor of open walls when a closed room is added to them', () => {
+    const open = [
+        inner('a', 300, 0, 400, 0),
+        inner('b', 400, 0, 400, 90),
+        inner('c', 400, 90, 300, 90),
+      ],
+      closed = [
+        inner('d', 400, 0, 460, 0),
+        inner('e', 460, 0, 460, 90),
+        inner('f', 460, 90, 400, 90),
+      ],
+      areas = (W) =>
+        wallFloors(withWalls(...W))
+          .map((p) => floorArea({ pts: p }))
+          .sort((a, b) => a - b);
+    expect(areas([...open, ...closed])).toEqual([5400, 9000]);
+    expect(areas([...closed, ...open].reverse())).toEqual([5400, 9000]);
+    /* an L that shares its short wall */
+    expect(areas([open[0], open[1], ...closed])).toEqual([5400, 9000]);
+    /* a wall at the corner of a closed room makes an L with the side of that room */
+    expect(areas([open[1], ...closed, inner('g', 460, 0, 600, 0)])).toEqual([5400, 140 * 90]);
   });
   it('puts the floor on the side of the cabinets', () => {
     const P = {

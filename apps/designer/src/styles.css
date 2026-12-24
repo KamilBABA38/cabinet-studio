@@ -895,8 +895,7 @@ section + section {
   vector-effect: non-scaling-stroke;
   cursor: grab;
 }
-.vx:hover,
-.vx.end {
+.vx:hover {
   fill: var(--blue);
 }
 .cu {
@@ -915,6 +914,16 @@ section + section {
   stroke: color-mix(in srgb, var(--blue) 70%, transparent);
   stroke-linejoin: round;
   pointer-events: none;
+}
+.sh {
+  pointer-events: none;
+}
+.sh rect {
+  fill: color-mix(in srgb, var(--blue) 10%, transparent);
+  stroke: var(--blue);
+}
+.sh path {
+  fill: color-mix(in srgb, var(--blue) 70%, transparent);
 }
 .od .dim line {
   stroke: var(--od);
