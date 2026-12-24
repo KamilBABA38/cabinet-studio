@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
-import { expect, PIXEL, servePhotos, test } from './fixtures';
+import { expect, fakeRenders, finishRender, PIXEL, servePhotos, test } from './fixtures';
 
 test.beforeEach(async ({ page }) => {
   await servePhotos(page);
@@ -1499,7 +1499,233 @@ test('the quote has new pictures of the ticked views', async ({ page }) => {
   });
 });
 
-test('a quote without saved views has no pictures', async ({ page }) => {
+/** Opens the Render window and waits until the invented picture is finished. */
+async function makeRender(page: Page) {
+  // The button does nothing while the 3D part is still loading.
+  await openView(page, '3D');
+  await expect(page.locator('#gl canvas')).toBeVisible({ timeout: 20_000 });
+  await page.getByRole('button', { name: 'Render', exact: true }).click();
+  await expect(page.locator('#pt canvas')).toBeVisible();
+  await expect(page.locator('#rnsave')).toHaveText('Save to quote');
+  await expect(page.locator('#rnsave')).toBeDisabled();
+  await finishRender(page);
+}
+
+const closeWindow = (page: Page) =>
+  page.locator('#modal').getByRole('button', { name: 'Close' }).click();
+
+async function saveRender(page: Page) {
+  await makeRender(page);
+  await page.getByRole('button', { name: 'Save to quote' }).click();
+  await expect(page.locator('#rnsave')).toHaveText(/Saved to quote/);
+  await expect(page.locator('#rnsave')).toBeDisabled();
+  await expect(page.locator('#toast')).toContainText('is saved in the quote');
+  await closeWindow(page);
+}
+
+/** How many pictures of renders are kept on this computer. */
+const keptPictures = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<number>((done, fail) => {
+        const open = indexedDB.open('cabinet-studio-renders', 1);
+        open.onupgradeneeded = () =>
+          open.result.createObjectStore('pictures', { keyPath: 'id' }) as unknown;
+        open.onerror = () => {
+          fail(new Error('The pictures could not be read.'));
+        };
+        open.onsuccess = () => {
+          const count = open.result.transaction('pictures').objectStore('pictures').count();
+          count.onsuccess = () => {
+            open.result.close();
+            done(count.result);
+          };
+        };
+      }),
+  );
+
+test('only renders that were saved are in the quote, and they stay there', async ({ page }) => {
+  test.slow(); // GitHub's computers have no graphics card.
+  await fakeRenders(page);
+  await page.reload();
+  await countPrints(page);
+  const files: string[] = [];
+  page.on('download', (file) => files.push(file.suggestedFilename()));
+
+  // A finished render that was not saved leaves no trace.
+  await makeRender(page);
+  await closeWindow(page);
+  expect(await printQuote(page)).toEqual([]);
+
+  await saveRender(page);
+  await saveRender(page);
+  expect(files).toEqual([]);
+  const names = page.getByLabel('Name of the render');
+  await expect(names.nth(0)).toHaveValue('Render 1');
+  await names.nth(1).fill('Evening');
+  await names.nth(1).press('Enter');
+  await page.locator('#main').getByRole('button', { name: 'Save this view' }).click();
+  const printed = await printQuote(page);
+  expect(printed.map(({ name, width }) => [name, width])).toEqual([
+    ['Render 1', 1600],
+    ['Evening', 1600],
+    ['View 1', 1600],
+  ]);
+
+  // The plan has no strip, so the Presentation tab leads to it.
+  await page.reload();
+  await page.getByRole('tab', { name: 'Presentation' }).click();
+  await page.getByRole('button', { name: 'Saved renders' }).click();
+  await expect(names.nth(1)).toHaveValue('Evening');
+  await expect(page.locator('.vp img[src^="data:"]')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Show this render' }).nth(1).click();
+  await expect(page.locator('#modal h2')).toHaveText('Evening');
+  await expect(page.locator('#modal img')).toBeVisible();
+  await closeWindow(page);
+
+  await page.getByLabel('Show in quote').nth(0).uncheck();
+  await countPrints(page);
+  const again = await printQuote(page);
+  expect(again.map(({ name }) => name)).toEqual(['Evening', 'View 1']);
+  // Compared here, because a failed comparison of the pictures would print them.
+  expect(again[0]?.src === printed[1]?.src).toBe(true);
+});
+
+test('a render from before a change is marked in the app, not on the quote', async ({ page }) => {
+  test.slow(); // GitHub's computers have no graphics card.
+  await fakeRenders(page);
+  await page.reload();
+  await countPrints(page);
+  await saveRender(page);
+  const old = page.locator('.vw').getByText('Older than the design');
+  await expect(old).toHaveCount(0);
+  // The customer's name does not change the picture.
+  await page.getByLabel('Project name').fill('Smith kitchen');
+  await page.getByLabel('Project name').press('Enter');
+  await expect(old).toHaveCount(0);
+
+  await page.locator('[data-act="style"][data-k="color"][data-v="SW"]').click();
+  await expect(old).toBeVisible();
+  expect((await printQuote(page)).map(({ name }) => name)).toEqual(['Render 1']);
+  await expect(page.locator('#print')).not.toContainText('Older');
+
+  await page.reload();
+  await openView(page, '3D');
+  await expect(old).toBeVisible();
+  await page.locator('[data-act="style"][data-k="color"][data-v="SE"]').click();
+  await expect(old).toHaveCount(0);
+});
+
+test('saved renders travel in the file and are deleted when nobody uses them', async ({ page }) => {
+  test.slow(); // GitHub's computers have no graphics card.
+  await fakeRenders(page);
+  await page.reload();
+  await saveRender(page);
+  await saveRender(page);
+  const cards = page.getByLabel('Name of the render');
+  await page.locator('.vw').nth(0).getByRole('button', { name: 'Delete' }).click();
+  await expect(cards).toHaveCount(1);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(cards).toHaveCount(2);
+  await expect(page.locator('.vp img[src^="data:"]')).toHaveCount(2);
+  await page.locator('.vw').nth(0).getByRole('button', { name: 'Delete' }).click();
+  await expect(cards).toHaveCount(1);
+  expect(await keptPictures(page)).toBe(2);
+  // Undo ends with the reload, so the deleted picture goes too.
+  await page.reload();
+  await expect.poll(() => keptPictures(page)).toBe(1);
+
+  await page.getByRole('tab', { name: 'Home' }).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save file' }).click();
+  const file = await readFile(await (await download).path());
+
+  // A copy shares the picture. It stays until the last project that uses it is deleted.
+  await openView(page, '3D');
+  await page.getByRole('button', { name: 'Projects' }).click();
+  await page.locator('#modal').getByRole('button', { name: 'Copy' }).click();
+  await expect(cards).toHaveCount(1);
+  await page.evaluate(() => {
+    window.confirm = () => true;
+  });
+  await page.getByRole('button', { name: 'Projects' }).click();
+  await page.locator('#modal').getByRole('button', { name: 'Delete' }).click();
+  await expect(page.locator('#modal').getByRole('button', { name: 'Delete' })).toHaveCount(0);
+  expect(await keptPictures(page)).toBe(1);
+  await page.locator('#modal').getByRole('button', { name: 'New blank project' }).click();
+  await page.getByRole('button', { name: 'Projects' }).click();
+  await page.locator('#modal').getByRole('button', { name: 'Delete' }).click();
+  await expect.poll(() => keptPictures(page)).toBe(0);
+
+  // The file brings the picture to a computer that never had it.
+  await page.reload();
+  await page.getByRole('button', { name: 'Projects' }).click();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Open from file' }).click();
+  await (
+    await chooser
+  ).setFiles({ name: 'kitchen.json', mimeType: 'application/json', buffer: file });
+  await expect(planItems(page)).toHaveCount(20);
+  await countPrints(page);
+  expect((await printQuote(page)).map(({ name, width }) => [name, width])).toEqual([
+    ['Render 2', 1600],
+  ]);
+  await openView(page, '3D');
+  await expect(page.locator('.vp img[src^="data:"]')).toHaveCount(1);
+});
+
+test('a render that does not fit on the computer leaves the project as it was', async ({
+  page,
+}) => {
+  await fakeRenders(page);
+  await page.reload();
+  const { origin } = new URL(page.url());
+  const browser = await page.context().newCDPSession(page);
+  const room = (size: { quotaSize?: number }) =>
+    browser.send('Storage.overrideQuotaForOrigin', { origin, ...size });
+  await room({ quotaSize: 1000 });
+  await makeRender(page);
+  const save = page.getByRole('button', { name: 'Save to quote' });
+  await save.click();
+  await expect(page.locator('#toast')).toContainText('no room left for the picture');
+  await expect(page.locator('#toast')).toContainText('Your project is safe');
+
+  // Projects are kept in another place, which can be full as well.
+  await room({});
+  await page.evaluate(() => {
+    for (let size = 2 ** 22; size >= 1; size /= 2)
+      try {
+        localStorage.setItem(`filler${String(size)}`, 'x'.repeat(size));
+        localStorage.setItem(`filler${String(size)}b`, 'x'.repeat(size));
+      } catch {
+        // Too large: the next one is half of it.
+      }
+  });
+  await save.click();
+  await expect(page.locator('#rnsave')).toHaveText('Save to quote');
+  await expect(page.locator('#toast')).toContainText('no room left for the picture');
+  await expect(page.getByLabel('Name of the render')).toHaveCount(0);
+
+  // With room again the same button works, and nothing is there twice.
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith('filler')) localStorage.removeItem(key);
+  });
+  await save.click();
+  await expect(page.locator('#rnsave')).toHaveText(/Saved to quote/);
+  await closeWindow(page);
+  await expect(page.getByLabel('Name of the render')).toHaveCount(1);
+  await page.reload();
+  await expect(planItems(page)).toHaveCount(20);
+});
+
+test('a quote without saved views and renders has no pictures', async ({ page }) => {
+  // Downloading a picture does not put it into the quote.
+  await openView(page, '3D');
+  await expect(page.locator('#gl canvas')).toBeVisible({ timeout: 20_000 });
+  const download = page.waitForEvent('download');
+  await page.locator('#main').getByRole('button', { name: 'Download picture' }).click();
+  expect((await download).suggestedFilename()).toBe('Sample kitchen-3d.jpg');
   await page.getByRole('tab', { name: 'Presentation' }).click();
   await countPrints(page);
   expect(await printQuote(page)).toEqual([]);

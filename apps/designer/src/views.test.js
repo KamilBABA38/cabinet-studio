@@ -1,6 +1,6 @@
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { cameraOf, largePicture, moveViews, nextName, pictureFov, readViews } from './views.js';
+import { cameraOf, moveViews, nextName, pictureFov, readViews } from './views.js';
 
 const view = (o = {}) => ({
   id: 'a',
@@ -19,6 +19,7 @@ describe('names', () => {
     expect(nextName([view()])).toBe('View 2');
     expect(nextName([view({ name: 'View 2' })])).toBe('View 3');
     expect(nextName([view({ name: 'Sink side' })])).toBe('View 2');
+    expect(nextName([{ name: 'Render 2' }], 'Render')).toBe('Render 3');
   });
 });
 
@@ -64,10 +65,5 @@ describe('picture', () => {
         },
       ),
     );
-  });
-
-  it('is large when it has no partner', () => {
-    expect([1, 2, 3, 4, 5].map((n) => largePicture(n, false))).toEqual([0, -1, 0, -1, 0]);
-    expect([1, 2, 3, 4, 5].map((n) => largePicture(n, true))).toEqual([0, -1, 2, -1, 4]);
   });
 });

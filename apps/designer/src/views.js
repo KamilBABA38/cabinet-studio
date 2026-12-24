@@ -5,10 +5,10 @@ const point = (p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFini
 const round = (n) => Math.round(n * 1e3) / 1e3;
 
 /* "View 1", "View 2" and so on, skipping names that are taken */
-export function nextName(views) {
+export function nextName(views, word = 'View') {
   let n = views.length + 1;
-  while (views.some((v) => v.name === `View ${n}`)) n++;
-  return `View ${n}`;
+  while (views.some((v) => v.name === `${word} ${n}`)) n++;
+  return `${word} ${n}`;
 }
 
 /* The part of a view that comes from the camera */
@@ -46,7 +46,3 @@ export function pictureFov(view, asp) {
   const k = Math.tan((view.fov * Math.PI) / 360) * (view.asp / asp);
   return (Math.atan(k) * 360) / Math.PI;
 }
-
-/* Which of n pictures fills the width of the page; the others stand in pairs. With a photo above
-   them the pairs come first, because there is no room for a second large picture on that page. */
-export const largePicture = (n, photo) => (n % 2 ? (photo ? n - 1 : 0) : -1);
