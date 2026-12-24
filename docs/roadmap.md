@@ -38,7 +38,8 @@ Checked items are in `apps/designer`. Steps are in the proposed working order.
 - [ ] Select several items; group, copy, paste, mirror, lock, centre between walls
 - [ ] Drag cabinets in 3D and in elevations
 - [ ] Place by exact distance; construction lines for islands
-- [ ] Change one cabinet's door style, finish or options; replace all items of a kind
+- [x] Two-tone kitchens: a door style per cabinet, island or row, in prices, drawings and 3D
+- [ ] Change one cabinet's finish or options; replace all items of a kind
 - [ ] Reusable layouts ("ideas") and command search
 
 ## 3. Countertops, trims and backsplash

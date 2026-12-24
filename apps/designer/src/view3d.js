@@ -493,6 +493,44 @@ function THREEv() {
     if (!i.cmat || i.cmat === K.P.style.counter) return mats.cnt;
     return (mats.more[i.cmat] ??= own(i.cmat, 0.14) || (CNT[i.cmat] ? CNT[i.cmat]() : mats.cnt));
   }
+  /* cabinet box, toe kick and inside in one door style */
+  function makeDoor(color) {
+    const col = K.STYLE.color.find((x) => x[0] === color)[2],
+      wood = color === 'SG',
+      ns = (v) => new T.Vector2(v, v);
+    const cab = wood
+      ? M(
+          {
+            map: photo('oak_veneer_01', 'diff', { tint: col, amp: 0.72, draw: () => TX.wood(col) }),
+            normalMap: photo('oak_veneer_01', 'nor_gl'),
+            normalScale: ns(0.45),
+            roughnessMap: photo('oak_veneer_01', 'arm', { rough: 0.44, amp: 0.6 }),
+            roughness: 1,
+          },
+          [52, 52],
+          0.07,
+        )
+      : M(
+          { color: col, roughness: 0.36, normalMap: roller(), normalScale: ns(0.18) },
+          [9, 9],
+          0.07,
+        );
+    return {
+      cab,
+      toe: M({ color: wood ? hex(col, -0.12) : hex(col, -0.04), roughness: 0.7 }),
+      inn: M({ color: wood ? hex(col, 0.05) : '#e9e2d6', roughness: 0.55 }, 0, 0.03),
+    };
+  }
+  /* A style that only some cabinets have is made when the first of them is drawn */
+  function doorMats(color) {
+    if (!mats.doors[color]) {
+      const s = seed;
+      seed = 77;
+      mats.doors[color] = makeDoor(color);
+      seed = s;
+    }
+    return mats.doors[color];
+  }
   const CNT = {
     quartz: () => M({ map: memo('quartz', quartzTex), roughness: 0.14 }, [40, 40]),
     marble: () => M({ map: memo('marble', marbleTex), roughness: 0.1 }, [110, 110]),
@@ -503,26 +541,15 @@ function THREEv() {
     const st = K.P.style,
       k = JSON.stringify([st, K.matRev]);
     if (mats.k === k) return;
-    for (const m of [...Object.values(mats), ...Object.values(mats.more || {})])
+    for (const m of [
+      ...Object.values(mats),
+      ...Object.values(mats.more || {}),
+      ...Object.values(mats.doors || {}).flatMap((d) => Object.values(d)),
+    ])
       if (m?.isMaterial) m.dispose();
     seed = 77;
-    const col = K.STYLE.color.find((x) => x[0] === st.color)[2],
-      wood = st.color === 'SG',
-      ns = (v) => new T.Vector2(v, v);
-    const veneer = (c) => ({
-      map: photo('oak_veneer_01', 'diff', { tint: c, amp: 0.72, draw: () => TX.wood(c) }),
-      normalMap: photo('oak_veneer_01', 'nor_gl'),
-      normalScale: ns(0.45),
-      roughnessMap: photo('oak_veneer_01', 'arm', { rough: 0.44, amp: 0.6 }),
-      roughness: 1,
-    });
-    const cab = wood
-      ? M(veneer(col), [52, 52], 0.07)
-      : M(
-          { color: col, roughness: 0.36, normalMap: roller(), normalScale: ns(0.18) },
-          [9, 9],
-          0.07,
-        );
+    const ns = (v) => new T.Vector2(v, v);
+    const doors = { [st.color]: makeDoor(st.color) };
     const cnt = own(st.counter, 0.14) || (CNT[st.counter] || CNT.quartz)();
     const plank = (c, r, amp) =>
       M(
@@ -576,7 +603,7 @@ function THREEv() {
     mats = {
       k,
       more: {},
-      cab,
+      doors,
       cnt,
       fl,
       spl: own(st.splash, 0.16),
@@ -618,10 +645,8 @@ function THREEv() {
         0.16,
       ),
       dark: M({ color: '#0b0c0e', roughness: 0.06 }, 0, 0.1),
-      toe: M({ color: wood ? hex(col, -0.12) : hex(col, -0.04), roughness: 0.7 }),
       trim: M({ color: '#f3f2ee', roughness: 0.38 }, 0, 0.12),
       por: M({ color: '#f5f5f3', roughness: 0.05 }, 0, 0.3),
-      inn: M({ color: wood ? hex(col, 0.05) : '#e9e2d6', roughness: 0.55 }, 0, 0.03),
       gls: M({ color: '#dfe9ec', roughness: 0.03, transparent: true, opacity: 0.12 }, 0, 0),
       ceil: new T.MeshStandardMaterial({
         color: '#ffffff',
@@ -685,13 +710,13 @@ function THREEv() {
       cyl(g, m, 0.15, 1.1, x + (h ? s * l * 0.36 : 0), y + (h ? 0 : s * l * 0.36), z + 0.6, 'z');
   }
   /* Ön kapak: g'nin yerel düzleminde, z=0 gövde yüzeyi, +z dışarı */
-  function front(g, f) {
+  function front(g, f, C) {
     const e = 0.125,
       w = f.w - 2 * e,
       h = f.h - 2 * e,
       x = f.x + f.w / 2,
       y = f.y + f.h / 2,
-      m = mats.cab,
+      m = C.cab,
       t = 0.75;
     if (f.k === 'oven') {
       bx(g, mats.steel, w, h, 1.4, x, y, 0.7);
@@ -733,12 +758,12 @@ function THREEv() {
       l,
     );
   }
-  function hollow(g, w, h, d, y0, top = true, shelves = 0) {
+  function hollow(g, C, w, h, d, y0, top = true, shelves = 0) {
     const t = 0.7,
-      m = mats.inn,
+      m = C.inn,
       y = y0 + h / 2;
-    bx(g, mats.cab, t, h, d, -w / 2 + t / 2, y, 0);
-    bx(g, mats.cab, t, h, d, w / 2 - t / 2, y, 0);
+    bx(g, C.cab, t, h, d, -w / 2 + t / 2, y, 0);
+    bx(g, C.cab, t, h, d, w / 2 - t / 2, y, 0);
     bx(g, m, w - 2 * t, h, 0.4, 0, y, -d / 2 + 0.2);
     bx(g, m, w - 2 * t, t, d, 0, y0 + t / 2, 0);
     if (top) bx(g, m, w - 2 * t, t, d, 0, y0 + h - t / 2, 0);
@@ -930,7 +955,8 @@ function THREEv() {
       { w, h, d, type: t } = i,
       F = 0.75,
       toe = 4.5,
-      m = mats.cab;
+      C = doorMats(K.doorOf(i)),
+      m = C.cab;
     g.position.set(i.x, i.z, i.y);
     g.rotation.y = (-i.rot * Math.PI) / 180;
     g.userData.id = i.id;
@@ -952,7 +978,7 @@ function THREEv() {
         [0.24, 0.2, 4],
       ]) {
         const c = cyl(g, mats.steel, r, 0.08, a * w, h + 0.33, b * d);
-        c.material = mats.toe;
+        c.material = C.toe;
         cyl(g, mats.dark, r - 0.25, 0.1, a * w, h + 0.34, b * d);
       }
       bx(g, mats.steel, w - 0.6, 20, 1.4, 0, 18, d / 2 - 0.9);
@@ -975,7 +1001,7 @@ function THREEv() {
     }
     if (t === 'fridge') {
       const s = mats.steel;
-      bx(g, mats.toe, w - 0.4, h, d - 3, 0, h / 2, -1.5).material = M({
+      bx(g, C.toe, w - 0.4, h, d - 3, 0, h / 2, -1.5).material = M({
         color: '#5e6164',
         roughness: 0.5,
       });
@@ -1033,14 +1059,14 @@ function THREEv() {
       bx(g, m, w, H, a, 0, y0 + H / 2, -d / 2 + a / 2);
       bx(g, m, a, H, d - a, -w / 2 + a / 2, y0 + H / 2, -d / 2 + a + (d - a) / 2);
       if (!up) {
-        bx(g, mats.toe, w, toe, a - 3, 0, toe / 2, -d / 2 + (a - 3) / 2);
-        bx(g, mats.toe, a - 3, toe, d - a, -w / 2 + (a - 3) / 2, toe / 2, a / 2);
+        bx(g, C.toe, w, toe, a - 3, 0, toe / 2, -d / 2 + (a - 3) / 2);
+        bx(g, C.toe, a - 3, toe, d - a, -w / 2 + (a - 3) / 2, toe / 2, a / 2);
       }
       const f1 = face(-w / 2 + l, 0, -d / 2 + a),
         f2 = face(-w / 2 + a, 0, d / 2, Math.PI / 2);
-      front(f1, { k: 'door', x: F, y: y0, w: n - F, h: H, hinge: 'R', hp });
-      front(f2, { k: 'blankx', x: 0, y: y0, w: n - F, h: H, hinge: 'L', hp });
-      return crown(g, i);
+      front(f1, { k: 'door', x: F, y: y0, w: n - F, h: H, hinge: 'R', hp }, C);
+      front(f2, { k: 'blankx', x: 0, y: y0, w: n - F, h: H, hinge: 'L', hp }, C);
+      return crown(g, i, C);
     }
     if (K.DTYPE[t]) {
       const l = K.DTYPE[t],
@@ -1054,8 +1080,8 @@ function THREEv() {
         ],
         snk = t === 'cornersink',
         bt = snk ? h - 10 : h;
-      poly(g, t === 'wallcornerglass' ? mats.inn : m, shape(k), null, bt, bt - y0);
-      if (!up) poly(g, mats.toe, shape(k - 3), null, toe, toe);
+      poly(g, t === 'wallcornerglass' ? C.inn : m, shape(k), null, bt, bt - y0);
+      if (!up) poly(g, C.toe, shape(k - 3), null, toe, toe);
       if (snk) {
         bx(g, m, F, 10, k, w / 2 - F / 2, h - 5, -d / 2 + k / 2);
         bx(g, m, k, 10, F, -w / 2 + k / 2, h - 5, d / 2 - F / 2);
@@ -1067,19 +1093,23 @@ function THREEv() {
         fw = len - 1.2,
         hinge = i.hinge || 'L';
       if (snk) {
-        front(f, { k: 'false', x, y: h - 6.75, w: fw, h: 6.75 });
-        front(f, { k: 'door', x, y: y0, w: fw, h: H - 6.75, hinge, hp: 'top' });
+        front(f, { k: 'false', x, y: h - 6.75, w: fw, h: 6.75 }, C);
+        front(f, { k: 'door', x, y: y0, w: fw, h: H - 6.75, hinge, hp: 'top' }, C);
       } else
-        front(f, {
-          k: t === 'wallcornerglass' ? 'glass' : 'door',
-          x,
-          y: 0,
-          w: fw,
-          h,
-          hinge,
-          hp: 'bot',
-        });
-      return crown(g, i);
+        front(
+          f,
+          {
+            k: t === 'wallcornerglass' ? 'glass' : 'door',
+            x,
+            y: 0,
+            w: fw,
+            h,
+            hinge,
+            hp: 'bot',
+          },
+          C,
+        );
+      return crown(g, i, C);
     }
     if (t === 'panel' || (t === 'filler' && w <= 6.1)) {
       bx(g, m, w, h, t === 'panel' ? d : 0.75, 0, h / 2, t === 'panel' ? 0 : d / 2 - F - 0.375);
@@ -1090,7 +1120,7 @@ function THREEv() {
       return g;
     }
     if (t === 'decor') {
-      front(face(-w / 2, 0, -d / 2), { k: 'blankx', x: 0, y: 0, w, h });
+      front(face(-w / 2, 0, -d / 2), { k: 'blankx', x: 0, y: 0, w, h }, C);
       return g;
     }
     if (t === 'post') {
@@ -1106,7 +1136,7 @@ function THREEv() {
       return g;
     }
     if (t === 'winerack') {
-      hollow(g, w, h, d, 0, true);
+      hollow(g, C, w, h, d, 0, true);
       for (const q of K.lattice(w - 1.4, h - 1.4)) {
         const e = bx(
           g,
@@ -1121,22 +1151,22 @@ function THREEv() {
         );
         if (e) e.rotation.z = -Math.atan2(q[3] - q[1], q[2] - q[0]);
       }
-      return crown(g, i);
+      return crown(g, i, C);
     }
     const D = d - F,
       z = -F / 2;
-    if (t === 'wallopen') hollow(g, w, h, d, 0, true, i.cfg?.n ?? 2);
+    if (t === 'wallopen') hollow(g, C, w, h, d, 0, true, i.cfg?.n ?? 2);
     else if (t === 'wallglass') {
       const q = new T.Group();
       q.position.z = z;
       g.add(q);
-      hollow(q, w, h, D, 0, true, 2);
+      hollow(q, C, w, h, D, 0, true, 2);
     } else if (['sink', 'farmsink', 'vanitycombo'].includes(t)) {
       const q = new T.Group(),
         fh = t === 'farmsink' ? H - 9.4 : H;
       q.position.z = z;
       g.add(q);
-      hollow(q, w, H, D, y0, false);
+      hollow(q, C, w, H, D, y0, false);
       bx(q, m, w - 1.4, fh, 0.4, 0, y0 + fh / 2, D / 2 - 0.2);
       if (t === 'farmsink')
         for (const s of [-1, 1]) bx(q, m, 1.5, H, 1.2, s * (w / 2 - 0.75), y0 + H / 2, D / 2);
@@ -1144,18 +1174,19 @@ function THREEv() {
       const q = new T.Group();
       q.position.z = z;
       g.add(q);
-      hollow(q, w, H, D, y0, true, t === 'tall' ? 3 : 0);
+      hollow(q, C, w, H, D, y0, true, t === 'tall' ? 3 : 0);
     } else bx(g, m, w, H, D, 0, y0 + H / 2, z);
-    if (!up) bx(g, mats.toe, w, toe, d - 3.5, 0, toe / 2, -1.75);
-    if (i.show) return crown(g, i);
+    if (!up) bx(g, C.toe, w, toe, d - 3.5, 0, toe / 2, -1.75);
+    if (i.show) return crown(g, i, C);
     const f = face(-w / 2, 0, d / 2 - F);
-    for (const q of K.fronts(i)) front(f, q);
-    return crown(g, i);
+    for (const q of K.fronts(i)) front(f, q, C);
+    return crown(g, i, C);
   }
   /* A molding: its profile drawn out along the cabinets and around exposed ends */
   function molding(i) {
     const g = new T.Group(),
-      m = i.code.startsWith('TK') ? mats.toe : mats.cab;
+      C = doorMats(K.doorOf(i)),
+      m = i.code.startsWith('TK') ? C.toe : C.cab;
     g.position.set(i.x, i.z, i.y);
     g.rotation.y = (-i.rot * Math.PI) / 180;
     g.userData.id = i.id;
@@ -1228,19 +1259,20 @@ function THREEv() {
   }
   /* Glass racks under wall cabinets; roll-out trays and trash bins in a cabinet that is shown open */
   function accessories(g, i) {
+    const C = doorMats(K.doorOf(i));
     for (const a of K.accBoxes(i)) {
       const z = i.d / 2 - 1.2 - a.d / 2;
       if (a.kind === 'rack') {
         const n = Math.max(3, Math.round(a.w / 4.5));
         for (let k = 0; k <= n; k++) {
           const x = -a.w / 2 + 0.6 + (k * (a.w - 1.2)) / n;
-          bx(g, mats.cab, 0.5, a.h - 0.35, a.d - 0.5, x, a.y + 0.35 + (a.h - 0.35) / 2, 0);
-          bx(g, mats.cab, k % n ? 1.6 : 1.2, 0.35, a.d - 0.5, x, a.y + 0.18, 0);
+          bx(g, C.cab, 0.5, a.h - 0.35, a.d - 0.5, x, a.y + 0.35 + (a.h - 0.35) / 2, 0);
+          bx(g, C.cab, k % n ? 1.6 : 1.2, 0.35, a.d - 0.5, x, a.y + 0.18, 0);
         }
       } else if (i.show) {
         const t = 0.6,
           h = a.kind === 'tray' ? a.h : a.h * 0.45,
-          m = mats.inn;
+          m = C.inn;
         for (const s of [-1, 1]) {
           bx(g, m, t, h, a.d, s * (a.w / 2 - t / 2), a.y + h / 2, z);
           bx(g, m, a.w, h, t, 0, a.y + h / 2, z + s * (a.d / 2 - t / 2));
@@ -1264,7 +1296,7 @@ function THREEv() {
     }
     return g;
   }
-  function crown(g, i) {
+  function crown(g, i, C) {
     if (
       !K.P.opts.crown ||
       !K.crowned(i) ||
@@ -1286,7 +1318,7 @@ function THREEv() {
         ];
         poly(
           g,
-          mats.cab,
+          C.cab,
           K.LTYPE[i.type]
             ? [...A, [-w / 2 + q, -d / 2 + q], [-w / 2 + q, d / 2], [-w / 2, d / 2]]
             : [...A, [-w / 2 + q, d / 2], [-w / 2, d / 2]],
@@ -1297,8 +1329,8 @@ function THREEv() {
       }
       return g;
     }
-    bx(g, mats.cab, w, 1.4, d + 0.8, 0, h + 0.7, 0.4, 1);
-    bx(g, mats.cab, w, 1.6, d + 2, 0, h + 2.2, 1, 1);
+    bx(g, C.cab, w, 1.4, d + 0.8, 0, h + 0.7, 0.4, 1);
+    bx(g, C.cab, w, 1.6, d + 2, 0, h + 2.2, 1, 1);
     return g;
   }
   /* Sink bowl and faucet, in a group whose +z points to the front */
