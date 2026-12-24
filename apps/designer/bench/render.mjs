@@ -33,8 +33,6 @@ const { values: o } = parseArgs({
     log: { type: 'boolean', default: false },
   },
 });
-/* read by the page itself, from the dev server */
-const CORE = '/src/core.js';
 const list = (s) => s.split(',').filter(Boolean);
 
 const sh = (file, args) => {
@@ -78,6 +76,11 @@ page.on('pageerror', (e) => console.log('page error:', e.message));
 page.on('console', (m) => {
   if (o.log || m.type() === 'error') console.log(m.type(), m.text());
 });
+/* the module the page itself uses: after an edit the dev server adds a number to its address */
+await page.addInitScript(() => {
+  globalThis.coreUrl = () =>
+    performance.getEntriesByType('resource').find((r) => /src.core\.js/.test(r.name)).name;
+});
 const rows = [];
 /* all scenes once, then all again, so that a slow minute does not hit one scene only */
 for (let run = 1; run <= Number(o.runs); run++)
@@ -94,13 +97,13 @@ for (let run = 1; run <= Number(o.runs); run++)
           [scenes[scene], { view: o.view, time, q, decor: o.decor === '1' }],
         );
         await page.reload();
-        await page.evaluate(async (core) => {
-          const { K } = await import(core);
+        await page.evaluate(async () => {
+          const { K } = await import(globalThis.coreUrl());
           await K.ready;
-        }, CORE);
+        });
         if (!o.now) await quiet();
-        const at = await page.evaluate(async (core) => {
-          const { K } = await import(core),
+        const at = await page.evaluate(async () => {
+          const { K } = await import(globalThis.coreUrl()),
             t0 = performance.now(),
             at = {};
           performance.clearMarks();
@@ -140,13 +143,13 @@ for (let run = 1; run <= Number(o.runs); run++)
           for (const [k, v] of Object.entries(at)) if (typeof v === 'number') at[k] = Math.round(v);
           Object.assign(at, K.view.job.info?.());
           return at;
-        }, CORE);
+        });
         const name = `${scene}-${time}-${q}`;
         if (run === 1) {
-          const src = await page.evaluate(async (core) => {
-            const { K } = await import(core);
+          const src = await page.evaluate(async () => {
+            const { K } = await import(globalThis.coreUrl());
             return K.view.renderImage('image/png');
-          }, CORE);
+          });
           await writeFile(join(o.out, name + '.png'), Buffer.from(src.split(',')[1], 'base64'));
         }
         const row = { scene, time, q, run, shared: shared(), ...at };

@@ -6,8 +6,8 @@
    a filtered preview is worth its time. budget: seconds after which a slow computer stops. */
 export const QUALITY = {
   fast: { w: 1600, h: 900, least: 24, most: 64, error: 0.03, looks: [4], budget: 25 },
-  good: { w: 1920, h: 1080, least: 48, most: 256, error: 0.017, looks: [4, 24], budget: 75 },
-  best: { w: 2560, h: 1440, least: 96, most: 1024, error: 0.009, looks: [4, 32, 160], budget: 300 },
+  good: { w: 1920, h: 1080, least: 32, most: 256, error: 0.022, looks: [4], budget: 75 },
+  best: { w: 2560, h: 1440, least: 64, most: 768, error: 0.014, looks: [4, 32], budget: 300 },
 };
 
 /* Blocks of 8 x 8 pixels that cover the picture, in small squares of 4 x 4 blocks that follow each
