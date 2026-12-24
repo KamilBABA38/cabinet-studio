@@ -529,8 +529,19 @@ const setDoor = (i, v) => {
 };
 /* The finishes of a wood hood, their colours in drawings and their names */
 const hoodFinish = (i) => WH.finishOf(i, P.style.color, isDoor),
-  finishHex = (v) => (WH.isStain(v) ? WH.STAINS[v][1] : STYLE.color.find((x) => x[0] === v)[2]),
-  finishName = (v) => (WH.isStain(v) ? `${WH.STAINS[v][0]} stain` : doorName(v));
+  finishHex = (v) =>
+    isColor(v) ? v : WH.isStain(v) ? WH.STAINS[v][1] : STYLE.color.find((x) => x[0] === v)[2],
+  finishName = (v) =>
+    isColor(v)
+      ? (hoodPaint(v)?.[1] ?? `Custom color ${v}`)
+      : WH.isStain(v)
+        ? `${WH.STAINS[v][0]} stain`
+        : doorName(v),
+  /* paints that people choose for a hood, by their color; it can be any other too */
+  HOOD_PAINTS = ['pure', 'greige', 'slateblue', 'navy', 'sage', 'forest', 'clay', 'softblack'].map(
+    paintOf,
+  ),
+  hoodPaint = (v) => HOOD_PAINTS.find((p) => p[2] === v.toLowerCase());
 /* An appliance on the quote; a wood hood also says how it is finished */
 function appText(i) {
   if (!WH.isWoodHood(i)) return nm(i);
@@ -4632,7 +4643,7 @@ function renderProps() {
         ? activeCat().items.filter((c) => c.type === i.type)
         : (i.src === 'app' ? APPL : OPENS).filter((c) => c.type === i.type),
       wood = WH.isWoodHood(i);
-    h = `<section><h3>${esc(i.code)} <span class="mut" style="font-weight:400">${esc(nm(i))}</span></h3>${bad.has(i.id) ? `<div class="warn">${L('Başka bir parçayla çakışıyor ya da odaya sığmıyor.', 'Overlaps another item or does not fit the room.')}</div>` : ''}${shortProps(i)}${warnProps(i)}
+    h = `<section><h3>${esc(i.code)} <span class="mut" style="font-weight:400">${esc(nm(i))}</span></h3>${bad.has(i.id) ? `<div class="warn">${L('Başka bir parçayla çakışıyor ya da odaya sığmıyor.', 'Overlaps another item or does not fit the room.')}</div>` : ''}${shortProps(i)}${warnProps(i)}${wood ? hoodColors(i) : ''}
   <div class="f">${wood ? hoodStyles(i) : `<span>${L('Değiştir', 'Swap to')}</span><select data-act="swap" aria-label="${L('Değiştir', 'Swap to')}">${same.some((c) => c.code === i.code) ? '' : opt(i.code, i.code, i.code)}${same.map((c) => opt(c.code, c.code, i.code)).join('')}</select>`}
   ${
     i.type === 'filler' && isCab(i)
@@ -4651,7 +4662,7 @@ function renderProps() {
   ${withKnobs(i) ? `<span>Handles</span><select data-iset="knob" aria-label="Handles">${knobOpts(i.knob || '')}</select>` : ''}
   ${returnSide(i, P.items) ? `<span>Side panel</span><select data-iset="ret" aria-label="Side panel">${opt('L', 'Left', returnSide(i, P.items))}${opt('R', 'Right', returnSide(i, P.items))}</select>` : ''}
   ${i.type === 'door' ? `<span>Opens</span><select data-iset="swing" aria-label="Opens">${opt('', 'Into the room', i.swing || '')}${opt('out', 'Out of the room', i.swing || '')}${opt('slide', 'Slides', i.swing || '')}</select>${i.swing === 'slide' ? '' : `<span>Hinge side</span><select data-iset="hinge" aria-label="Hinge side">${opt('L', 'Left', i.hinge || 'L')}${opt('R', 'Right', i.hinge || 'L')}</select>`}` : ''}
-  ${isCab(i) ? `<span>Cabinet color</span>${doorSel(i, 'Same as kitchen')}` : ''}${wood ? hoodFinishes(i) : ''}
+  ${isCab(i) ? `<span>Cabinet color</span>${doorSel(i, 'Same as kitchen')}` : ''}
   ${OPEN.has(i.type) || i.src === 'top' ? '' : `<span>${L('Özel fiyat $', 'Price override $')}</span><input data-iset="price" data-k="price" inputmode="decimal" placeholder="${isCab(i) ? L('katalogdan', 'from catalog') : wood ? 'type your price' : '0'}" value="${i.price ?? ''}">`}
   ${isCab(i) ? `<span>${L('Not', 'Note')}</span><input data-iset="note" value="${esc(i.note)}">` : ''}</div><p class="mut" style="font-size:12.5px;margin:8px 0 0">Left and right are as you see it from the front. Type a gap to move it.</p>${doorRow(i)}
   <div class="row" style="margin-top:14px">${centerBtn(i)}<button data-act="rot">${L('Döndür', 'Rotate')}</button><button data-act="dup">${L('Çoğalt', 'Duplicate')}</button><button class="dan" data-act="del">${L('Sil', 'Delete')}</button></div>${touchBtn(i)}</section>${viewProps(i, F)}${openProps(i)}${drawerProps(i)}${accProps(i)}${cabMolds(i)}${topProps(i)}${joinProps()}`;
@@ -4700,7 +4711,7 @@ function knobRow() {
 function colorRow() {
   const a = selItems().filter((i) => isCab(i) || WH.isWoodHood(i)),
     v = a[0]?.color || '',
-    same = !WH.isStain(v) && a.every((i) => (i.color || '') === v);
+    same = !WH.isStain(v) && !isColor(v) && a.every((i) => (i.color || '') === v);
   return a.length
     ? `<div class="f" style="margin-top:12px"><span>Cabinet color</span><select data-act="colors" aria-label="Cabinet color">${same ? '' : '<option value="-" selected disabled>Different</option>'}${opt('', 'Same as kitchen', same ? v : null)}${STYLE.color.map((x) => opt(x[0], x[1], same ? v : null)).join('')}</select></div>`
     : '';
@@ -4885,14 +4896,37 @@ const hoodStyles = (i) =>
     const v = WH.reachOf(i, P.room);
     return `<span>Goes up to</span><select data-hood="reach" aria-label="Goes up to">${v === 'own' ? opt('own', fmt(topOf(i)) + ' from floor', v) : ''}${opt('ceil', 'Ceiling', v)}${opt('cabs', 'Top of cabinets', v)}</select>`;
   },
-  finishOpts = (first, v = '') =>
-    `${opt('', first, v)}<optgroup label="Cabinet colors">${STYLE.color.map((x) => opt(x[0], x[1], v)).join('')}</optgroup><optgroup label="Wood stains">${Object.entries(
-      WH.STAINS,
-    )
-      .map(([k, [name]]) => opt(k, name, v))
-      .join('')}</optgroup>`,
-  hoodFinishes = (i) =>
-    `<span>Hood finish</span><select data-hood="color" aria-label="Hood finish">${finishOpts('Same as kitchen', i.color)}</select><span>${WH.trimName(i)}</span><select data-hood="band" aria-label="Finish of the ${WH.trimName(i).toLowerCase()}">${finishOpts('Same as hood', i.band)}</select>`;
+  /* The colors of its body ('color') or its trim ('band') as buttons */
+  hoodPick = (i, k, first) => {
+    const v = i[k] ?? '',
+      f = hoodFinish(i),
+      own = isColor(v) && !hoodPaint(v),
+      one = (id, name, look) =>
+        `<button data-act="hoodcolor" data-k="${k}" data-v="${id}" class="${id.toLowerCase() === v.toLowerCase() ? 'on' : ''}" style="background:${look}" title="${esc(name)}" aria-label="${esc(name)}"></button>`,
+      row = (name, list) =>
+        `<div><small class="mut">${name}</small><div class="sw">${list.join('')}</div></div>`;
+    return `<div class="sws"><div><button data-act="hoodcolor" data-k="${k}" data-v="" class="first ${v ? '' : 'on'}">${first}</button></div>${row(
+      'Cabinet colors',
+      STYLE.color.map((x) => one(x[0], pair(x[1]), x[2])),
+    )}${row(
+      'Wood stains',
+      Object.entries(WH.STAINS).map(([id, [name, c]]) => one(id, name, c)),
+    )}${row(
+      'Paint',
+      HOOD_PAINTS.map((p) => one(p[2], p[1], p[2])),
+    )}<div class="sw"><input type="color" class="${own ? 'on' : ''}" data-hood="${k}" value="${finishHex(k === 'color' ? f.body : f.band)}" title="Any other color" aria-label="Any other color"><span class="mut" style="font-size:12.5px">Any other color</span></div></div>`;
+  },
+  hoodColors = (i) => {
+    const f = hoodFinish(i),
+      trim = WH.trimName(i),
+      head = (name, v, more = '') =>
+        `<div class="swh"><span><span class="mut">${name} color:</span> ${esc(finishName(v))}</span>${more}</div>`;
+    return `<div class="hoodc"><div role="group" aria-label="Hood color">${head('Hood', f.body)}${hoodPick(i, 'color', 'Same as kitchen')}</div><div role="group" aria-label="${trim} color">${head(
+      trim,
+      f.band,
+      `<button class="bare all" data-act="hoodtrim" aria-expanded="${!!ui.hoodTrim}">${ui.hoodTrim ? 'Done' : 'Change'}</button>`,
+    )}${ui.hoodTrim ? hoodPick(i, 'band', 'Same as hood') : ''}</div></div>`;
+  };
 function hoodChange(k, v) {
   const i = sel();
   if (!WH.isWoodHood(i)) return;
@@ -7155,6 +7189,13 @@ const ACT = {
     P.items.push(n);
     ui.sel = n.id;
     commit();
+  },
+  hoodtrim() {
+    ui.hoodTrim = !ui.hoodTrim;
+    renderProps();
+  },
+  hoodcolor(b) {
+    hoodChange(b.dataset.k, b.dataset.v);
   },
   style(b) {
     P.style[b.dataset.k] = b.dataset.v;

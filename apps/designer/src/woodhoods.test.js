@@ -89,6 +89,9 @@ describe('wood hoods', () => {
     expect(f({ band: 'honey' })).toEqual({ body: 'SW', band: 'honey' });
     expect(f({ color: 'SG', band: 'SW' })).toEqual({ body: 'SG', band: 'SW' });
     expect(f({ color: 'gone', band: 'constructor' })).toEqual({ body: 'SW', band: 'SW' });
+    /* a paint of the user's own */
+    expect(f({ color: '#2c3b51', band: 'honey' })).toEqual({ body: '#2c3b51', band: 'honey' });
+    expect(f({ color: '#2c3b5', band: '#7A1F2B' })).toEqual({ body: 'SW', band: '#7A1F2B' });
   });
 
   it('start 30" above a range and go up to the ceiling', () => {

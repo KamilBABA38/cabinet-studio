@@ -14,6 +14,8 @@
      insert  where the steel part with the fan and the lamps is
    m: 'body' or 'band'. dir: the way the grain runs, up or along. */
 
+import { isColor as isPaint } from './paints.js';
+
 /* name, word for the trim, and the finish that the trim starts with */
 export const STYLES = {
   taper: ['Tapered chimney', 'Band'],
@@ -45,9 +47,10 @@ export const isStain = (v) => own(STAINS, v);
 export const isWoodHood = (i) => i?.type === 'hood' && own(STYLES, i.hood);
 export const trimName = (i) => STYLES[i.hood][1];
 
-/* What the body and the trim of hood i are finished with. isColor(v): v is a cabinet color. */
+/* What the body and the trim of hood i are finished with: a cabinet color, a stain or a paint of any color,
+   such as #aabbcc. isColor(v): v is a cabinet color. */
 export function finishOf(i, kitchen, isColor) {
-  const known = (v) => (isStain(v) || isColor(v) ? v : null),
+  const known = (v) => (isStain(v) || isPaint(v) || isColor(v) ? v : null),
     body = known(i.color) ?? kitchen;
   return { body, band: known(i.band) ?? body };
 }

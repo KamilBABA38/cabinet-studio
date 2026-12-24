@@ -4059,8 +4059,18 @@ test('a wood hood goes over the range, up to the ceiling, and gets its own finis
   const props = page.locator('#props');
   await props.getByLabel('Hood style').selectOption('Tapered chimney');
   await expect(props.locator('h3').first()).toContainText('WH-TAPER36');
-  await props.getByLabel('Hood finish').selectOption('Walnut');
-  await props.getByLabel('Finish of the band').selectOption('Honey');
+  const body = props.getByRole('group', { name: 'Hood color' }),
+    band = props.getByRole('group', { name: 'Band color' });
+  await body.getByRole('button', { name: 'Navy' }).click();
+  await expect.poll(() => hoodOf(page)).toMatchObject({ color: '#2c3b51' });
+  await body.getByLabel('Any other color').fill('#7a1f2b');
+  await expect.poll(() => hoodOf(page)).toMatchObject({ color: '#7a1f2b' });
+  await expect(props).toContainText('Custom color');
+  await body.getByRole('button', { name: 'Same as kitchen' }).click();
+  await expect.poll(async () => (await hoodOf(page))?.color).toBeUndefined();
+  await body.getByRole('button', { name: 'Walnut' }).click();
+  await band.getByRole('button', { name: 'Change' }).click();
+  await band.getByRole('button', { name: 'Honey' }).click();
   await props.getByLabel('Goes up to').selectOption('Top of cabinets');
   await expect(props.getByLabel('Height', { exact: true })).toHaveValue('18"');
   await props.getByLabel('Goes up to').selectOption('Ceiling');
@@ -4120,6 +4130,18 @@ test('a wood hood follows the color of the kitchen in 3D, and a steel hood stays
     .getByRole('button', { name: /Evergreen/ })
     .click();
   await expect.poll(seen).not.toBe(before);
+  // A click on the hood in 3D shows its colors.
+  const box = (await canvas.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
+  const colors = page.locator('#props').getByRole('group', { name: 'Hood color' });
+  await expect(async () => {
+    for (const up of [0.2, 0.3, 0.4]) {
+      if (await colors.isVisible()) return;
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height * up);
+    }
+    await expect(colors).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 10_000 });
+  await colors.getByRole('button', { name: 'Navy' }).click();
+  await expect.poll(() => hoodOf(page)).toMatchObject({ color: '#2c3b51' });
 
   await openView(page, 'Plan');
   await page.locator('#svg .it').filter({ hasText: 'WH-BOX36' }).click();

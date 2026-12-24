@@ -566,6 +566,15 @@ section + section {
 .sw button.on {
   box-shadow: 0 0 0 2px var(--blue);
 }
+/* the colors of a wood hood */
+.hoodc {
+  display: grid;
+  gap: 14px;
+  margin: 12px 0 16px;
+}
+.hoodc .first.on {
+  box-shadow: 0 0 0 2px var(--blue);
+}
 /* the name of a choice and the way to all of them; its groups */
 .swh {
   display: flex;

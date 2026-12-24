@@ -16,6 +16,7 @@ import { edgeProfile, edgeSides, edgeStrips } from './edges.js';
 import { FLAT, legPieces } from './waterfall.js';
 import { BOARD, pins, reach, side } from './dovetail.js';
 import { fbm, noise } from './noise.js';
+import { isColor } from './paints.js';
 import { STAINS, isStain, isWoodHood } from './woodhoods.js';
 import { woodHood } from './hoodmesh.js';
 import { cameraOf, pictureFov } from './views.js';
@@ -584,8 +585,19 @@ function THREEv() {
       inn: M({ color: wood ? hex(col, 0.05) : '#e9e2d6', roughness: 0.55 }, 0, 0.03),
     };
   }
-  /* What a wood hood is finished with: a cabinet color or a stain, which shows the grain */
+  /* What a wood hood is finished with: a cabinet color, a stain, which shows the grain, or any paint */
   function finishMat(key) {
+    if (isColor(key))
+      return (mats.more['paint:' + key] ??= M(
+        {
+          color: key,
+          roughness: 0.36,
+          normalMap: roller(),
+          normalScale: new T.Vector2(0.18, 0.18),
+        },
+        [9, 9],
+        0.07,
+      ));
     if (!isStain(key)) return doorMats(key).cab;
     const [, color, amp] = STAINS[key];
     return (mats.more['stain:' + key] ??= M(
