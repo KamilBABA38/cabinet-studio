@@ -108,11 +108,26 @@ describe('walls of a room', () => {
           fc.pre(!tangled(pts));
           pts = clockwise(pts);
           for (const f of faces({ room: { w: 600, d: 600, h: 96, pts } })) {
-            const [x, y] = [f.c[0] + f.n[0] * 0.01, f.c[1] + f.n[1] * 0.01];
+            /* right at the wall: a made-up room can be thinner than a hundredth of an inch */
+            const [x, y] = [f.c[0] + f.n[0] * 1e-6, f.c[1] + f.n[1] * 1e-6];
             expect(inside(pts, x, y)).toBe(true);
           }
         },
       ),
+      {
+        examples: [
+          [
+            [
+              { a: 185, r: 197 },
+              { a: 191, r: 145 },
+              { a: 196, r: 121 },
+              { a: 197, r: 118 },
+              { a: 330, r: 167 },
+            ],
+            true,
+          ],
+        ],
+      },
     );
   });
 
