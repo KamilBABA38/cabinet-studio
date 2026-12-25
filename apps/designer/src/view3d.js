@@ -448,6 +448,7 @@ function THREEv() {
   /* A countertop of stones.js. A small picture of it is there at once, a better one a moment later and the sharp
      one when it is drawn. Only the last countertops are kept, because each takes up to 80 MB. */
   const stones = new Map(),
+    blurred = new Set(),
     SHARP = !CUSTOMER ? 3072 : COARSE < 0.6 ? 1024 : 2048;
   function stone(id) {
     const old = stones.get(id);
@@ -487,10 +488,11 @@ function THREEv() {
         if (root) draw();
       },
       first = sharper(768),
-      last = first.then(() => sharper(SHARP)),
+      last = first.then(() => sharper(SHARP)).finally(() => blurred.delete(last)),
       /* the page of a customer shows the kitchen before all of it is sharp */
       p = (CUSTOMER ? first : last).finally(() => pend.delete(p));
     pend.add(p);
+    blurred.add(last);
     return m;
   }
   function forget() {
@@ -4313,6 +4315,10 @@ void main(){vec3 c=max(texture2D(map,vUv).rgb,0.);c=mix(c,texture2D(glow,vUv).rg
     /* photos of wood, stone and tile are still on their way */
     get loading() {
       return pend.size > 0;
+    },
+    /* nothing in the picture gets sharper any more */
+    get sharp() {
+      return !pend.size && !blurred.size;
     },
     /* Pictures of the kitchen as it is now, seen from the cameras that `views()` gives. Waits at most
        `wait` ms for photo textures. Also works when the 3D view was never opened. */

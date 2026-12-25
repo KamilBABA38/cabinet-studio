@@ -90,6 +90,10 @@ test('a customer opens the link, walks around and opens cabinets', async ({ page
 
   // All doors with one button, and back.
   await allLight(page);
+  // The countertop gets sharper a moment after the kitchen is there.
+  await page.waitForFunction(
+    () => (globalThis as unknown as { kitchen: { sharp: boolean } }).kitchen.sharp,
+  );
   const closed = await picture(page);
   await page.getByRole('button', { name: 'Open all' }).click();
   await expect(page.getByRole('button', { name: 'Close all' })).toBeVisible();

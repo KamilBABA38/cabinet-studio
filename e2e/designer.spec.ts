@@ -962,11 +962,12 @@ test('countertop sizes are on the plan on every tab and cover no other text', as
 });
 
 /** Presses the mouse wheel like a button, `times` times in one place. */
+/** As quick as a hand: a slow computer that is still drawing must not come between the presses. */
 async function pressWheel(page: Page, times: number) {
-  for (let n = 0; n < times; n++) {
-    await page.mouse.down({ button: 'middle' });
-    await page.mouse.up({ button: 'middle' });
-  }
+  const presses: Promise<void>[] = [];
+  for (let n = 0; n < times; n++)
+    presses.push(page.mouse.down({ button: 'middle' }), page.mouse.up({ button: 'middle' }));
+  await Promise.all(presses);
 }
 
 test('pressing the mouse wheel twice fits the plan, and dragging it moves the view', async ({
