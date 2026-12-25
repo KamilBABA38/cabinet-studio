@@ -8,7 +8,9 @@ import * as MOL from './moldings.js';
 import { finishOf, handlesOn, shapeOf } from './handles.js';
 import { handleShape } from './handles3d.js';
 import { paintOf } from './paints.js';
-import { BOARDS, HERRING_OAK, STONES, herringWood, table } from './surfaces.js';
+import { drawStone } from './stonepic.js';
+import { STONES, inches, table } from './stones.js';
+import { BOARDS, HERRING_OAK, herringWood } from './surfaces.js';
 import { chance, tileOf } from './tiles.js';
 import { returnBoards } from './returnpanel.js';
 import { areaOf, minus } from './connect.js';
@@ -121,62 +123,6 @@ function THREEv() {
           g.fillStyle = '#5a350f28';
           g.fillRect(i * pw, 0, 1.6, h);
         }
-      }),
-    marble: () =>
-      cv(1024, 1024, (g, w, h) => {
-        g.fillStyle = '#f1f0ed';
-        g.fillRect(0, 0, w, h);
-        for (let k = 0; k < 26; k++) {
-          const big = k < 6;
-          g.strokeStyle = big ? '#85888d' : '#a9acb0';
-          g.lineWidth = big ? 3 + rand() * 6 : 1;
-          g.globalAlpha = big ? 0.42 : 0.5;
-          g.filter = big ? 'blur(5px)' : 'blur(.8px)';
-          let x = rand() * w,
-            y = -20,
-            a = 1.05 + rand() * 0.3;
-          g.beginPath();
-          g.moveTo(x, y);
-          while (y < h + 20) {
-            a += (rand() - 0.5) * 0.5;
-            a = Math.max(0.5, Math.min(1.7, a));
-            x += Math.cos(a) * 22;
-            y += Math.sin(a) * 22;
-            g.lineTo(x, y);
-          }
-          g.stroke();
-        }
-      }),
-    granite: () =>
-      cv(512, 512, (g, w, h) => {
-        g.fillStyle = '#242528';
-        g.fillRect(0, 0, w, h);
-        for (let i = 0; i < 9000; i++) {
-          g.fillStyle = ['#3a3c40', '#54575c', '#151617', '#77797d'][(rand() * 4) | 0];
-          g.globalAlpha = 0.55;
-          g.fillRect(rand() * w, rand() * h, 1 + rand() * 2, 1 + rand() * 2);
-        }
-      }),
-    quartz: () =>
-      cv(512, 512, (g, w, h) => {
-        g.fillStyle = '#eeede9';
-        g.fillRect(0, 0, w, h);
-        for (let i = 0; i < 3500; i++) {
-          g.fillStyle = rand() > 0.5 ? '#dcdbd6' : '#fbfaf8';
-          g.globalAlpha = 0.6;
-          g.fillRect(rand() * w, rand() * h, 1.5, 1.5);
-        }
-      }),
-    butcher: (b = '#b98550') =>
-      cv(1024, 1024, (g, w, h) => {
-        const n = 14,
-          p = h / n;
-        g.save();
-        g.translate(w, 0);
-        g.rotate(Math.PI / 2);
-        for (let i = 0; i < n; i++)
-          grain(g, i * p, 0, p, w, hex(b, (rand() - 0.5) * 0.14), 34, 0.16);
-        g.restore();
       }),
     tile: () =>
       cv(1024, 1024, (g, w, h) => {
@@ -327,58 +273,6 @@ function THREEv() {
     x = Math.max(0, Math.min(1, (x - a) / (b - a)));
     return x * x * (3 - 2 * x);
   };
-  /* Calacatta-style marble, 110" repeat */
-  const marbleTex = () =>
-    px(
-      1400,
-      (() => {
-        const wx = fbm(2, 4, 3),
-          wy = fbm(2, 4, 9),
-          A = noise(2, 21),
-          B = noise(5, 33),
-          C = fbm(3, 3, 41),
-          Q = noise(3, 55);
-        return (u, v, o) => {
-          const a = wx(u, v),
-            b = wy(u, v),
-            s = u + v,
-            n = A(s * 0.5 + u * 0.5 + 0.42 * a, v + 0.42 * b),
-            m = B(u + 0.2 * b, v + 0.2 * a),
-            p = 1 - Math.min(1, Math.abs(n) * 4.5),
-            q = 1 - Math.min(1, Math.abs(m) * 9),
-            /* most of the stone has no vein */
-            big = p && Math.pow(p, 5) * ss(-0.35, 0.35, Q(u, v)),
-            fine = q && Math.pow(q, 4) * 0.42 * ss(-0.1, 0.5, -Q(v, u)),
-            cl = ss(-0.15, 0.7, C(u, v)) * 0.16,
-            k = Math.min(1, big * 0.8 + fine + cl),
-            w = big * 0.25;
-          o[0] = 244 - 104 * k + 10 * w;
-          o[1] = 243 - 105 * k + 4 * w;
-          o[2] = 240 - 100 * k - 8 * w;
-        };
-      })(),
-    );
-  const quartzTex = () =>
-    px(
-      1024,
-      (() => {
-        const C = fbm(4, 3, 5),
-          D = noise(4, 8),
-          W = fbm(3, 3, 2);
-        let q = 99;
-        const r = () => (q = (q * 16807) % 2147483647) / 2147483647;
-        return (u, v, o) => {
-          const n = (r() - 0.5) * 7,
-            c = C(u, v) * 5,
-            h =
-              Math.pow(1 - Math.min(1, Math.abs(D(u + 0.3 * W(u, v), v + 0.3 * W(v, u))) * 7), 3) *
-              9;
-          o[0] = 238 + n + c - h;
-          o[1] = 237 + n + c - h;
-          o[2] = 233 + n + c - h;
-        };
-      })(),
-    );
   /* Tiles: colour, relief and gloss from one pattern of tiles.js, as tileOf() gives it. The relief of
      every pattern is kept; of the colours only the last ones of each slot ('splash', 'floor'). */
   const tinted = {};
@@ -551,10 +445,106 @@ function THREEv() {
       return m;
     });
   }
+  /* A countertop of stones.js. A small picture of it is there at once, a better one a moment later and the sharp
+     one when it is drawn. Only the last countertops are kept, because each takes up to 80 MB. */
+  const stones = new Map(),
+    SHARP = !CUSTOMER ? 3072 : COARSE < 0.6 ? 1024 : 2048;
+  function stone(id) {
+    const old = stones.get(id);
+    if (old) {
+      stones.delete(id);
+      stones.set(id, old);
+      return old;
+    }
+    const [w, h] = inches(id),
+      at = STONES[id].make(),
+      o = [0, 0, 0],
+      t = cv(96, 96, (g) => {
+        const d = g.createImageData(96, 96);
+        for (let k = 0; k < 9216; k++) {
+          at(((k % 96) + 0.5) / 96, (((k / 96) | 0) + 0.5) / 96, o);
+          d.data.set(o, k * 4);
+          d.data[k * 4 + 3] = 255;
+        }
+        g.putImageData(d, 0, 0);
+      }),
+      m = flatLight(M({ map: t, roughness: STONES[id].rough }, [w, h])),
+      gone = () => stones.get(id) !== m;
+    t.anisotropy = 16;
+    m.userData.kept = true;
+    stones.set(id, m);
+    const sharper = async (n) => {
+        const c = document.createElement('canvas'),
+          /* 25 dots per inch, or 34 of the small crystals */
+          dots = (s) => 2 * Math.round((n * Math.max(s, w > 60 ? 0 : 80)) / 240);
+        c.width = dots(w);
+        c.height = dots(h);
+        if (!(await drawStone(id, c, gone))) return;
+        t.dispose();
+        t.image = c;
+        t.needsUpdate = true;
+        if (root) draw();
+      },
+      first = sharper(768),
+      last = first.then(() => sharper(SHARP)),
+      /* the page of a customer shows the kitchen before all of it is sharp */
+      p = (CUSTOMER ? first : last).finally(() => pend.delete(p));
+    pend.add(p);
+    return m;
+  }
+  function forget() {
+    const used = [K.P.style.counter, ...K.P.items.map((i) => i.cmat), 'quartz'];
+    for (const [id, m] of stones) {
+      if (stones.size <= 4) return;
+      if (used.includes(id)) continue;
+      stones.delete(id);
+      m.map.dispose();
+      m.dispose();
+      /* its memory at once, not when the browser tidies up */
+      if (!job) m.map.image.width = 0;
+    }
+  }
+  /* Everything that lies flat gets the light of the sun and of the whole ceiling, about twice as much as what
+     stands. The eye makes up for that in a kitchen, a picture does not: white stone had no pattern left, wood
+     was pale, and black stone mirrored lamps that are not there. */
+  function flatLight(m) {
+    m.onBeforeCompile = (s) => {
+      s.fragmentShader = s.fragmentShader
+        .replace(
+          '#include <lights_fragment_maps>',
+          T.ShaderChunk.lights_fragment_maps.replace(
+            'geometryNormal, material.roughness )',
+            'geometryNormal, mix( material.roughness, 1.0, 0.3 * lying ) )',
+          ),
+        )
+        .replace(
+          '#include <lights_physical_fragment>',
+          'float lying = smoothstep( 0.2, 0.95, dot( normal, viewMatrix[ 1 ].xyz ) );\n#include <lights_physical_fragment>',
+        )
+        .replace(
+          '#include <aomap_fragment>',
+          `#include <aomap_fragment>
+          reflectedLight.directDiffuse *= 1.0 - 0.52 * lying;
+          reflectedLight.indirectDiffuse *= 1.0 - 0.2 * lying;
+          vec3 cool = mix( vec3( 1.0 ), vec3( 0.985, 1.0, 1.035 ), lying );
+          reflectedLight.directDiffuse *= cool;
+          reflectedLight.indirectDiffuse *= cool;
+          reflectedLight.indirectSpecular *= 1.0 - mix( 0.7, 0.88, smoothstep( 0.1, 0.42, roughnessFactor ) ) * lying;`,
+        );
+    };
+    m.customProgramCacheKey = () => 'flat';
+    return m;
+  }
+  /* A countertop: one of stones.js or the user's own photo */
+  function topMat(id) {
+    if (STONES[id]) return stone(id);
+    const m = own(id, 0.14);
+    return m && flatLight(m);
+  }
   /* countertop material of one cabinet, when it differs from the rest of the kitchen */
   function cntOf(i) {
     if (!i.cmat || i.cmat === K.P.style.counter) return mats.cnt;
-    return (mats.more[i.cmat] ??= own(i.cmat, 0.14) || (CNT[i.cmat] ? CNT[i.cmat]() : mats.cnt));
+    return (mats.more[i.cmat] ??= topMat(i.cmat) ?? mats.cnt);
   }
   /* cabinet box, toe kick and inside in one door style */
   function makeDoor(color) {
@@ -622,23 +612,6 @@ function THREEv() {
     }
     return mats.doors[color];
   }
-  const CNT = {
-    quartz: () => M({ map: memo('quartz', quartzTex), roughness: 0.14 }, [40, 40]),
-    marble: () => M({ map: memo('marble', marbleTex), roughness: 0.1 }, [110, 110]),
-    granite: () => M({ map: memo('granite', TX.granite), roughness: 0.1 }, [16, 16]),
-    butcher: () => M({ map: memo('butcher', () => TX.butcher()), roughness: 0.4 }, [24, 24]),
-    walnut: () => M({ map: memo('walnut', () => TX.butcher('#6d4a31')), roughness: 0.4 }, [24, 24]),
-    ...Object.fromEntries(
-      Object.entries(STONES).map(([k, p]) => [
-        k,
-        () =>
-          M({ map: memo('stone' + k, () => px(p.px, p.make(table))), roughness: p.rough }, [
-            p.size,
-            p.size,
-          ]),
-      ]),
-    ),
-  };
   function glowing(c, k) {
     const m = new T.MeshStandardMaterial({ color: '#000', emissive: c, emissiveIntensity: k });
     m.userData.photo = { light: -1 };
@@ -653,11 +626,12 @@ function THREEv() {
       ...Object.values(mats.more || {}),
       ...Object.values(mats.doors || {}).flatMap((d) => Object.values(d)),
     ])
-      if (m?.isMaterial) m.dispose();
+      if (m?.isMaterial && !m.userData.kept) m.dispose();
     seed = 77;
+    forget();
     const ns = (v) => new T.Vector2(v, v);
     const doors = { [st.color]: makeDoor(st.color) };
-    const cnt = own(st.counter, 0.14) || (CNT[st.counter] || CNT.quartz)();
+    const cnt = topMat(st.counter) ?? topMat('quartz');
     const plank = (c, r, amp) =>
       M(
         {
