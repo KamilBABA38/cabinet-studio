@@ -17,7 +17,8 @@ import * as O from './outside.js';
 import * as KN from './knobs.js';
 import * as HD from './handles.js';
 import { PAINTS, isColor, paintOf } from './paints.js';
-import { HERRING_OAK, STONES, herringWood } from './surfaces.js';
+import { STONES, inches } from './stones.js';
+import { BOARDS, HERRING_OAK, herringWood } from './surfaces.js';
 import * as TL from './tiles.js';
 import * as WH from './woodhoods.js';
 import { panes } from './panes.js';
@@ -453,6 +454,7 @@ const STYLE = {
     ],
     ['softvein', 'White, soft gray veins', '#eeedea', 'White'],
     ['goldvein', 'White, gold veins', '#efe6d6', 'White'],
+    ['sagequartzite', 'Quartzite, gray and sage layers', '#d3d3c9', 'White'],
     ['whitegranite', 'White and gray granite', '#c6c5c2', 'White'],
     ['quartzite', 'Warm quartzite', '#e2d5c0', 'Warm and wood'],
     ['beigegranite', 'Beige granite', '#c4a57c', 'Warm and wood'],
@@ -559,8 +561,8 @@ const styleOf = (k, v = P.style[k]) =>
   k === 'paint' ? paintOf(v) : styles(k).find((x) => x[0] === v) || STYLE[k][0];
 /* A small picture of a tile in its colours, for the buttons */
 const tilePics = new Map();
-/* The same of a stone or a floor that surfaces.js draws. wide: how many inches of it; N: its pixels */
-function stonePic(id, make, size, wide, N) {
+/* The same of a stone of stones.js or the floor of surfaces.js. wide: how many inches of it; N: its pixels */
+function stonePic(id, make, [w, h], wide, N) {
   const key = id + N;
   if (!tilePics.has(key)) {
     const c = document.createElement('canvas'),
@@ -568,10 +570,10 @@ function stonePic(id, make, size, wide, N) {
       d = g.createImageData((c.width = N), (c.height = N)),
       at = make(),
       o = [0, 0, 0],
-      k = wide / size / N;
+      k = wide / N;
     for (let y = 0, n = 0; y < N; y++)
       for (let x = 0; x < N; x++, n += 4) {
-        at(x * k + 0.2, y * k + 0.2, o);
+        at((x * k) / w + 0.2, (y * k) / h + 0.2, o);
         for (let q = 0; q < 3; q++) d.data[n + q] = o[q];
         d.data[n + 3] = 255;
       }
@@ -584,11 +586,17 @@ function stonePic(id, make, size, wide, N) {
 function swatch(k, x, N = 96) {
   if (TL.PATTERNS[k]?.[x[0]]) return tilePic(k, x[0]);
   if (k === 'counter' && STONES[x[0]]) {
-    const { make, size } = STONES[x[0]];
-    return stonePic(x[0], make, size, size > 60 ? 42 : 12, N);
+    const size = inches(x[0]);
+    return stonePic(
+      x[0],
+      STONES[x[0]].make,
+      size,
+      size[0] > 60 ? (size[1] > 60 ? 48 : 15) : 9,
+      N > 96 ? N : 80,
+    );
   }
   if (k === 'floor' && x[0] === 'herringoak')
-    return stonePic(x[0], () => herringWood(HERRING_OAK), 63.6, 30, N);
+    return stonePic(x[0], () => herringWood(HERRING_OAK), BOARDS.size, 30, N);
   if (k === 'splash')
     return x[0] === 'none' ? 'var(--panel)' : x[2] || swatch('counter', styleOf('counter'));
   return x[2];

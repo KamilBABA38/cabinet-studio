@@ -1801,6 +1801,13 @@ test('handles, countertop, floor and wall paint have many choices, with names, o
   // The 3D view draws them. Without handles there is no shape to choose.
   await openView(page, '3D');
   await expect(page.locator('#main canvas').first()).toBeVisible();
+  // The sharp picture of a countertop is drawn in the background and then changes what is on the screen.
+  const look = () => page.locator('#main canvas').first().screenshot(),
+    before = await look();
+  await props.getByRole('button', { name: 'Quartzite, gray and sage layers' }).click();
+  expect((await style()).counter).toBe('sagequartzite');
+  await expect.poll(() => page.workers().length).toBeGreaterThan(0);
+  await expect.poll(async () => (await look()).equals(before)).toBe(false);
   await props.getByRole('button', { name: 'None', exact: true }).click();
   await expect(props.getByRole('button', { name: 'Round knobs' })).toHaveCount(0);
 });
