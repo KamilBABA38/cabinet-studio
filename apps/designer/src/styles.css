@@ -1270,6 +1270,12 @@ section + section {
   fill: transparent;
   stroke: none;
 }
+/* a few pixels around it count too, however small the drawing is */
+#svg[data-k='plan'] :is(.it.mold, .auto) :is(.hit, .hits) {
+  stroke: transparent;
+  stroke-width: 7;
+  vector-effect: non-scaling-stroke;
+}
 :is(.it.mold, .auto):hover .b {
   stroke: var(--blue);
 }
