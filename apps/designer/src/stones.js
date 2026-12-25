@@ -628,6 +628,7 @@ export const STONES = {
     }),
   },
   butcher: {
+    grain: true,
     size: [120, 60],
     rough: 0.42,
     make: block({
@@ -646,6 +647,7 @@ export const STONES = {
     }),
   },
   walnut: {
+    grain: true,
     size: [120, 60],
     rough: 0.42,
     make: block({

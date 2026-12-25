@@ -472,6 +472,7 @@ function THREEv() {
       gone = () => stones.get(id) !== m;
     t.anisotropy = 16;
     m.userData.kept = true;
+    m.userData.grain = STONES[id].grain;
     stones.set(id, m);
     const sharper = async (n) => {
         const c = document.createElement('canvas'),
@@ -541,6 +542,19 @@ function THREEv() {
     const m = own(id, 0.14);
     return m && flatLight(m);
   }
+  /* The strips of a wooden countertop run along it, whichever way it stands. Stone lies as it was cut
+     from one slab. Turns a point of the plan to where it is in the picture; rot: of the countertop. */
+  const laid = (m, rot) => {
+    if (!m.userData.grain) return (p) => p;
+    const [c, s] = [GEO.cosd(rot), GEO.sind(rot)];
+    return ([X, Z]) => [X * c + Z * s, Z * c - X * s];
+  };
+  /* The way the countertop of i runs: along its front, or its longer side when it is a piece of its own */
+  const runOf = (i) => {
+    const one = ones.find((o) => o.items.includes(i)),
+      [w, d] = one ? K.joinSize(one) : i.type === 'top' ? [i.w, i.d] : [1, 0];
+    return (one ? one.items[0] : i).rot + (w < d ? 90 : 0);
+  };
   /* countertop material of one cabinet, when it differs from the rest of the kitchen */
   function cntOf(i) {
     if (!i.cmat || i.cmat === K.P.style.counter) return mats.cnt;
@@ -1184,7 +1198,8 @@ function THREEv() {
     }
     return r;
   };
-  function slab(g, m, p, holes, yTop, th, wu, open, edge = 'eased', cut = false) {
+  function slab(g, m, p, holes, yTop, th, wu, open, edge = 'eased', cut = false, rot = 0) {
+    const lay = laid(m, rot);
     const ar = p.reduce((a, q, i) => {
       const n = p[(i + 1) % p.length];
       return a + q[0] * n[1] - n[0] * q[1];
@@ -1216,7 +1231,7 @@ function THREEv() {
       pt = (x, y, z, n) => {
         V.push(x, y, z);
         NN.push(...n);
-        const [X, Z] = wu(x, z);
+        const [X, Z] = lay(wu(x, z));
         n[1] > 0.5 || n[1] < -0.5 ? UV.push(X / S[0], Z / S[1]) : UV.push((X + Z) / S[0], y / S[1]);
       };
     const cap = (P, y, up) => {
@@ -2044,7 +2059,7 @@ function THREEv() {
           ]),
         );
     }
-    slab(g, cntOf(i), p, holes, y + th, th, wu, openAt(y, [i]), K.edgeOf(i), true);
+    slab(g, cntOf(i), p, holes, y + th, th, wu, openAt(y, [i]), K.edgeOf(i), true, runOf(i));
   }
   /* Nothing stands at a point beside a countertop whose underside is at height y. own: its own pieces */
   const openAt =
@@ -2093,6 +2108,7 @@ function THREEv() {
         openAt(one.top - one.th, [...one.items, ...one.fills]),
         K.edgeOf(one.items[0]),
         true,
+        runOf(one.items[0]),
       );
     root.add(g);
   }
@@ -2112,7 +2128,9 @@ function THREEv() {
     /* p: outline seen from the front, as [outwards, up], against the clock; from z0 to z1. A corner with
        a third and fourth number is that much further in at both ends: the eased edge of the stone. */
     const ease = 0.13;
+    const rot = j ? runOf(j.end.item) : i.rot + 90;
     const prism = (m, p, z0, z1) => {
+      const lay = laid(m, rot);
       if (z1 - z0 < 0.02) return;
       const V = [],
         N = [],
@@ -2130,10 +2148,10 @@ function THREEv() {
             V.push(...q);
             N.push(...n);
             if (flat) {
-              const [X, Z] = K.toWorld(i, q[0], q[2]);
+              const [X, Z] = lay(K.toWorld(i, q[0], q[2]));
               U.push((X + Z) / S[0], (q[1] + i.z) / S[1]);
             } else {
-              const [X, Z] = K.toWorld(i, q[0] + s * (H - q[1]), q[2]);
+              const [X, Z] = lay(K.toWorld(i, q[0] + s * (H - q[1]), q[2]));
               U.push(X / S[0], Z / S[1]);
             }
           }
@@ -2216,7 +2234,8 @@ function THREEv() {
         const V = [],
           N = [],
           U = [],
-          S = m.userData.s || [48, 48];
+          S = m.userData.s || [48, 48],
+          lay = laid(m, rot);
         for (const { p, n, m: n2 } of all.filter((q) => q.part === part)) {
           const c = (a, b) => [
               a[1] * b[2] - a[2] * b[1],
@@ -2233,10 +2252,10 @@ function THREEv() {
             V.push(s * o, y, z);
             N.push(s * v[0], v[1], v[2]);
             if (Math.max(v[0], v[1]) > 0.5) {
-              const [X, Z] = K.toWorld(i, s * (o + H - y), z);
+              const [X, Z] = lay(K.toWorld(i, s * (o + H - y), z));
               U.push(X / S[0], Z / S[1]);
             } else {
-              const [X, Z] = K.toWorld(i, s * o, z);
+              const [X, Z] = lay(K.toWorld(i, s * o, z));
               U.push((X + Z) / S[0], (y + i.z) / S[1]);
             }
           }
@@ -2468,6 +2487,9 @@ function THREEv() {
             GEO.off(f, X, Y) > 0 &&
             GEO.noRoomWall(K.P.room, X, Y, 0.3) &&
             !strips.some((q) => inPoly(q, X, Y)),
+          'eased',
+          false,
+          f.rot,
         );
         continue;
       }

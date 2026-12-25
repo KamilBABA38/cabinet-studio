@@ -62,7 +62,8 @@ inches; the `Length`, `Money` and `DesignCommand` rules below apply to `packages
 - `src/handles.js`: the shapes and finishes of the handles and where they are on a front; pure and
   unit-tested (`handles3d.js`: the solid shapes). `P.style.handle` is the finish, `hshape` the shape;
   without it they are the slim bars of older designs, which must stay exactly as they are.
-- `src/surfaces.js`: countertop stones and the herringbone floor, drawn by our own code; `src/paints.js`:
+- `src/stones.js`: countertop stones and wood, drawn by our own code (`stoneworker.js` makes the large pictures);
+  `grain`: its strips run along the countertop. `src/surfaces.js`: the herringbone floor; `src/paints.js`:
   wall paints. `P.style.paint` is one of their ids or a colour of the user (`#aabbcc`): ask `paintOf()`.
   Both pure and unit-tested. The fourth entry of a choice in `STYLE` is its group on the buttons.
 - `src/woodhoods.js`: ten styles of wood range hoods as parts (boxes, rings, outlines) and their stains;

@@ -3825,6 +3825,7 @@ export const K = {
   counterPoly,
   extraTops,
   joined,
+  joinSize,
   returnSide: (i) => returnSide(i, P.items),
   knobAt: KN.knobAt,
   /* a click on item id, or on nothing; add: with Ctrl or Shift */
@@ -5062,6 +5063,21 @@ function markAt(i, p) {
   };
 }
 /* The menu of a right-click on a molding */
+/* The molding under the pointer or a few pixels beside it: seen from above it is only a thin line */
+function moldNear({ clientX: x, clientY: y }) {
+  for (const r of [0, 3, 6])
+    for (const [a, b] of [
+      [0, 1],
+      [0, -1],
+      [1, 0],
+      [-1, 0],
+    ]) {
+      const g = document
+        .elementFromPoint(x + a * r, y + b * r)
+        ?.closest('#svg :is(.mold, .auto)[data-id]');
+      if (g) return g.dataset.id;
+    }
+}
 function moldMenu(x, y) {
   const i = sel(),
     p = marked();
@@ -8631,7 +8647,7 @@ document.addEventListener('pointerdown', (e) => {
     }
     drag = { pan: 1, many, x: e.clientX, y: e.clientY, vb: { ...(ui.vb || planBox()) } };
     /* a right-click on a molding, if the view is not moved with it */
-    if (e.button === 2 && g?.matches('.mold, .auto')) drag.mold = g.dataset.id;
+    if (e.button === 2) drag.mold = moldNear(e);
   }
 });
 /* What stands under the pointer, below an automatic piece */

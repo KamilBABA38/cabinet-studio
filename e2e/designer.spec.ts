@@ -2492,6 +2492,22 @@ const moldings = async (page: Page) =>
     .filter(({ type }) => type === 'molding')
     .toSorted((a, b) => b.w - a.w);
 
+test('a right click just beside a toe kick opens its menu, and a left click there takes the cabinet', async ({
+  page,
+}) => {
+  await drawnKitchen(page, [{ code: 'B30', type: 'base', w: 30, x: 60, y: 14.25 }]);
+  await page.getByRole('tab', { name: 'Home' }).click();
+  const line = await page.locator('#svg .auto .b').first().boundingBox(),
+    [x, y] = line ? [line.x + line.width / 4, line.y + line.height + 3] : [0, 0],
+    props = page.locator('#props');
+  await page.mouse.click(x, y);
+  await expect(props.locator('h3').first()).toContainText('B30');
+  await page.keyboard.press('Escape');
+  await page.mouse.click(x, y, { button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Add a point here' })).toBeVisible();
+  await expect(props.locator('h3').first()).toContainText('TK8');
+});
+
 test('one part of a molding around an island can be deleted, and a point divides it', async ({
   page,
 }) => {
